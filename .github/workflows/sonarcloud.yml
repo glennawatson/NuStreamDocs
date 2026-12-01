@@ -27,14 +27,14 @@ jobs:
         fetch-depth: 0
     - name: Setup .NET Environment
       id: environment
-      uses: glennawatson/actions-common/.github/actions/dotnet-environment@927f58aac5ffe9096108af8d10e48572c6dfc8f7 # main
+      uses: glennawatson/actions-common/.github/actions/dotnet-environment@2125e79bf09dea49223118573fb75c24ea63a507 # main
       with:
         dotnet-versions: |
           10.0.x
           11.0.x
     - name: Begin Sonar analysis
       id: sonar-begin
-      uses: glennawatson/actions-common/.github/actions/sonarcloud@927f58aac5ffe9096108af8d10e48572c6dfc8f7 # main
+      uses: glennawatson/actions-common/.github/actions/sonarcloud@2125e79bf09dea49223118573fb75c24ea63a507 # main
       with:
         mode: begin
         project-key: glennawatson_NuStreamDocs
@@ -46,17 +46,17 @@ jobs:
         test-exclusions: '**/tests/**,**/benchmarks/**,**/tools/**'
         working-directory: src
     - name: Build
-      uses: glennawatson/actions-common/.github/actions/dotnet-build@927f58aac5ffe9096108af8d10e48572c6dfc8f7 # main
+      uses: glennawatson/actions-common/.github/actions/dotnet-build@2125e79bf09dea49223118573fb75c24ea63a507 # main
       with:
         solution-file: NuStreamDocs.slnx
         create-packages: 'false'
     - name: Test with MTP coverage
-      uses: glennawatson/actions-common/.github/actions/dotnet-test@927f58aac5ffe9096108af8d10e48572c6dfc8f7 # main
+      uses: glennawatson/actions-common/.github/actions/dotnet-test@2125e79bf09dea49223118573fb75c24ea63a507 # main
       with:
         solution-file: NuStreamDocs.slnx
     - name: End Sonar analysis
       if: ${{ !cancelled() && steps.sonar-begin.outcome == 'success' }}
-      uses: glennawatson/actions-common/.github/actions/sonarcloud@927f58aac5ffe9096108af8d10e48572c6dfc8f7 # main
+      uses: glennawatson/actions-common/.github/actions/sonarcloud@2125e79bf09dea49223118573fb75c24ea63a507 # main
       with:
         mode: end
         project-key: glennawatson_NuStreamDocs

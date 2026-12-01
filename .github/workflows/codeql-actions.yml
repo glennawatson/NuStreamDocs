@@ -20,6 +20,6 @@ jobs:
       contents: read
       actions: read
       packages: read
-    uses: glennawatson/actions-common/.github/workflows/workflow-common-codeql.yml@927f58aac5ffe9096108af8d10e48572c6dfc8f7 # main
+    uses: glennawatson/actions-common/.github/workflows/workflow-common-codeql.yml@2125e79bf09dea49223118573fb75c24ea63a507 # main
     with:
       analyzeCSharp: false
