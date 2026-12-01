@@ -15,7 +15,7 @@ jobs:
     permissions:
       contents: read
       actions: write
-    uses: glennawatson/actions-common/.github/workflows/workflow-common-setup-and-build.yml@2125e79bf09dea49223118573fb75c24ea63a507 # main
+    uses: glennawatson/actions-common/.github/workflows/workflow-common-setup-and-build.yml@804f9721db60cf942baca54589e93202bcf2ab1c # main
     with:
       solutionFile: NuStreamDocs.slnx
       minverTagPrefix: 'v'
