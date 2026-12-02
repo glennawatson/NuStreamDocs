@@ -1,11 +1,11 @@
 name: "CodeQL GitHub Actions"
 on:
+  # No paths filter: the code scanning rule on main waits for this
+  # configuration on every pull request, so it has to run on all of them.
   push:
     branches: [main]
-    paths: ['.github/**']
   pull_request:
     branches: [main]
-    paths: ['.github/**']
   schedule:
   - cron: '17 9 * * 2'
 permissions: {}
