@@ -127,7 +127,7 @@ internal static class XrefMapReader
     /// <returns>UTF-8 bytes of the string value, or an empty array.</returns>
     /// <remarks>
     /// Uses <see cref="Utf8JsonReader.CopyString(Span{byte})"/> so escape sequences
-    /// (<c>\n</c>, <c> </c>, …) are decoded without round-tripping through a UTF-16
+    /// (<c>\n</c>, <c>\u00A0</c>, …) are decoded without round-tripping through a UTF-16
     /// <see cref="string"/>.
     /// </remarks>
     private static byte[] ReadStringValue(ref Utf8JsonReader reader)
