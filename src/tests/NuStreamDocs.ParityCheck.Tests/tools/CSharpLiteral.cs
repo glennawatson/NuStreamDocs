@@ -27,7 +27,7 @@ internal static class CSharpLiteral
                 '\n' => "\\n",
                 '\r' => "\\r",
                 '\t' => "\\t",
-                < ' ' or (>= '\u007f' and < ' ') => $"\\u{(int)c:x4}",
+                < ' ' or (>= '\u007f' and < '\u00A0') => $"\\u{(int)c:x4}",
                 _ => c.ToString(),
             });
         }
