@@ -1,7 +1,7 @@
 name: "CodeQL GitHub Actions"
 on:
-  # No paths filter: the code scanning rule on main waits for this
-  # configuration on every pull request, so it has to run on all of them.
+  # No paths filter and no change detection: the code scanning rule on main waits
+  # for this analysis on every pull request, and a skipped job uploads no result.
   push:
     branches: [main]
   pull_request:
@@ -15,11 +15,23 @@ concurrency:
 jobs:
   analyze-actions:
     name: Analyze GitHub Actions
+    runs-on: ubuntu-latest
     permissions:
       security-events: write
       contents: read
       actions: read
       packages: read
-    uses: glennawatson/actions-common/.github/workflows/workflow-common-codeql.yml@804f9721db60cf942baca54589e93202bcf2ab1c # main
-    with:
-      analyzeCSharp: false
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Initialize CodeQL
+      uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      with:
+        languages: actions
+        queries: security-extended
+        # Trusts glennawatson in actions/unpinned-tag.
+        packs: glennawatson/actions-trusted-owners
+    - name: Perform CodeQL Analysis
+      uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      with:
+        category: "/language:actions"
