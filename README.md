@@ -165,6 +165,8 @@ Each module ships as its own NuGet package so you only pull what you use. Click 
 | [`NuStreamDocs.Audit`][Audit] | [![ver][AuditV]][Audit] | [Guide](docs/modules/optimize-audit-validator.md) | `.UseAudit(...)` | Build-time accessibility and HTML quality linter. |
 | [`NuStreamDocs.LinkValidator`][LV] | [![ver][LVV]][LV] | [Guide](docs/modules/optimize-audit-validator.md) | `.UseLinkValidator()` | Strict internal anchor/path checker and throttled external URL validator. |
 | [`NuStreamDocs.Transitions`][Trans] | [![ver][TransV]][Trans] | [Guide](docs/modules/transitions-and-serve.md) | `.UseTransitions(...)` | View Transitions soft router with hover prefetching. |
+| [`NuStreamDocs.TableSort`][TblSort] | [![ver][TblSortV]][TblSort] | [Guide](docs/modules/table-sort.md) | `.UseTableSort()` | Click a column header to sort a table. Numbers sort by value. No dependencies. |
+| [`NuStreamDocs.ExternalLinks`][ExtLinks] | [![ver][ExtLinksV]][ExtLinks] | [Guide](docs/modules/external-links.md) | `.UseExternalLinks()` | Links to other sites open in a new tab with `rel="noopener noreferrer"`, a screen reader hint and an optional icon. |
 | [`NuStreamDocs.Serve`][Serve] | [![ver][ServeV]][Serve] | [Guide](docs/modules/transitions-and-serve.md) | `.WatchAndServeAsync()` | Debounced file watcher, Kestrel static server, and WebSocket LiveReload. |
 | [`NuStreamDocs.Social`][Social] | [![ver][SocialV]][Social] | [Guide](docs/modules/social.md) | `.UseSocial()` | OpenGraph, Twitter/X cards, canonical URLs, Schema.org JSON-LD, and `1200x630` SVG social preview cards. |
 | [`NuStreamDocs.Config.MkDocs`][Cfg1] | [![ver][Cfg1V]][Cfg1] | [Guide](docs/modules/configuration-readers.md) | `.UseMkDocsConfig()` | Span-based `mkdocs.yml` configuration reader. |
@@ -312,6 +314,10 @@ MIT. See [LICENSE](LICENSE) and [Acknowledgements & Third-Party Credits](docs/ac
 [FontsV]: https://img.shields.io/nuget/v/NuStreamDocs.Fonts.svg?label=
 [Trans]: https://www.nuget.org/packages/NuStreamDocs.Transitions/
 [TransV]: https://img.shields.io/nuget/v/NuStreamDocs.Transitions.svg?label=
+[TblSort]: https://www.nuget.org/packages/NuStreamDocs.TableSort/
+[TblSortV]: https://img.shields.io/nuget/v/NuStreamDocs.TableSort.svg?label=
+[ExtLinks]: https://www.nuget.org/packages/NuStreamDocs.ExternalLinks/
+[ExtLinksV]: https://img.shields.io/nuget/v/NuStreamDocs.ExternalLinks.svg?label=
 [Exp]: https://www.nuget.org/packages/NuStreamDocs.Export/
 [ExpV]: https://img.shields.io/nuget/v/NuStreamDocs.Export.svg?label=
 [RT]: https://www.nuget.org/packages/NuStreamDocs.ReadingTime/
