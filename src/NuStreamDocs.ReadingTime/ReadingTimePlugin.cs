@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Buffers.Text;
+using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
 using NuStreamDocs.Yaml;
 
@@ -105,7 +106,7 @@ public sealed class ReadingTimePlugin : IPagePostRenderPlugin
         output.Write("M\">"u8);
         output.Write(number);
         output.Write(" "u8);
-        output.Write(_options.Label);
+        XmlEntityEscaper.WriteEscaped(output, _options.Label, XmlEntityEscaper.Mode.HtmlAttribute);
         output.Write("</time></p>"u8);
     }
 }
