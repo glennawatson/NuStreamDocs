@@ -50,6 +50,7 @@ Welcome to the complete user and module documentation for **NuStreamDocs**.
 - [Blogs & RSS/Atom Feeds](modules/blog-and-feed.md): `NuStreamDocs.Blog`, `NuStreamDocs.Blog.MkDocs`, `NuStreamDocs.Feed`
 
 ### Site Emitters, Security, Quality & Dev Server
+- [Reading Time](modules/reading-time.md): `NuStreamDocs.ReadingTime`
 - [Sitemap, 404 & Redirects](modules/sitemap-and-redirects.md): `NuStreamDocs.Sitemap`, `NuStreamDocs.Redirects`
 - [AI & LLM Endpoints (`llms.txt`)](modules/llms.md): `NuStreamDocs.Llms`
 - [Privacy, CSP & Self-Hosted Fonts](modules/privacy-csp-fonts.md): `NuStreamDocs.Privacy`, `NuStreamDocs.Csp`, `NuStreamDocs.Fonts`

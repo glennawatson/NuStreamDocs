@@ -144,6 +144,7 @@ Each module ships as its own NuGet package so you only pull what you use. Click 
 | Package | NuGet | Docs | Builder | Summary |
 |---|---|---|---|---|
 | [`NuStreamDocs.Sitemap`][Site] | [![ver][SiteV]][Site] | [Guide](docs/modules/sitemap-and-redirects.md) | `.UseSitemap()`, `.UseNotFoundPage()` | Emits `sitemap.xml`, `robots.txt`, and themed `404.html`. |
+| [`NuStreamDocs.ReadingTime`][RT] | [![ver][RTV]][RT] | [Guide](docs/modules/reading-time.md) | `.UseReadingTime()` | "8 min read" estimate under each page's H1, with a frontmatter override. |
 | [`NuStreamDocs.Redirects`][Redir] | [![ver][RedirV]][Redir] | [Guide](docs/modules/sitemap-and-redirects.md) | `.UseRedirects(...)` | Emits `_redirects`, `_headers`, and meta-refresh HTML stubs from `redirect_from`. |
 | [`NuStreamDocs.I18n`][I18n] | [![ver][I18nV]][I18n] | [Guide](docs/modules/i18n.md) | `.UseI18n(...)` | Multi-locale routing, fallback synthesis, `hreflang` head and `sitemap.xml` links, and language switcher. |
 | [`NuStreamDocs.Versions`][Ver] | [![ver][VerV]][Ver] | [Guide](docs/modules/versions.md) | `.UseVersions()` | `mike`-compatible `versions.json` multi-release manifest. |
@@ -304,6 +305,8 @@ MIT. See [LICENSE](LICENSE) and [Acknowledgements & Third-Party Credits](docs/ac
 [TransV]: https://img.shields.io/nuget/v/NuStreamDocs.Transitions.svg?label=
 [Exp]: https://www.nuget.org/packages/NuStreamDocs.Export/
 [ExpV]: https://img.shields.io/nuget/v/NuStreamDocs.Export.svg?label=
+[RT]: https://www.nuget.org/packages/NuStreamDocs.ReadingTime/
+[RTV]: https://img.shields.io/nuget/v/NuStreamDocs.ReadingTime.svg?label=
 [Redir]: https://www.nuget.org/packages/NuStreamDocs.Redirects/
 [RedirV]: https://img.shields.io/nuget/v/NuStreamDocs.Redirects.svg?label=
 [Audit]: https://www.nuget.org/packages/NuStreamDocs.Audit/

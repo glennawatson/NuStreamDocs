@@ -52,6 +52,7 @@
     <Project Path="NuStreamDocs.MarkdownExtensions/NuStreamDocs.MarkdownExtensions.csproj" />
     <Project Path="NuStreamDocs.Mermaid/NuStreamDocs.Mermaid.csproj" />
     <Project Path="NuStreamDocs.Privacy/NuStreamDocs.Privacy.csproj" />
+    <Project Path="NuStreamDocs.ReadingTime/NuStreamDocs.ReadingTime.csproj" />
     <Project Path="NuStreamDocs.Redirects/NuStreamDocs.Redirects.csproj" />
     <Project Path="NuStreamDocs.Csp/NuStreamDocs.Csp.csproj" />
     <Project Path="NuStreamDocs.Social/NuStreamDocs.Social.csproj" />
@@ -123,6 +124,7 @@
         <Project Path="tests/NuStreamDocs.MarkdownExtensions.Tests/NuStreamDocs.MarkdownExtensions.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Mermaid.Tests/NuStreamDocs.Mermaid.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Privacy.Tests/NuStreamDocs.Privacy.Tests.csproj" />
+        <Project Path="tests/NuStreamDocs.ReadingTime.Tests/NuStreamDocs.ReadingTime.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Redirects.Tests/NuStreamDocs.Redirects.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Csp.Tests/NuStreamDocs.Csp.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Social.Tests/NuStreamDocs.Social.Tests.csproj" />
