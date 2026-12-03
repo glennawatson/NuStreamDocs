@@ -52,6 +52,7 @@ Welcome to the complete user and module documentation for **NuStreamDocs**.
 - [Sitemap, 404 & Redirects](modules/sitemap-and-redirects.md): `NuStreamDocs.Sitemap`, `NuStreamDocs.Redirects`
 - [AI & LLM Endpoints (`llms.txt`)](modules/llms.md): `NuStreamDocs.Llms`
 - [Privacy, CSP & Self-Hosted Fonts](modules/privacy-csp-fonts.md): `NuStreamDocs.Privacy`, `NuStreamDocs.Csp`, `NuStreamDocs.Fonts`
+- [Analytics](modules/analytics.md): `NuStreamDocs.Analytics`
 - [Optimization, HTML Audit & Link Validation](modules/optimize-audit-validator.md): `NuStreamDocs.Optimize`, `NuStreamDocs.Audit`, `NuStreamDocs.LinkValidator`
 - [View Transitions & Live-Reload Dev Server](modules/transitions-and-serve.md): `NuStreamDocs.Transitions`, `NuStreamDocs.Serve`
 - [Single-File Print & PDF Export (`print.html`)](modules/export.md): `NuStreamDocs.Export`

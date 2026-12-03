@@ -53,9 +53,17 @@ public readonly record struct PrivacyOptions(
     /// <summary>Default <see cref="DownloadTimeout"/> in seconds.</summary>
     private const int DefaultDownloadTimeoutSeconds = 10;
 
-    /// <summary>Default <see cref="HostsToSkip"/> entries — well-known hosts that should remain external (source-control providers, social networks, video embeds).</summary>
+    /// <summary>
+    /// Default <see cref="HostsToSkip"/> entries — well-known hosts that should remain external (source-control providers,
+    /// social networks, video embeds, and analytics services, which ask sites to load their current script from them).
+    /// </summary>
     private static readonly byte[][] WellKnownHostsToSkip =
     [
+        [.. "static.cloudflareinsights.com"u8],
+        [.. "www.googletagmanager.com"u8],
+        [.. "plausible.io"u8],
+        [.. "cloud.umami.is"u8],
+        [.. "cdn.usefathom.com"u8],
         [.. "github.com"u8],
         [.. "raw.githubusercontent.com"u8],
         [.. "gist.github.com"u8],

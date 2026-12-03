@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <PackageId>NuStreamDocs.Analytics</PackageId>
+    <Description>Add Cloudflare Web Analytics, Google Analytics, Plausible, Umami or Fathom to every page of your NuStreamDocs site.</Description>
+    <RootNamespace>NuStreamDocs.Analytics</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NuStreamDocs\NuStreamDocs.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="NuStreamDocs.Analytics.Tests"/>
+  </ItemGroup>
+
+</Project>
