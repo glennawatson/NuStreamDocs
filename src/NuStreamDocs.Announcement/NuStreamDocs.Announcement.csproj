@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <PackageId>NuStreamDocs.Announcement</PackageId>
+    <Description>Site-wide announcement bar with per-page banner overrides for your NuStreamDocs documentation.</Description>
+    <RootNamespace>NuStreamDocs.Announcement</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NuStreamDocs\NuStreamDocs.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="NuStreamDocs.Announcement.Tests"/>
+  </ItemGroup>
+
+</Project>
