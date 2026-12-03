@@ -16,7 +16,7 @@ jobs:
       contents: read
       actions: write
       pull-requests: write
-    uses: glennawatson/actions-common/.github/workflows/workflow-common-setup-and-build.yml@fa2734ed6e2a7861ad8fdd23506b22ae6ac4e0bd # main
+    uses: glennawatson/actions-common/.github/workflows/workflow-common-setup-and-build.yml@a5af4fef52ca61ab3dccafb2ae530c75ce6b9218 # main
     secrets:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}

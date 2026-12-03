@@ -18,7 +18,7 @@ jobs:
       actions: read
       packages: read
       security-events: write
-    uses: glennawatson/actions-common/.github/workflows/workflow-common-codeql.yml@fa2734ed6e2a7861ad8fdd23506b22ae6ac4e0bd # main
+    uses: glennawatson/actions-common/.github/workflows/workflow-common-codeql.yml@a5af4fef52ca61ab3dccafb2ae530c75ce6b9218 # main
     with:
       solutionFile: NuStreamDocs.slnx
       csharpRunsOn: ubuntu-latest
