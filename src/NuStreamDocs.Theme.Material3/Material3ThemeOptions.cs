@@ -72,6 +72,12 @@ public readonly record struct Material3ThemeOptions(
         false);
 
     /// <inheritdoc/>
+    public int LogoWidth { get; init; }
+
+    /// <inheritdoc/>
+    public int LogoHeight { get; init; }
+
+    /// <inheritdoc/>
     public bool WriteEmbeddedAssets => AssetSource == Material3AssetSource.Embedded;
 
     /// <inheritdoc/>

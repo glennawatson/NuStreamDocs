@@ -8,7 +8,7 @@
             </svg>
         </label>
         <a href="{{site_root}}" class="md-header__button md-logo" aria-label="{{site_name}}" data-md-component="logo">
-            {{#logo}}<img src="{{logo}}" alt="{{site_name}}">{{/logo}}
+            {{#logo}}<img src="{{logo}}" alt="{{site_name}}"{{#logo_width}} width="{{logo_width}}" height="{{logo_height}}"{{/logo_width}}>{{/logo}}
             {{^logo}}<span class="md-ellipsis">{{site_name}}</span>{{/logo}}
         </a>
         <div class="md-header__title" data-md-component="header-title">

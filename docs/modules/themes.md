@@ -35,11 +35,14 @@ await new DocBuilder()
             .WithSiteName("My Library"u8)
             .WithSiteUrl("https://docs.example.com"u8)
             .WithLogo("assets/logo.svg"u8)
+            .WithLogoSize(48, 48)
             .WithRepoUrl("https://github.com/org/my-library"u8)
             .WithEditUri("https://github.com/org/my-library/edit/main/docs/"u8)
             .WithCopyright("Copyright 2026 My Project"u8))
     .BuildAsync();
 ```
+
+`WithLogoSize` gives the Material 3 header logo its `width` and `height` in pixels, so the header does not shift while the logo loads. The theme's stylesheet still sets the displayed size. Without it the logo has no size attributes, and the page audit reports it.
 
 ## Theme Integration Contracts
 
