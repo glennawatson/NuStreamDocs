@@ -28,5 +28,22 @@ public static class DocBuilderSnippetsExtensions
             ArgumentException.ThrowIfNullOrWhiteSpace(baseDirectory.Value);
             return builder.UsePlugin(new SnippetsPlugin(baseDirectory));
         }
+
+        /// <summary>Registers <see cref="SnippetsPlugin"/> and appends the listed snippet files to the end of every page.</summary>
+        /// <param name="autoAppend">UTF-8 snippet paths, resolved like <c>--8&lt;-- "file"</c> includes. A page opts out with <c>snippets_auto_append: false</c> in its frontmatter.</param>
+        /// <returns>The builder for chaining.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public DocBuilder UseSnippetsWithAutoAppend(byte[][] autoAppend) =>
+            builder.UsePlugin(new SnippetsPlugin(default, autoAppend));
+
+        /// <summary>Registers <see cref="SnippetsPlugin"/> with a base directory and appends the listed snippet files to the end of every page.</summary>
+        /// <param name="baseDirectory">Absolute path under which snippet includes resolve.</param>
+        /// <param name="autoAppend">UTF-8 snippet paths, resolved like <c>--8&lt;-- "file"</c> includes. A page opts out with <c>snippets_auto_append: false</c> in its frontmatter.</param>
+        /// <returns>The builder for chaining.</returns>
+        public DocBuilder UseSnippetsWithAutoAppend(in DirectoryPath baseDirectory, byte[][] autoAppend)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(baseDirectory.Value);
+            return builder.UsePlugin(new SnippetsPlugin(baseDirectory, autoAppend));
+        }
     }
 }

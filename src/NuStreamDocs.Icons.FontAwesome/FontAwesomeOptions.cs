@@ -16,7 +16,7 @@ public readonly record struct FontAwesomeOptions(
 {
     /// <summary>Gets the default Font Awesome Free CDN URL (CSS, all variants).</summary>
     public static byte[] DefaultStylesheetUrl { get; } =
-        [.. "https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.5.2/css/all.min.css"u8];
+        [.. "https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.3.1/css/all.min.css"u8];
 
     /// <summary>Gets the default <c>crossorigin</c> attribute value.</summary>
     public static byte[] DefaultCrossorigin { get; } = [.. "anonymous"u8];

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <PackageId>NuStreamDocs.Comments</PackageId>
+    <Description>Adds giscus (GitHub Discussions) comments to the end of NuStreamDocs pages, with light and dark theme following.</Description>
+    <RootNamespace>NuStreamDocs.Comments</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NuStreamDocs\NuStreamDocs.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="NuStreamDocs.Comments.Tests"/>
+  </ItemGroup>
+
+</Project>

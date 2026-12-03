@@ -22,7 +22,7 @@ internal static class FeatureBlockWriter
         {
             case var name when name.SequenceEqual("hero"u8):
                 {
-                    WriteHero(block, attributes, writer);
+                    HeroWriter.Write(block, attributes, writer);
                     return true;
                 }
 
@@ -44,26 +44,6 @@ internal static class FeatureBlockWriter
                     return false;
                 }
         }
-    }
-
-    /// <summary>Writes a hero: the Markdown body, such as the page heading and a tagline, then a row of buttons.</summary>
-    /// <param name="block">The block.</param>
-    /// <param name="attributes">Extra attributes.</param>
-    /// <param name="writer">Destination.</param>
-    private static void WriteHero(in ComponentBlock block, ReadOnlySpan<byte> attributes, IBufferWriter<byte> writer)
-    {
-        writer.Write("<div"u8);
-        ComponentAttributeWriter.Write(writer, "nd-hero"u8, attributes);
-        writer.Write(">\n\n"u8);
-        ComponentRewriter.Rewrite(block.Body, writer);
-        writer.Write("\n\n"u8);
-        var actions = ComponentOptionReader.GetList(block.Options, "actions"u8);
-        if (actions is [_, ..])
-        {
-            WriteButtons(writer, actions, default);
-        }
-
-        writer.Write("</div>\n\n"u8);
     }
 
     /// <summary>Writes a row of buttons; the first is highlighted.</summary>

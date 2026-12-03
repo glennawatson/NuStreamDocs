@@ -39,7 +39,10 @@ Welcome to the complete user and module documentation for **NuStreamDocs**.
 ### Media & Icons
 - [Embedded Videos](modules/videos.md): `NuStreamDocs.Videos`
 - [Page Components: Heroes, Buttons, Cards, Pills, Stats, Quotes & Timelines](modules/components.md): `NuStreamDocs.Components`
+- [Sortable Tables](modules/table-sort.md): `NuStreamDocs.TableSort`
 - [Mermaid Diagrams & Image Lightbox](modules/mermaid-and-lightbox.md): `NuStreamDocs.Mermaid`, `NuStreamDocs.Lightbox`
+- [Page Feedback](modules/feedback.md): `NuStreamDocs.Feedback`
+- [Comments with giscus](modules/comments.md): `NuStreamDocs.Comments`
 - [Responsive Images, Dimensions & Figures](modules/images.md): `NuStreamDocs.Images`
 - [Icon Packs](modules/icons.md): `NuStreamDocs.Icons.MaterialDesign`, `NuStreamDocs.Icons.Material`, `NuStreamDocs.Icons.FontAwesome`
 
@@ -50,10 +53,13 @@ Welcome to the complete user and module documentation for **NuStreamDocs**.
 - [Blogs & RSS/Atom Feeds](modules/blog-and-feed.md): `NuStreamDocs.Blog`, `NuStreamDocs.Blog.MkDocs`, `NuStreamDocs.Feed`
 
 ### Site Emitters, Security, Quality & Dev Server
+- [Reading Time](modules/reading-time.md): `NuStreamDocs.ReadingTime`
 - [Sitemap, 404 & Redirects](modules/sitemap-and-redirects.md): `NuStreamDocs.Sitemap`, `NuStreamDocs.Redirects`
 - [AI & LLM Endpoints (`llms.txt`)](modules/llms.md): `NuStreamDocs.Llms`
 - [Privacy, CSP & Self-Hosted Fonts](modules/privacy-csp-fonts.md): `NuStreamDocs.Privacy`, `NuStreamDocs.Csp`, `NuStreamDocs.Fonts`
+- [External Links](modules/external-links.md): `NuStreamDocs.ExternalLinks`
 - [Analytics](modules/analytics.md): `NuStreamDocs.Analytics`
+- [Announcement Bar](modules/announcement.md): `NuStreamDocs.Announcement`
 - [Optimization, HTML Audit & Link Validation](modules/optimize-audit-validator.md): `NuStreamDocs.Optimize`, `NuStreamDocs.Audit`, `NuStreamDocs.LinkValidator`
 - [View Transitions & Live-Reload Dev Server](modules/transitions-and-serve.md): `NuStreamDocs.Transitions`, `NuStreamDocs.Serve`
 - [Single-File Print & PDF Export (`print.html`)](modules/export.md): `NuStreamDocs.Export`

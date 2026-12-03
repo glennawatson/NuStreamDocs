@@ -40,6 +40,8 @@
     <Project Path="NuStreamDocs.CSharpApiGenerator/NuStreamDocs.CSharpApiGenerator.csproj" />
     <Project Path="NuStreamDocs.Versions/NuStreamDocs.Versions.csproj" />
     <Project Path="NuStreamDocs.Lightbox/NuStreamDocs.Lightbox.csproj" />
+    <Project Path="NuStreamDocs.Feedback/NuStreamDocs.Feedback.csproj" />
+    <Project Path="NuStreamDocs.Comments/NuStreamDocs.Comments.csproj" />
     <Project Path="NuStreamDocs.Blog/NuStreamDocs.Blog.csproj" />
     <Project Path="NuStreamDocs.Blog.MkDocs/NuStreamDocs.Blog.MkDocs.csproj" />
     <Project Path="NuStreamDocs.Glossary/NuStreamDocs.Glossary.csproj" />
@@ -52,6 +54,7 @@
     <Project Path="NuStreamDocs.MarkdownExtensions/NuStreamDocs.MarkdownExtensions.csproj" />
     <Project Path="NuStreamDocs.Mermaid/NuStreamDocs.Mermaid.csproj" />
     <Project Path="NuStreamDocs.Privacy/NuStreamDocs.Privacy.csproj" />
+    <Project Path="NuStreamDocs.ReadingTime/NuStreamDocs.ReadingTime.csproj" />
     <Project Path="NuStreamDocs.Redirects/NuStreamDocs.Redirects.csproj" />
     <Project Path="NuStreamDocs.Csp/NuStreamDocs.Csp.csproj" />
     <Project Path="NuStreamDocs.Social/NuStreamDocs.Social.csproj" />
@@ -65,6 +68,7 @@
     <Project Path="NuStreamDocs.Images/NuStreamDocs.Images.csproj" />
     <Project Path="NuStreamDocs.Arithmatex/NuStreamDocs.Arithmatex.csproj" />
     <Project Path="NuStreamDocs.Analytics/NuStreamDocs.Analytics.csproj" />
+    <Project Path="NuStreamDocs.Announcement/NuStreamDocs.Announcement.csproj" />
     <Project Path="NuStreamDocs.Arithmatex.MathJax/NuStreamDocs.Arithmatex.MathJax.csproj" />
     <Project Path="NuStreamDocs.Emoji/NuStreamDocs.Emoji.csproj" />
     <Project Path="NuStreamDocs.Keys/NuStreamDocs.Keys.csproj" />
@@ -78,6 +82,8 @@
     <Project Path="NuStreamDocs.Tags/NuStreamDocs.Tags.csproj" />
     <Project Path="NuStreamDocs.Toc/NuStreamDocs.Toc.csproj" />
     <Project Path="NuStreamDocs.Transitions/NuStreamDocs.Transitions.csproj" />
+    <Project Path="NuStreamDocs.TableSort/NuStreamDocs.TableSort.csproj" />
+    <Project Path="NuStreamDocs.ExternalLinks/NuStreamDocs.ExternalLinks.csproj" />
     <Project Path="NuStreamDocs.Videos/NuStreamDocs.Videos.csproj" />
     <Project Path="NuStreamDocs.Components/NuStreamDocs.Components.csproj" />
     <Project Path="NuStreamDocs.Xrefs/NuStreamDocs.Xrefs.csproj" />
@@ -112,6 +118,8 @@
         <Project Path="tests/NuStreamDocs.CSharpApiGenerator.Tests/NuStreamDocs.CSharpApiGenerator.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Versions.Tests/NuStreamDocs.Versions.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Lightbox.Tests/NuStreamDocs.Lightbox.Tests.csproj" />
+        <Project Path="tests/NuStreamDocs.Feedback.Tests/NuStreamDocs.Feedback.Tests.csproj" />
+        <Project Path="tests/NuStreamDocs.Comments.Tests/NuStreamDocs.Comments.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Blog.Tests/NuStreamDocs.Blog.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Blog.MkDocs.Tests/NuStreamDocs.Blog.MkDocs.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Glossary.Tests/NuStreamDocs.Glossary.Tests.csproj" />
@@ -123,6 +131,7 @@
         <Project Path="tests/NuStreamDocs.MarkdownExtensions.Tests/NuStreamDocs.MarkdownExtensions.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Mermaid.Tests/NuStreamDocs.Mermaid.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Privacy.Tests/NuStreamDocs.Privacy.Tests.csproj" />
+        <Project Path="tests/NuStreamDocs.ReadingTime.Tests/NuStreamDocs.ReadingTime.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Redirects.Tests/NuStreamDocs.Redirects.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Csp.Tests/NuStreamDocs.Csp.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Social.Tests/NuStreamDocs.Social.Tests.csproj" />
@@ -133,6 +142,7 @@
         <Project Path="tests/NuStreamDocs.ContentLoader.OpenApi.Tests/NuStreamDocs.ContentLoader.OpenApi.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Arithmatex.Tests/NuStreamDocs.Arithmatex.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Analytics.Tests/NuStreamDocs.Analytics.Tests.csproj" />
+        <Project Path="tests/NuStreamDocs.Announcement.Tests/NuStreamDocs.Announcement.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Arithmatex.MathJax.Tests/NuStreamDocs.Arithmatex.MathJax.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Bibliography.Tests/NuStreamDocs.Bibliography.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.SphinxInventory.Tests/NuStreamDocs.SphinxInventory.Tests.csproj" />
@@ -152,6 +162,8 @@
         <Project Path="tests/NuStreamDocs.Tags.Tests/NuStreamDocs.Tags.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Toc.Tests/NuStreamDocs.Toc.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Transitions.Tests/NuStreamDocs.Transitions.Tests.csproj" />
+        <Project Path="tests/NuStreamDocs.TableSort.Tests/NuStreamDocs.TableSort.Tests.csproj" />
+        <Project Path="tests/NuStreamDocs.ExternalLinks.Tests/NuStreamDocs.ExternalLinks.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Videos.Tests/NuStreamDocs.Videos.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Components.Tests/NuStreamDocs.Components.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Xrefs.Tests/NuStreamDocs.Xrefs.Tests.csproj" />

@@ -99,7 +99,30 @@
         document.addEventListener("keydown", function (event) {
             if (event.key === "Escape" && searchToggle.checked) {
                 searchToggle.checked = false;
+                return;
             }
+
+            // "/" or "s" opens search, as in Material for MkDocs. Skipped while typing
+            // in a field, with a modifier held, or when another handler already used the key.
+            if ((event.key !== "/" && event.key !== "s")
+                || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
+                || event.defaultPrevented || event.isComposing) {
+                return;
+            }
+
+            var target = event.target;
+            if (target && target.closest
+                && target.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])")) {
+                return;
+            }
+
+            event.preventDefault();
+            searchToggle.checked = true;
+            query.focus();
+            query.select();
+            window.requestAnimationFrame(function () {
+                query.focus();
+            });
         });
 
         searchToggle.addEventListener("change", function () {

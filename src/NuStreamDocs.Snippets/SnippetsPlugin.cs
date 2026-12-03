@@ -3,8 +3,10 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
+using NuStreamDocs.Yaml;
 
 namespace NuStreamDocs.Snippets;
 
@@ -20,8 +22,14 @@ namespace NuStreamDocs.Snippets;
 [System.Diagnostics.DebuggerDisplay("SnippetsPlugin: {Name}")]
 public sealed class SnippetsPlugin : IBuildConfigurePlugin, IPagePreRenderPlugin
 {
+    /// <summary>Rough bytes per appended include marker, used to size the combined buffer.</summary>
+    private const int AutoAppendMarkerEstimate = 64;
+
     /// <summary>Optional override for the snippet base directory; empty means use the build's input root.</summary>
     private readonly DirectoryPath _baseDirectoryOverride;
+
+    /// <summary>Snippet files appended to every page that has not opted out.</summary>
+    private readonly byte[][] _autoAppend;
 
     /// <summary>Resolved base directory captured at configure time.</summary>
     private DirectoryPath _baseDirectory;
@@ -37,7 +45,20 @@ public sealed class SnippetsPlugin : IBuildConfigurePlugin, IPagePreRenderPlugin
 
     /// <summary>Initializes a new instance of the <see cref="SnippetsPlugin"/> class with a caller-supplied base directory.</summary>
     /// <param name="baseDirectory">Absolute path to the snippet root, or <see langword="default"/> to use the docs root.</param>
-    public SnippetsPlugin(in DirectoryPath baseDirectory) => _baseDirectoryOverride = baseDirectory;
+    public SnippetsPlugin(in DirectoryPath baseDirectory)
+        : this(baseDirectory, [])
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="SnippetsPlugin"/> class that appends snippet files to every page.</summary>
+    /// <param name="baseDirectory">Absolute path to the snippet root, or <see langword="default"/> to use the docs root.</param>
+    /// <param name="autoAppend">UTF-8 snippet paths, resolved like <c>--8&lt;-- "file"</c> includes, appended in order to the end of every page.</param>
+    public SnippetsPlugin(in DirectoryPath baseDirectory, byte[][] autoAppend)
+    {
+        ArgumentNullException.ThrowIfNull(autoAppend);
+        _baseDirectoryOverride = baseDirectory;
+        _autoAppend = autoAppend;
+    }
 
     /// <inheritdoc/>
     public ReadOnlySpan<byte> Name => "snippets"u8;
@@ -58,7 +79,7 @@ public sealed class SnippetsPlugin : IBuildConfigurePlugin, IPagePreRenderPlugin
     }
 
     /// <inheritdoc/>
-    public bool NeedsRewrite(ReadOnlySpan<byte> source) => source.IndexOf("--8<--"u8) >= 0;
+    public bool NeedsRewrite(ReadOnlySpan<byte> source) => _autoAppend.Length > 0 || source.IndexOf("--8<--"u8) >= 0;
 
     /// <inheritdoc/>
     public void PreRender(in PagePreRenderContext context)
@@ -71,6 +92,29 @@ public sealed class SnippetsPlugin : IBuildConfigurePlugin, IPagePreRenderPlugin
             return;
         }
 
-        SnippetsRewriter.Rewrite(source, _baseDirectory, _fileCache, writer);
+        if (_autoAppend.Length is 0 || IsAutoAppendDisabled(source))
+        {
+            SnippetsRewriter.Rewrite(source, _baseDirectory, _fileCache, writer);
+            return;
+        }
+
+        // Appending include markers to the source reuses the normal include resolution, cache and cycle guard.
+        ArrayBufferWriter<byte> combined = new(source.Length + (_autoAppend.Length * AutoAppendMarkerEstimate));
+        combined.Write(source);
+        for (var i = 0; i < _autoAppend.Length; i++)
+        {
+            combined.Write("\n\n--8<-- \""u8);
+            combined.Write(_autoAppend[i]);
+            combined.Write("\"\n"u8);
+        }
+
+        SnippetsRewriter.Rewrite(combined.WrittenSpan, _baseDirectory, _fileCache, writer);
     }
+
+    /// <summary>Returns true when the page frontmatter sets <c>snippets_auto_append: false</c>.</summary>
+    /// <param name="source">UTF-8 markdown source including frontmatter.</param>
+    /// <returns>True when auto-append is disabled for the page.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsAutoAppendDisabled(ReadOnlySpan<byte> source) =>
+        FrontmatterValueExtractor.GetScalar(source, "snippets_auto_append"u8).SequenceEqual("false"u8);
 }

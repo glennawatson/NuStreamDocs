@@ -2,18 +2,16 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using NuStreamDocs.Common;
-
-namespace NuStreamDocs.Privacy.Bytes;
+namespace NuStreamDocs.Common;
 
 /// <summary>Locates a quoted attribute by name within a tag-body span (case-insensitive, whitespace tolerant around <c>=</c>).</summary>
-internal static class AnchorAttributeFinder
+public static class AnchorAttributeFinder
 {
     /// <summary>Locates the first occurrence of the named quoted attribute in <paramref name="attrs"/>.</summary>
     /// <param name="attrs">Tag body span (between <c>&lt;a</c> and the closing <c>&gt;</c>).</param>
     /// <param name="name">Lowercase ASCII attribute name to match.</param>
     /// <returns>Range of the matched attribute, or <see cref="NamedAttribute.None"/> when no match exists.</returns>
-    internal static NamedAttribute Find(ReadOnlySpan<byte> attrs, ReadOnlySpan<byte> name)
+    public static NamedAttribute Find(ReadOnlySpan<byte> attrs, ReadOnlySpan<byte> name)
     {
         for (var p = 0; p < attrs.Length; p++)
         {

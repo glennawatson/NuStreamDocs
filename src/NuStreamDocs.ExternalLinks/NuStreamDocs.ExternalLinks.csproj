@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <PackageId>NuStreamDocs.ExternalLinks</PackageId>
+    <Description>Open links to other sites in a new tab with safe rel values, a screen reader hint and an optional icon in your NuStreamDocs documentation.</Description>
+    <RootNamespace>NuStreamDocs.ExternalLinks</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NuStreamDocs\NuStreamDocs.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="NuStreamDocs.ExternalLinks.Tests"/>
+  </ItemGroup>
+
+</Project>

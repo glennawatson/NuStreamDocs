@@ -78,7 +78,9 @@ internal static class ComponentRewriter
 
             default:
                 {
-                    return FeatureBlockWriter.TryWrite(block, attributes, writer) || TimelineWriter.TryWrite(block, attributes, writer);
+                    return FeatureBlockWriter.TryWrite(block, attributes, writer)
+                        || ContentBlockWriter.TryWrite(block, attributes, writer)
+                        || TimelineWriter.TryWrite(block, attributes, writer);
                 }
         }
     }

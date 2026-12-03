@@ -3,8 +3,10 @@
 // See the LICENSE file in the project root for full license information.
 
 using NuStreamDocs.Building;
+using NuStreamDocs.Comments;
 using NuStreamDocs.Components;
 using NuStreamDocs.Emoji;
+using NuStreamDocs.Feedback;
 using NuStreamDocs.Highlight;
 using NuStreamDocs.MarkdownExtensions;
 using NuStreamDocs.Nav;
@@ -158,6 +160,82 @@ public class PluginThemeIntegrationTests
         await Assert.That(html).DoesNotContain("&lt;");
     }
 
+    /// <summary>A hero with an image keeps its Markdown heading and tagline inside the content column, next to the image.</summary>
+    /// <param name="theme">Theme variant under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task ComponentHeroImageRendersBesideContent(ThemeKind theme)
+    {
+        const string Source = """
+                              /// hero
+                                  image: https://example.com/me.webp
+                                  image-alt: Portrait
+                              # Welcome
+
+                              A *short* tagline.
+                              ///
+                              """;
+
+        var html = await BuildPageAsync(theme, Source, static b => b.UseComponents(), [(PlainPagePath, PlainPageSource)]);
+        await Assert.That(html).Contains("<div class=\"nd-hero nd-hero--media\">");
+        await Assert.That(html).Contains(">Welcome</h1>");
+        await Assert.That(html).Contains("<p>A <em>short</em> tagline.</p>");
+        await Assert.That(html).Contains("<img class=\"nd-hero__image\" src=\"https://example.com/me.webp\" alt=\"Portrait\"");
+    }
+
+    /// <summary>Steps, gallery, specs, file tree and verdict blocks render, with their Markdown bodies still rendered as Markdown.</summary>
+    /// <param name="theme">Theme variant under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task ComponentContentBlocksRender(ThemeKind theme)
+    {
+        const string Source = """
+                              # Review
+
+                              /// steps
+                              1. Install *it*.
+                              2. Run it.
+                              ///
+
+                              /// gallery | 2
+                              - ![Front](https://example.com/front.webp)
+                              - ![Back](https://example.com/back.webp)
+                              ///
+
+                              /// specs | At a glance
+                              - Power: 165 kW
+                              ///
+
+                              /// file-tree
+                              - src/
+                                - Program.cs
+                              ///
+
+                              /// verdict | Would we buy it?
+                                  rating: 4/5
+                                  pros:
+                                    - Quiet
+                              Yes, *probably*.
+                              ///
+                              """;
+
+        var html = await BuildPageAsync(theme, Source, static b => b.UseComponents(), [(PlainPagePath, PlainPageSource)]);
+        await Assert.That(html).Contains("<div class=\"nd-steps\">");
+        await Assert.That(html).Contains("<li>Install <em>it</em>.</li>");
+        await Assert.That(html).Contains("<div class=\"nd-gallery nd-gallery--2\">");
+        await Assert.That(html).Contains("src=\"https://example.com/front.webp\"");
+        await Assert.That(html).Contains("<dt>Power</dt><dd>165 kW</dd>");
+        await Assert.That(html).Contains("<span class=\"nd-file-tree__name\">Program.cs</span>");
+        await Assert.That(html).Contains("aria-label=\"Rated 4 out of 5\"");
+        await Assert.That(html).Contains("<p>Yes, <em>probably</em>.</p>");
+        await Assert.That(html).Contains("<li>Quiet</li>");
+        await Assert.That(html).Contains("components.css");
+    }
+
     /// <summary>A hero's Markdown heading still renders as the page heading, and a quote's body renders as Markdown.</summary>
     /// <param name="theme">Theme variant under test.</param>
     /// <returns>Async test.</returns>
@@ -212,6 +290,31 @@ public class PluginThemeIntegrationTests
         await Assert.That(html).Contains("tabbed-set");
         await Assert.That(html).Contains("First");
         await Assert.That(html).Contains("Second");
+    }
+
+    /// <summary>Linked tabs add the deferred sync script to a page with tabs on both themes.</summary>
+    /// <param name="theme">Theme variant under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task LinkedTabsAddSyncScript(ThemeKind theme)
+    {
+        const string Source = """
+                              # Hi
+
+                              === "C#"
+                                  first body
+
+                              === "F#"
+                                  second body
+                              """;
+
+        var html = await BuildPageAsync(theme, Source, static b => b.UseTabs(static o => o with { LinkTabs = true }));
+        await Assert.That(html).Contains("src=\"/assets/extensions/tabs-link.js\"");
+
+        var plain = await BuildPageAsync(theme, Source, static b => b.UseTabs());
+        await Assert.That(plain).DoesNotContain("tabs-link.js");
     }
 
     /// <summary>A bullet list emits <c>&lt;ul&gt;</c> + <c>&lt;li&gt;</c> on both themes (covers the recent emitter bug fix).</summary>
@@ -414,6 +517,43 @@ public class PluginThemeIntegrationTests
         await Assert.That(html).Contains("https://player.vimeo.com/video/76979871?dnt=1");
         await Assert.That(html).Contains("https://www.videoindexer.ai/embed/player/00000000-0000-0000-0000-000000000000/a1b2c3d4e5/");
         await Assert.That(html).Contains("title=\"Azure Overview\"");
+    }
+
+    /// <summary>The feedback widget ends the article, links its assets, and is skipped by <c>feedback: false</c>.</summary>
+    /// <param name="theme">Theme variant under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task FeedbackWidgetEndsTheArticleUnlessHidden(ThemeKind theme)
+    {
+        var html = await BuildPageAsync(theme, TitleOnlyPage, static b => b.UseFeedback());
+        await Assert.That(html).Contains("class=\"nd-feedback\"");
+        await Assert.That(html).Contains("assets/extensions/feedback.js");
+        await Assert.That(html.IndexOf("nd-feedback\"", StringComparison.Ordinal)).IsLessThan(html.IndexOf("</article>", StringComparison.Ordinal));
+
+        var hidden = await BuildPageAsync(theme, "---\nfeedback: false\n---\n# Index\n", static b => b.UseFeedback());
+        await Assert.That(hidden).DoesNotContain("class=\"nd-feedback\"");
+    }
+
+    /// <summary>The giscus section ends the article with its settings, and <c>comments: false</c> removes it.</summary>
+    /// <param name="theme">Theme variant under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task GiscusSectionEndsTheArticleUnlessHidden(ThemeKind theme)
+    {
+        var html = await BuildPageAsync(theme, TitleOnlyPage, static b => b.UseGiscus("o/r"u8, "R_1"u8, "General"u8, "DIC_1"u8));
+        await Assert.That(html).Contains("data-repo=\"o/r\"");
+        await Assert.That(html).Contains("assets/extensions/comments.js");
+        await Assert.That(html.IndexOf("data-nd-comments", StringComparison.Ordinal)).IsLessThan(html.IndexOf("</article>", StringComparison.Ordinal));
+
+        var hidden = await BuildPageAsync(
+            theme,
+            "---\ncomments: false\n---\n# Index\n",
+            static b => b.UseGiscus("o/r"u8, "R_1"u8, "General"u8, "DIC_1"u8));
+        await Assert.That(hidden).DoesNotContain("data-nd-comments");
     }
 
     /// <summary>Builds a single-page site through the chosen theme and returns the rendered HTML for <c>index.md</c>.</summary>

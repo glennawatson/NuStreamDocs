@@ -72,4 +72,16 @@ public class EmbeddedAssetCoverageTests
         await Assert.That(js).Contains("navigator.clipboard");
         await Assert.That(js).Contains("md-clipboard--copied");
     }
+
+    /// <summary>The bundled JS opens and focuses search on <c>/</c> or <c>s</c>, but not while typing or with a modifier.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task BundledJavascriptIncludesSearchShortcut()
+    {
+        var js = Encoding.UTF8.GetString(EmbeddedAsset.ReadBytes("assets/javascripts/material3.js"));
+        await Assert.That(js).Contains("event.key !== \"/\" && event.key !== \"s\"");
+        await Assert.That(js).Contains("event.ctrlKey || event.metaKey || event.altKey");
+        await Assert.That(js).Contains("input, textarea, select, [contenteditable]");
+        await Assert.That(js).Contains("query.focus();");
+    }
 }

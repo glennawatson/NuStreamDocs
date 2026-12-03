@@ -116,9 +116,11 @@ Each module ships as its own NuGet package so you only pull what you use. Click 
 | Package | NuGet | Docs | Builder | Summary |
 |---|---|---|---|---|
 | [`NuStreamDocs.Videos`][Vid] | [![ver][VidV]][Vid] | [Guide](docs/modules/videos.md) | `.UseVideos()` | Responsive embeds for YouTube, Vimeo, OneDrive, SharePoint/Stream, Azure, Loom, Dailymotion, Twitch, Wistia, Cloudflare, Google Drive, Bilibili, Vidyard, and HTML5 video. |
-| [`NuStreamDocs.Components`][Cmp] | [![ver][CmpV]][Cmp] | [Guide](docs/modules/components.md) | `.UseComponents()` | Heroes, buttons, card grids, pills, stat rows, quotes and timelines written as Markdown blocks instead of hand-written HTML. |
+| [`NuStreamDocs.Components`][Cmp] | [![ver][CmpV]][Cmp] | [Guide](docs/modules/components.md) | `.UseComponents()` | Heroes, buttons, card grids, pills, stat rows, quotes, timelines, steps, file trees, galleries, spec panels and review verdicts written as Markdown blocks instead of hand-written HTML. |
 | [`NuStreamDocs.Mermaid`][Mer] | [![ver][MerV]][Mer] | [Guide](docs/modules/mermaid-and-lightbox.md) | `.UseMermaid()` | Fenced `mermaid` diagram rendering. |
 | [`NuStreamDocs.Lightbox`][LB] | [![ver][LBV]][LB] | [Guide](docs/modules/mermaid-and-lightbox.md) | `.UseLightbox()` | `glightbox` zoomable content images. |
+| [`NuStreamDocs.Feedback`][FdbkPkg] | [![ver][FdbkPkgV]][FdbkPkg] | [Guide](docs/modules/feedback.md) | `.UseFeedback()` | A "Was this page helpful?" widget that reports the answer to Google Analytics, Plausible, Umami or Fathom. |
+| [`NuStreamDocs.Comments`][CmtPkg] | [![ver][CmtPkgV]][CmtPkg] | [Guide](docs/modules/comments.md) | `.UseGiscus(...)` | giscus (GitHub Discussions) comments with light and dark theme following. |
 | [`NuStreamDocs.Images`][Images] | [![ver][ImagesV]][Images] | [Guide](docs/modules/images.md) | `.UseImages()` | Zero-CLS PNG/JPEG/GIF/WebP/AVIF/SVG dimension reader, `loading="lazy"`, `decoding="async"`, and `<figure>` captions. |
 | [`NuStreamDocs.Icons.MaterialDesign`][IcMD] | [![ver][IcMDV]][IcMD] | [Guide](docs/modules/icons.md) | `new MdiIconResolver()` | Inline SVG Pictogrammers Material Design Icons (~7,400 icons). |
 | [`NuStreamDocs.Icons.Material`][IcM] | [![ver][IcMV]][IcM] | [Guide](docs/modules/icons.md) | `.UseMaterialIcons()` | Google Material Icons / Symbols stylesheet link. |
@@ -144,6 +146,7 @@ Each module ships as its own NuGet package so you only pull what you use. Click 
 | Package | NuGet | Docs | Builder | Summary |
 |---|---|---|---|---|
 | [`NuStreamDocs.Sitemap`][Site] | [![ver][SiteV]][Site] | [Guide](docs/modules/sitemap-and-redirects.md) | `.UseSitemap()`, `.UseNotFoundPage()` | Emits `sitemap.xml`, `robots.txt`, and themed `404.html`. |
+| [`NuStreamDocs.ReadingTime`][RT] | [![ver][RTV]][RT] | [Guide](docs/modules/reading-time.md) | `.UseReadingTime()` | "8 min read" estimate under each page's H1, with a frontmatter override. |
 | [`NuStreamDocs.Redirects`][Redir] | [![ver][RedirV]][Redir] | [Guide](docs/modules/sitemap-and-redirects.md) | `.UseRedirects(...)` | Emits `_redirects`, `_headers`, and meta-refresh HTML stubs from `redirect_from`. |
 | [`NuStreamDocs.I18n`][I18n] | [![ver][I18nV]][I18n] | [Guide](docs/modules/i18n.md) | `.UseI18n(...)` | Multi-locale routing, fallback synthesis, `hreflang` head and `sitemap.xml` links, and language switcher. |
 | [`NuStreamDocs.Versions`][Ver] | [![ver][VerV]][Ver] | [Guide](docs/modules/versions.md) | `.UseVersions()` | `mike`-compatible `versions.json` multi-release manifest. |
@@ -155,12 +158,15 @@ Each module ships as its own NuGet package so you only pull what you use. Click 
 | [`NuStreamDocs.Llms`][Llms] | [![ver][LlmsV]][Llms] | [Guide](docs/modules/llms.md) | `.UseLlms()` | Emits `/llms.txt`, `/llms-full.txt`, and clean `.md` page siblings for AI coding assistants. |
 | [`NuStreamDocs.Privacy`][Priv] | [![ver][PrivV]][Priv] | [Guide](docs/modules/privacy-csp-fonts.md) | `.UsePrivacy()` | Downloads third-party assets into `assets/external/` at build time. |
 | [`NuStreamDocs.Csp`][Csp] | [![ver][CspV]][Csp] | [Guide](docs/modules/privacy-csp-fonts.md) | `.UseCsp(...)` | Per-page SHA-256 hashed `Content-Security-Policy` meta injection. |
+| [`NuStreamDocs.Announcement`][Announce] | [![ver][AnnounceV]][Announce] | [Guide](docs/modules/announcement.md) | `.UseAnnouncement(...)` | A dismissible site-wide announcement bar, with per-page `banner:` overrides. |
 | [`NuStreamDocs.Analytics`][Analytics] | [![ver][AnalyticsV]][Analytics] | [Guide](docs/modules/analytics.md) | `.UseCloudflareWebAnalytics(...)` | Cloudflare Web Analytics, Google Analytics 4, Plausible, Umami or Fathom tracking scripts. |
 | [`NuStreamDocs.Fonts`][Fonts] | [![ver][FontsV]][Fonts] | [Guide](docs/modules/privacy-csp-fonts.md) | `.UseFonts(...)` | Build-time `.woff2` font self-hosting with zero-CLS fallback metrics. |
 | [`NuStreamDocs.Optimize`][Opt] | [![ver][OptV]][Opt] | [Guide](docs/modules/optimize-audit-validator.md) | `.UseOptimize()`, `.UseHtmlMinify()`, `.UseAssetMinify()` | HTML, CSS and JavaScript minification and pre-compressed `.gz` / `.br` sibling assets. |
 | [`NuStreamDocs.Audit`][Audit] | [![ver][AuditV]][Audit] | [Guide](docs/modules/optimize-audit-validator.md) | `.UseAudit(...)` | Build-time accessibility and HTML quality linter. |
 | [`NuStreamDocs.LinkValidator`][LV] | [![ver][LVV]][LV] | [Guide](docs/modules/optimize-audit-validator.md) | `.UseLinkValidator()` | Strict internal anchor/path checker and throttled external URL validator. |
 | [`NuStreamDocs.Transitions`][Trans] | [![ver][TransV]][Trans] | [Guide](docs/modules/transitions-and-serve.md) | `.UseTransitions(...)` | View Transitions soft router with hover prefetching. |
+| [`NuStreamDocs.TableSort`][TblSort] | [![ver][TblSortV]][TblSort] | [Guide](docs/modules/table-sort.md) | `.UseTableSort()` | Click a column header to sort a table. Numbers sort by value. No dependencies. |
+| [`NuStreamDocs.ExternalLinks`][ExtLinks] | [![ver][ExtLinksV]][ExtLinks] | [Guide](docs/modules/external-links.md) | `.UseExternalLinks()` | Links to other sites open in a new tab with `rel="noopener noreferrer"`, a screen reader hint and an optional icon. |
 | [`NuStreamDocs.Serve`][Serve] | [![ver][ServeV]][Serve] | [Guide](docs/modules/transitions-and-serve.md) | `.WatchAndServeAsync()` | Debounced file watcher, Kestrel static server, and WebSocket LiveReload. |
 | [`NuStreamDocs.Social`][Social] | [![ver][SocialV]][Social] | [Guide](docs/modules/social.md) | `.UseSocial()` | OpenGraph, Twitter/X cards, canonical URLs, Schema.org JSON-LD, and `1200x630` SVG social preview cards. |
 | [`NuStreamDocs.Config.MkDocs`][Cfg1] | [![ver][Cfg1V]][Cfg1] | [Guide](docs/modules/configuration-readers.md) | `.UseMkDocsConfig()` | Span-based `mkdocs.yml` configuration reader. |
@@ -280,6 +286,10 @@ MIT. See [LICENSE](LICENSE) and [Acknowledgements & Third-Party Credits](docs/ac
 [MerV]: https://img.shields.io/nuget/v/NuStreamDocs.Mermaid.svg?label=
 [LB]: https://www.nuget.org/packages/NuStreamDocs.Lightbox/
 [LBV]: https://img.shields.io/nuget/v/NuStreamDocs.Lightbox.svg?label=
+[FdbkPkg]: https://www.nuget.org/packages/NuStreamDocs.Feedback/
+[FdbkPkgV]: https://img.shields.io/nuget/v/NuStreamDocs.Feedback.svg?label=
+[CmtPkg]: https://www.nuget.org/packages/NuStreamDocs.Comments/
+[CmtPkgV]: https://img.shields.io/nuget/v/NuStreamDocs.Comments.svg?label=
 [Images]: https://www.nuget.org/packages/NuStreamDocs.Images/
 [ImagesV]: https://img.shields.io/nuget/v/NuStreamDocs.Images.svg?label=
 [Vid]: https://www.nuget.org/packages/NuStreamDocs.Videos/
@@ -298,12 +308,20 @@ MIT. See [LICENSE](LICENSE) and [Acknowledgements & Third-Party Credits](docs/ac
 [CspV]: https://img.shields.io/nuget/v/NuStreamDocs.Csp.svg?label=
 [Analytics]: https://www.nuget.org/packages/NuStreamDocs.Analytics/
 [AnalyticsV]: https://img.shields.io/nuget/v/NuStreamDocs.Analytics.svg?label=
+[Announce]: https://www.nuget.org/packages/NuStreamDocs.Announcement/
+[AnnounceV]: https://img.shields.io/nuget/v/NuStreamDocs.Announcement.svg?label=
 [Fonts]: https://www.nuget.org/packages/NuStreamDocs.Fonts/
 [FontsV]: https://img.shields.io/nuget/v/NuStreamDocs.Fonts.svg?label=
 [Trans]: https://www.nuget.org/packages/NuStreamDocs.Transitions/
 [TransV]: https://img.shields.io/nuget/v/NuStreamDocs.Transitions.svg?label=
+[TblSort]: https://www.nuget.org/packages/NuStreamDocs.TableSort/
+[TblSortV]: https://img.shields.io/nuget/v/NuStreamDocs.TableSort.svg?label=
+[ExtLinks]: https://www.nuget.org/packages/NuStreamDocs.ExternalLinks/
+[ExtLinksV]: https://img.shields.io/nuget/v/NuStreamDocs.ExternalLinks.svg?label=
 [Exp]: https://www.nuget.org/packages/NuStreamDocs.Export/
 [ExpV]: https://img.shields.io/nuget/v/NuStreamDocs.Export.svg?label=
+[RT]: https://www.nuget.org/packages/NuStreamDocs.ReadingTime/
+[RTV]: https://img.shields.io/nuget/v/NuStreamDocs.ReadingTime.svg?label=
 [Redir]: https://www.nuget.org/packages/NuStreamDocs.Redirects/
 [RedirV]: https://img.shields.io/nuget/v/NuStreamDocs.Redirects.svg?label=
 [Audit]: https://www.nuget.org/packages/NuStreamDocs.Audit/

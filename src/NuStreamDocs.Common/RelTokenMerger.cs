@@ -4,12 +4,10 @@
 
 using System.Buffers;
 using System.Runtime.CompilerServices;
-using NuStreamDocs.Common;
-
-namespace NuStreamDocs.Privacy.Bytes;
+namespace NuStreamDocs.Common;
 
 /// <summary>Merges whitespace-separated <c>rel</c> tokens, deduplicating case-insensitively and normalizing to single-space separators.</summary>
-internal static class RelTokenMerger
+public static class RelTokenMerger
 {
     /// <summary>Maximum tokens we expect on either side; well above any real-world <c>rel</c> attribute.</summary>
     private const int MaxTokens = 16;
@@ -21,7 +19,7 @@ internal static class RelTokenMerger
     /// <param name="existing">Current <c>rel</c> value (may contain irregular whitespace).</param>
     /// <param name="extra">Extra tokens to merge in.</param>
     /// <param name="sink">UTF-8 sink that receives the merged token list.</param>
-    internal static void MergeInto(ReadOnlySpan<byte> existing, ReadOnlySpan<byte> extra, IBufferWriter<byte> sink)
+    public static void MergeInto(ReadOnlySpan<byte> existing, ReadOnlySpan<byte> extra, IBufferWriter<byte> sink)
     {
         Span<int> existingRanges = stackalloc int[MaxTokens * RangeStride];
         var existingCount = IndexTokens(existing, existingRanges);
