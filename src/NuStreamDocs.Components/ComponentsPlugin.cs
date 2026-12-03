@@ -13,6 +13,9 @@ namespace NuStreamDocs.Components;
 [System.Diagnostics.DebuggerDisplay("ComponentsPlugin: {Name}")]
 public sealed class ComponentsPlugin : IPagePreRenderPlugin, IPagePostRenderPlugin, IStaticAssetProvider, IHeadExtraProvider
 {
+    /// <summary>Tiebreak within the early band that places this plugin after snippet includes.</summary>
+    private const int AfterSnippetsTiebreak = 10;
+
     /// <summary>Output path of the stylesheet.</summary>
     private static readonly FilePath AssetFilePath = new("assets/extensions/components.css");
 
@@ -35,7 +38,11 @@ public sealed class ComponentsPlugin : IPagePreRenderPlugin, IPagePostRenderPlug
     public ReadOnlySpan<byte> Name => "components"u8;
 
     /// <inheritdoc/>
-    public PluginPriority PreRenderPriority => PluginPriority.Normal;
+    /// <remarks>
+    /// Runs in the early band, after snippet includes, so icon, emoji and other inline plugins see a component's
+    /// shortcodes after this plugin has written its HTML. Running after them would escape the HTML they produce.
+    /// </remarks>
+    public PluginPriority PreRenderPriority => new(PluginBand.Early, AfterSnippetsTiebreak);
 
     /// <inheritdoc/>
     public PluginPriority PostRenderPriority => PageStylesheetPruner.PostRenderPriority;

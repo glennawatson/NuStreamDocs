@@ -21,6 +21,12 @@ public class PluginThemeIntegrationTests
     /// <summary>Markdown for a page with only a title.</summary>
     private const string TitleOnlyPage = "# Index";
 
+    /// <summary>Path of a second page that uses no component, so the build has a page the stylesheet is pruned from.</summary>
+    private const string PlainPagePath = "plain.md";
+
+    /// <summary>Markdown of the page at <see cref="PlainPagePath"/>.</summary>
+    private const string PlainPageSource = "# Plain\n";
+
     /// <summary>Theme variants the parameterized tests run against.</summary>
     public enum ThemeKind
     {
@@ -119,12 +125,37 @@ public class PluginThemeIntegrationTests
                               ////
                               """;
 
-        var html = await BuildPageAsync(theme, Source, static b => b.UseComponents(), [("plain.md", "# Plain\n")]);
+        var html = await BuildPageAsync(theme, Source, static b => b.UseComponents(), [(PlainPagePath, PlainPageSource)]);
         await Assert.That(html).Contains("<div class=\"nd-cards nd-cards--2\">");
         await Assert.That(html).Contains("<a class=\"nd-card__link\" href=\"https://example.com/refit\">Refit</a>");
         await Assert.That(html).Contains("<p>Turns a REST API into a <strong>C# interface</strong>.</p>");
         await Assert.That(html).Contains("<li>First point</li>");
         await Assert.That(html).Contains("extensions/components.css");
+    }
+
+    /// <summary>
+    /// Icon shortcodes inside a component reach the theme's icon plugin unescaped, even though the theme registers
+    /// that plugin before <c>UseComponents</c>.
+    /// </summary>
+    /// <param name="theme">Theme variant under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task ComponentIconsRenderAfterThemeIconPlugin(ThemeKind theme)
+    {
+        const string Source = """
+                              # Hi
+
+                              /// buttons
+                              - [:material-github: GitHub](https://github.com/x)
+                              ///
+                              """;
+
+        var html = await BuildPageAsync(theme, Source, static b => b.UseComponents(), [(PlainPagePath, PlainPageSource)]);
+        await Assert.That(html).Contains("href=\"https://github.com/x\"><i class=\"nd-glyph\">");
+        await Assert.That(html).DoesNotContain(":material-github:");
+        await Assert.That(html).DoesNotContain("&lt;");
     }
 
     /// <summary>A hero's Markdown heading still renders as the page heading, and a quote's body renders as Markdown.</summary>
@@ -150,7 +181,7 @@ public class PluginThemeIntegrationTests
                               ///
                               """;
 
-        var html = await BuildPageAsync(theme, Source, static b => b.UseComponents(), [("plain.md", "# Plain\n")]);
+        var html = await BuildPageAsync(theme, Source, static b => b.UseComponents(), [(PlainPagePath, PlainPageSource)]);
         await Assert.That(html).Contains("<div class=\"nd-hero\">");
         await Assert.That(html).Contains(">Welcome</h1>");
         await Assert.That(html).Contains("<p>A <em>short</em> tagline.</p>");
