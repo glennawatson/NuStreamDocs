@@ -125,11 +125,13 @@ public static class BlogIndexEmitter
         ReadOnlySpan<byte> pageDirectoryRelativeUtf8)
     {
         writer.Write("  <header class=\"md-post__header\">\n"u8);
-        writer.Write("    <h3 class=\"md-post__title\"><a href=\""u8);
+
+        // h2 because the listing sits straight under the page's h1; h3 would skip a heading level.
+        writer.Write("    <h2 class=\"md-post__title\"><a href=\""u8);
         Utf8RelativePath.WriteRelative(writer, pageDirectoryRelativeUtf8, post.RelativeUrlUtf8);
         writer.Write("\">"u8);
         XmlEntityEscaper.WriteEscaped(writer, post.Title, XmlEntityEscaper.Mode.Xml);
-        writer.Write("</a></h3>\n"u8);
+        writer.Write("</a></h2>\n"u8);
 
         if (post.Lead is [_, ..])
         {

@@ -33,7 +33,10 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
     private const int SocialItemScalarCount = 3;
 
     /// <summary>Initial number of page template values.</summary>
-    private const int PageScalarCapacity = 26;
+    private const int PageScalarCapacity = 32;
+
+    /// <summary>Digits in the largest <see cref="int"/>, enough for any pixel size.</summary>
+    private const int PixelDigitsCapacity = 10;
 
     /// <summary>Conventional source path for the not-found page.</summary>
     private static readonly FilePath NotFoundPage = "404.md";
@@ -73,6 +76,12 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
 
     /// <summary>Site-wide author fallback.</summary>
     private byte[] _siteAuthor = [];
+
+    /// <summary>Logo width as UTF-8 digits; null when the logo has no configured size.</summary>
+    private byte[]? _logoWidth;
+
+    /// <summary>Logo height as UTF-8 digits; null when the logo has no configured size.</summary>
+    private byte[]? _logoHeight;
 
     /// <summary>True when pretty directory URLs are enabled.</summary>
     private bool _useDirectoryUrls;
@@ -136,6 +145,11 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
         _resolvedCopyright = ExpandYearToken(_options.Copyright);
         _resolvedFavicon = ResolveFavicon(context.InputRoot);
         _footerPartialBytes = LoadFooterPartial(context.InputRoot, _options.FooterPartialPath);
+
+        // The template writes width and height together, so both stay null unless both are set.
+        var hasLogoSize = options is { LogoWidth: > 0, LogoHeight: > 0 };
+        _logoWidth = hasLogoSize ? FormatPixels(options.LogoWidth) : null;
+        _logoHeight = hasLogoSize ? FormatPixels(options.LogoHeight) : null;
 
         return ValueTask.CompletedTask;
     }
@@ -541,6 +555,16 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
         return fileName.Equals("index.md", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>Formats a pixel size as UTF-8 digits for an HTML attribute.</summary>
+    /// <param name="value">Size in pixels.</param>
+    /// <returns>The digits.</returns>
+    private static byte[] FormatPixels(int value)
+    {
+        ArrayBufferWriter<byte> writer = new(PixelDigitsCapacity);
+        Utf8StringWriter.WriteInt32(writer, value);
+        return writer.WrittenSpan.ToArray();
+    }
+
     /// <summary>Builds the page-relative <c>../</c> prefix bytes for a page at the given depth.</summary>
     /// <param name="depth">Number of directory segments between the input root and the page.</param>
     /// <returns>Empty span at depth 0; otherwise <c>../</c> repeated <paramref name="depth"/> times.</returns>
@@ -910,6 +934,8 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
         scalars[ThemeShellBytes.LanguageKey] = _options.Language;
         scalars[ThemeShellBytes.SiteNameKey] = _options.SiteName;
         scalars[ThemeShellBytes.LogoKey] = ResolvePageRelativeUrl(_options.Logo, context.RelativePath, _useDirectoryUrls);
+        scalars[ThemeShellBytes.LogoWidthKey] = _logoWidth;
+        scalars[ThemeShellBytes.LogoHeightKey] = _logoHeight;
         scalars[ThemeShellBytes.SiteUrlKey] = _options.SiteUrl;
         scalars[ThemeShellBytes.CanonicalUrlKey] = ResolveCanonicalUrlBytes(context.RelativePath);
         scalars[ThemeShellBytes.SiteRootKey] = ThemeShellBytes.SiteRoot;

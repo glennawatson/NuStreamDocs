@@ -1548,9 +1548,11 @@ a:hover {
     margin: 0 0 0.5rem;
 }
 
-.md-post__title {
+/* Post titles in a listing are h2 for the heading outline but keep the smaller title size. The .md-typeset prefix
+   outranks the generic .md-typeset h2 rule. */
+.md-typeset .md-post__title {
     font: var(--md-sys-typescale-title-large);
-    margin: 0 0 0.25rem;
+    margin: 24px 0 8px;
 }
 
 .md-post__title a {
