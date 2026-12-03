@@ -278,6 +278,26 @@ internal static class RouterScript
                                                     curFooter.innerHTML = nextFooter.innerHTML;
                                                     reexecuteScripts(curFooter);
                                                   }
+
+                                                  // 7. Sync the announcement bar: a page can set its own `banner:` or hide the site bar.
+                                                  var curBar = document.getElementById("nd-announce");
+                                                  var nextBar = newDoc.getElementById("nd-announce");
+                                                  if (!(curBar && nextBar && curBar.innerHTML === nextBar.innerHTML)) {
+                                                    if (curBar) {
+                                                      curBar.remove();
+                                                    }
+
+                                                    if (nextBar) {
+                                                      var bar = document.importNode(nextBar, true);
+                                                      document.body.insertBefore(bar, document.body.firstChild);
+                                                      var barScript = nextBar.nextElementSibling;
+                                                      if (barScript && barScript.tagName === "SCRIPT") {
+                                                        var run = document.createElement("script");
+                                                        run.textContent = barScript.textContent;
+                                                        bar.after(run);
+                                                      }
+                                                    }
+                                                  }
                                                 }
 
                                                 function closeOverlays() {

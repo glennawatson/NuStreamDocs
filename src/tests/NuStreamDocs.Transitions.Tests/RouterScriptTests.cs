@@ -22,7 +22,7 @@ public class RouterScriptTests
         foreach (var marker in new[]
                  {
                      "startViewTransition", "popstate", "prefers-reduced-motion", "DOMParser", "AbortController",
-                     "nstd:page-load", "nstd:before-swap", "nstd:router", "location.assign", "IntersectionObserver",
+                     "nstd:page-load", "nstd:before-swap", "nstd:router", "location.assign", "IntersectionObserver", "getElementById(\"nd-announce\")",
                      "scrollRestoration", "syncChrome", "cspCompatible", "closeOverlays", "canonicalDocUrl",
                      "skipTransition", "nd-lang-switcher", "md-footer", "md-nav--primary", "md-tabs",
                  })
