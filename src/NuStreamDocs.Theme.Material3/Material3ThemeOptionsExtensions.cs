@@ -44,6 +44,18 @@ public static class Material3ThemeOptionsExtensions
         public Material3ThemeOptions WithLogo(ReadOnlySpan<byte> value) =>
             options with { Logo = value.ToArray() };
 
+        /// <summary>Sets the logo image's width and height, so the header does not shift while the logo loads.</summary>
+        /// <param name="width">Width of the logo image in pixels.</param>
+        /// <param name="height">Height of the logo image in pixels.</param>
+        /// <returns>The updated options.</returns>
+        /// <exception cref="ArgumentOutOfRangeException">When <paramref name="width"/> or <paramref name="height"/> is not positive.</exception>
+        public Material3ThemeOptions WithLogoSize(int width, int height)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+            return options with { LogoWidth = width, LogoHeight = height };
+        }
+
         /// <summary>Replaces the favicon href with the supplied UTF-8 bytes.</summary>
         /// <param name="value">UTF-8 favicon href bytes.</param>
         /// <returns>The updated options.</returns>

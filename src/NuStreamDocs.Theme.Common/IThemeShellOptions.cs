@@ -13,6 +13,12 @@ public interface IThemeShellOptions
     /// <summary>Gets the UTF-8 href for the site logo image (e.g. <c>images/logo.png</c>); empty to fall back to the site name.</summary>
     byte[] Logo => [];
 
+    /// <summary>Gets the logo's width in pixels; 0 when the logo is rendered without a width and height.</summary>
+    int LogoWidth => 0;
+
+    /// <summary>Gets the logo's height in pixels; 0 when the logo is rendered without a width and height.</summary>
+    int LogoHeight => 0;
+
     /// <summary>Gets the UTF-8 absolute site URL (e.g. <c>https://reactiveui.net</c>); empty when no canonical / OpenGraph URL should be rendered.</summary>
     byte[] SiteUrl { get; }
 

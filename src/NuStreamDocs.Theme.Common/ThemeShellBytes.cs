@@ -26,6 +26,12 @@ internal static class ThemeShellBytes
     /// <summary>Gets the UTF-8 template-data key for <c>logo</c>.</summary>
     internal static byte[] LogoKey { get; } = [.. "logo"u8];
 
+    /// <summary>Gets the UTF-8 template-data key for <c>logo_width</c>.</summary>
+    internal static byte[] LogoWidthKey { get; } = [.. "logo_width"u8];
+
+    /// <summary>Gets the UTF-8 template-data key for <c>logo_height</c>.</summary>
+    internal static byte[] LogoHeightKey { get; } = [.. "logo_height"u8];
+
     /// <summary>Gets the UTF-8 template variable for the absolute site URL.</summary>
     internal static byte[] SiteUrlKey { get; } = [.. "site_url"u8];
 
