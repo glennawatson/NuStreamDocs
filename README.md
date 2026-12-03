@@ -155,6 +155,7 @@ Each module ships as its own NuGet package so you only pull what you use. Click 
 | [`NuStreamDocs.Llms`][Llms] | [![ver][LlmsV]][Llms] | [Guide](docs/modules/llms.md) | `.UseLlms()` | Emits `/llms.txt`, `/llms-full.txt`, and clean `.md` page siblings for AI coding assistants. |
 | [`NuStreamDocs.Privacy`][Priv] | [![ver][PrivV]][Priv] | [Guide](docs/modules/privacy-csp-fonts.md) | `.UsePrivacy()` | Downloads third-party assets into `assets/external/` at build time. |
 | [`NuStreamDocs.Csp`][Csp] | [![ver][CspV]][Csp] | [Guide](docs/modules/privacy-csp-fonts.md) | `.UseCsp(...)` | Per-page SHA-256 hashed `Content-Security-Policy` meta injection. |
+| [`NuStreamDocs.Announcement`][Announce] | [![ver][AnnounceV]][Announce] | [Guide](docs/modules/announcement.md) | `.UseAnnouncement(...)` | A dismissible site-wide announcement bar, with per-page `banner:` overrides. |
 | [`NuStreamDocs.Analytics`][Analytics] | [![ver][AnalyticsV]][Analytics] | [Guide](docs/modules/analytics.md) | `.UseCloudflareWebAnalytics(...)` | Cloudflare Web Analytics, Google Analytics 4, Plausible, Umami or Fathom tracking scripts. |
 | [`NuStreamDocs.Fonts`][Fonts] | [![ver][FontsV]][Fonts] | [Guide](docs/modules/privacy-csp-fonts.md) | `.UseFonts(...)` | Build-time `.woff2` font self-hosting with zero-CLS fallback metrics. |
 | [`NuStreamDocs.Optimize`][Opt] | [![ver][OptV]][Opt] | [Guide](docs/modules/optimize-audit-validator.md) | `.UseOptimize()`, `.UseHtmlMinify()`, `.UseAssetMinify()` | HTML, CSS and JavaScript minification and pre-compressed `.gz` / `.br` sibling assets. |
@@ -298,6 +299,8 @@ MIT. See [LICENSE](LICENSE) and [Acknowledgements & Third-Party Credits](docs/ac
 [CspV]: https://img.shields.io/nuget/v/NuStreamDocs.Csp.svg?label=
 [Analytics]: https://www.nuget.org/packages/NuStreamDocs.Analytics/
 [AnalyticsV]: https://img.shields.io/nuget/v/NuStreamDocs.Analytics.svg?label=
+[Announce]: https://www.nuget.org/packages/NuStreamDocs.Announcement/
+[AnnounceV]: https://img.shields.io/nuget/v/NuStreamDocs.Announcement.svg?label=
 [Fonts]: https://www.nuget.org/packages/NuStreamDocs.Fonts/
 [FontsV]: https://img.shields.io/nuget/v/NuStreamDocs.Fonts.svg?label=
 [Trans]: https://www.nuget.org/packages/NuStreamDocs.Transitions/
