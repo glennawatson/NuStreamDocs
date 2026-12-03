@@ -28,7 +28,7 @@ public class UrlBytesTests
     /// <returns>Async test.</returns>
     [Test]
     [Arguments("<img SRC=\"https://cdn.test/a.png\">")]
-    [Arguments("<a HREF=\"https://example.com\">x</a>")]
+    [Arguments("<link rel=\"stylesheet\" HREF=\"https://cdn.test/a.css\">")]
     [Arguments("<img Src=\"https://cdn.test/a.png\">")]
     public async Task AssetAttrCaseInsensitive(string html)
     {

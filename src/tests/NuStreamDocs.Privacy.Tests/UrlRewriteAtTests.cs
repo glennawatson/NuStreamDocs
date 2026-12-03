@@ -163,7 +163,7 @@ public class UrlRewriteAtTests
             .. ImageMarkup,
             .. "<img srcset=\"https://cdn.test/b.png 2x\">"u8,
             .. "<style>.x { background: url(https://cdn.test/c.png); }</style>"u8,
-            .. "<a href=\"https://cdn.test/page\">link</a>"u8,
+            .. "<link rel=\"stylesheet\" href=\"https://cdn.test/d.css\">"u8,
         ];
         ExternalAssetRegistry registry = new([.. AssetDirectory]);
         HostFilter filter = new(null, null);

@@ -8,7 +8,7 @@ using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Privacy.Bytes;
 
-/// <summary>Rewrites or audits <c>src=</c> / <c>href=</c> attributes whose value is an absolute http(s) URL.</summary>
+/// <summary>Rewrites or audits <c>src=</c> attributes, and the <c>href=</c> of resource-loading <c>&lt;link&gt;</c> elements, whose value is an absolute http(s) URL.</summary>
 internal static class AssetAttributeBytes
 {
     /// <summary>Bytes that may start a <c>src</c> or <c>href</c> attribute name (case-insensitive).</summary>
@@ -16,6 +16,24 @@ internal static class AssetAttributeBytes
 
     /// <summary>Bytes that terminate a URL value scan (whitespace + reserved structural bytes).</summary>
     private static readonly SearchValues<byte> UrlTerminators = SearchValues.Create(" \t\r\n>\"'"u8);
+
+    /// <summary>The <c>rel</c> tokens whose <c>&lt;link href&gt;</c> loads a resource into the page.</summary>
+    private static readonly byte[][] AssetRelTokens =
+    [
+        [.. "stylesheet"u8],
+        [.. "icon"u8],
+        [.. "apple-touch-icon"u8],
+        [.. "mask-icon"u8],
+        [.. "preload"u8],
+        [.. "modulepreload"u8],
+        [.. "manifest"u8],
+    ];
+
+    /// <summary>Gets the lowercase <c>link</c> element name.</summary>
+    private static ReadOnlySpan<byte> LinkElement => "link"u8;
+
+    /// <summary>Gets the lowercase <c>rel</c> attribute name.</summary>
+    private static ReadOnlySpan<byte> Rel => "rel"u8;
 
     /// <summary>Gets the lowercase <c>src</c> attribute name.</summary>
     private static ReadOnlySpan<byte> Src => "src"u8;
@@ -61,14 +79,15 @@ internal static class AssetAttributeBytes
         ref int lastEmit,
         out int advanceTo)
     {
-        if (!TryMatchHeader(html, p, out var urlStart, out var urlEnd, out var quote))
+        if (!TryMatchHeader(html, p, out var urlStart, out var urlEnd, out var quote, out var isHref))
         {
             advanceTo = p + 1;
             return false;
         }
 
         // Canonical / OpenGraph / Twitter URLs point AT the canonical site by design — never localize.
-        if (IsCanonicalOrSocialMetadataContext(html, p))
+        // An href elsewhere (an <a> link, a rel="alternate" feed) is a page to visit, not an asset to download.
+        if ((isHref && !IsResourceLinkHref(html, p)) || IsCanonicalOrSocialMetadataContext(html, p))
         {
             advanceTo = urlEnd;
             return false;
@@ -101,13 +120,13 @@ internal static class AssetAttributeBytes
     /// <returns>True when a URL was recorded (always advances scan past the URL).</returns>
     private static bool TryAuditAt(ReadOnlySpan<byte> html, int p, UrlAuditContext audit, out int advanceTo)
     {
-        if (!TryMatchHeader(html, p, out var urlStart, out var urlEnd, out _))
+        if (!TryMatchHeader(html, p, out var urlStart, out var urlEnd, out _, out var isHref))
         {
             advanceTo = p + 1;
             return false;
         }
 
-        if (IsCanonicalOrSocialMetadataContext(html, p))
+        if ((isHref && !IsResourceLinkHref(html, p)) || IsCanonicalOrSocialMetadataContext(html, p))
         {
             advanceTo = urlEnd;
             return true;
@@ -147,6 +166,64 @@ internal static class AssetAttributeBytes
                || ContainsAttributeIgnoreCase(tagBytes, "name='twitter:url'"u8);
     }
 
+    /// <summary>True when the <c>href</c> at <paramref name="attrOffset"/> belongs to a <c>&lt;link&gt;</c> that loads a stylesheet, icon, preload or manifest.</summary>
+    /// <param name="html">UTF-8 source.</param>
+    /// <param name="attrOffset">Offset of the <c>href</c> attribute name.</param>
+    /// <returns>True when the URL is a page asset.</returns>
+    private static bool IsResourceLinkHref(ReadOnlySpan<byte> html, int attrOffset)
+    {
+        var openIdx = html[..attrOffset].LastIndexOf((byte)'<');
+        var afterName = openIdx + 1 + LinkElement.Length;
+        if (openIdx < 0
+            || afterName >= attrOffset
+            || !AsciiByteHelpers.StartsWithIgnoreAsciiCase(html, openIdx + 1, LinkElement)
+            || !AsciiByteHelpers.IsAsciiWhitespace(html[afterName]))
+        {
+            return false;
+        }
+
+        // rel may sit before or after href, so read the whole open tag.
+        var close = html[attrOffset..].IndexOf((byte)'>');
+        if (close < 0)
+        {
+            return false;
+        }
+
+        var tagBody = html[afterName..(attrOffset + close)];
+        var rel = AnchorAttributeFinder.Find(tagBody, Rel);
+        return rel.Found && HasAssetRelToken(tagBody[rel.ValueStart..rel.ValueEnd]);
+    }
+
+    /// <summary>True when the whitespace-separated <paramref name="rel"/> list holds a token from <see cref="AssetRelTokens"/>, ignoring ASCII case.</summary>
+    /// <param name="rel">UTF-8 <c>rel</c> attribute value.</param>
+    /// <returns>True when the link loads a resource.</returns>
+    private static bool HasAssetRelToken(ReadOnlySpan<byte> rel)
+    {
+        var start = 0;
+        while (start < rel.Length)
+        {
+            start = AsciiByteHelpers.SkipWhitespace(rel, start);
+            var end = start;
+            while (end < rel.Length && !AsciiByteHelpers.IsAsciiWhitespace(rel[end]))
+            {
+                end++;
+            }
+
+            var token = rel[start..end];
+            for (var i = 0; i < AssetRelTokens.Length; i++)
+            {
+                if (token.Length == AssetRelTokens[i].Length && AsciiByteHelpers.StartsWithIgnoreAsciiCase(token, 0, AssetRelTokens[i]))
+                {
+                    return true;
+                }
+            }
+
+            start = end;
+        }
+
+        return false;
+    }
+
     /// <summary>Case-insensitive contains-check for <paramref name="needle"/> over <paramref name="haystack"/> — small N, simple loop.</summary>
     /// <param name="haystack">Search target.</param>
     /// <param name="needle">Lowercase ASCII needle.</param>
@@ -175,12 +252,14 @@ internal static class AssetAttributeBytes
     /// <param name="urlStart">First URL byte offset on success.</param>
     /// <param name="urlEnd">Offset just past the last URL byte on success.</param>
     /// <param name="quote">Quote byte that terminates the value.</param>
+    /// <param name="isHref">True when the attribute is <c>href</c> rather than <c>src</c>.</param>
     /// <returns>True on a successful match.</returns>
-    private static bool TryMatchHeader(ReadOnlySpan<byte> html, int p, out int urlStart, out int urlEnd, out byte quote)
+    private static bool TryMatchHeader(ReadOnlySpan<byte> html, int p, out int urlStart, out int urlEnd, out byte quote, out bool isHref)
     {
         urlStart = -1;
         urlEnd = -1;
         quote = 0;
+        isHref = false;
 
         if (!AsciiByteHelpers.IsWordBoundary(html, p))
         {
@@ -191,6 +270,8 @@ internal static class AssetAttributeBytes
         {
             return false;
         }
+
+        isHref = afterName - p == Href.Length;
 
         var afterEq = AsciiByteHelpers.SkipWhitespace(html, afterName);
         if (afterEq >= html.Length || html[afterEq] is not (byte)'=')

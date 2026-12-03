@@ -89,17 +89,53 @@ public class ExternalUrlScannerTests
         await Assert.That(output).IsEqualTo(Source);
     }
 
-    /// <summary>A <c>&lt;link rel="alternate"&gt;</c> with hreflang still localizes — only canonical / og:url / twitter:url are protected.</summary>
+    /// <summary>A <c>&lt;link rel="alternate"&gt;</c> hreflang variant points at another page, so it stays external.</summary>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task RewritesAlternateLinkHreflangVariant()
+    public async Task LeavesAlternateLinkHreflangVariantAlone()
     {
         ExternalAssetRegistry registry = new([.. AssetDirectory]);
-        var output = Rewrite(
-            "<link rel=\"alternate\" hreflang=\"de\" href=\"https://example.com/de/\">",
-            registry,
-            EmptyHosts);
-        await Assert.That(output).Contains("href=\"/assets/external/");
+        const string Source = "<link rel=\"alternate\" hreflang=\"de\" href=\"https://example.com/de/\">";
+        var output = Rewrite(Source, registry, EmptyHosts);
+        await Assert.That(output).IsEqualTo(Source);
+    }
+
+    /// <summary>An absolute <c>&lt;a href&gt;</c> is a link to visit, not an asset, so it stays external.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task LeavesExternalAnchorLinksAlone()
+    {
+        ExternalAssetRegistry registry = new([.. AssetDirectory]);
+        const string Source = "<p>See <a href=\"https://example.com/docs/\">the docs</a>.</p>";
+        var output = Rewrite(Source, registry, EmptyHosts);
+        await Assert.That(output).IsEqualTo(Source);
+    }
+
+    /// <summary>A <c>&lt;link rel="preconnect"&gt;</c> names an origin, not a file, so it stays external.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task LeavesPreconnectLinkAlone()
+    {
+        ExternalAssetRegistry registry = new([.. AssetDirectory]);
+        const string Source = "<link rel=\"preconnect\" href=\"https://fonts.example\">";
+        var output = Rewrite(Source, registry, EmptyHosts);
+        await Assert.That(output).IsEqualTo(Source);
+    }
+
+    /// <summary>Resource-loading <c>&lt;link&gt;</c> elements localize whatever the <c>rel</c> casing or position.</summary>
+    /// <param name="source">HTML input.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("<link href=\"https://cdn.example/x.css\" rel=\"stylesheet\">")]
+    [Arguments("<link rel=\"Shortcut Icon\" href=\"https://cdn.example/favicon.ico\">")]
+    [Arguments("<link rel=\"preload\" as=\"font\" href=\"https://cdn.example/f.woff2\">")]
+    [Arguments("<LINK REL=\"modulepreload\" HREF=\"https://cdn.example/m.js\">")]
+    [Arguments("<link rel=\"manifest\" href=\"https://cdn.example/site.webmanifest\">")]
+    public async Task RewritesResourceLinkHref(string source)
+    {
+        ExternalAssetRegistry registry = new([.. AssetDirectory]);
+        var output = Rewrite(source, registry, EmptyHosts);
+        await Assert.That(output).Contains("\"/assets/external/");
     }
 
     /// <summary>Helper that runs the scanner and returns the string result.</summary>
