@@ -4,6 +4,7 @@
 
 using System.Globalization;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -39,6 +40,9 @@ public static class Program
     /// <summary>How many directory levels to walk up from <c>AppContext.BaseDirectory</c> looking for the <c>src/</c> root.</summary>
     private const int SrcRootProbeDepth = 8;
 
+    /// <summary>Extension required of the output file.</summary>
+    private const string RequiredOutputExtension = ".js";
+
     /// <summary>Maximum duration of an asset download in minutes.</summary>
     private const int DownloadTimeoutMinutes = 2;
 
@@ -60,7 +64,21 @@ public static class Program
         }
 
         var version = ValueOf(args, "--version") ?? DefaultVersion;
-        var outputPath = ValueOf(args, "--output") ?? DefaultOutputPath();
+        if (!IsVersion(version))
+        {
+            await Console.Error.WriteLineAsync($"  error: --version '{version}' must hold only letters, digits, '.' and '-'.").ConfigureAwait(false);
+            return 1;
+        }
+
+        var srcRoot = FindSrcRoot();
+        var requestedOutput = ValueOf(args, "--output");
+        var outputPath = requestedOutput is null ? DefaultOutputPath(srcRoot) : Path.GetFullPath(requestedOutput);
+        if (!IsAllowedOutput(outputPath, srcRoot))
+        {
+            await Console.Error.WriteLineAsync($"  error: --output '{outputPath}' must be a '{RequiredOutputExtension}' file under '{srcRoot}'.").ConfigureAwait(false);
+            return 1;
+        }
+
         var stdout = Console.Out;
 
         var assetUrl = string.Format(CultureInfo.InvariantCulture, AssetUrlTemplate, version);
@@ -99,13 +117,11 @@ public static class Program
         return 0;
     }
 
-    /// <summary>Resolves the default output path — the package's <c>Assets/lunr.min.js</c> file relative to this tool.</summary>
-    /// <returns>Absolute path.</returns>
-    private static string DefaultOutputPath()
+    /// <summary>Finds the repository's <c>src/</c> folder by walking up from the tool's output folder.</summary>
+    /// <returns>Absolute path of <c>src/</c>, without a trailing separator.</returns>
+    private static string FindSrcRoot()
     {
-        // Tool lives at src/tools/NuStreamDocs.Search.Lunr.Refresh/; package's Assets/ folder
-        // lives at src/NuStreamDocs.Search.Lunr/. Walk up from the tool's bin/ until we hit src/.
-        var srcRoot = AppContext.BaseDirectory;
+        var srcRoot = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
         for (var hops = 0; hops < SrcRootProbeDepth && Path.GetFileName(srcRoot) != "src"; hops++)
         {
             var parent = Path.GetDirectoryName(srcRoot);
@@ -117,7 +133,45 @@ public static class Program
             srcRoot = parent;
         }
 
-        return Path.Combine(srcRoot, "NuStreamDocs.Search.Lunr", "Assets", "lunr.min.js");
+        return Path.GetFullPath(srcRoot);
+    }
+
+    /// <summary>Returns the package's <c>Assets/lunr.min.js</c> path.</summary>
+    /// <param name="srcRoot">Absolute path of <c>src/</c>.</param>
+    /// <returns>Absolute path.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static string DefaultOutputPath(string srcRoot) =>
+        Path.Combine(srcRoot, "NuStreamDocs.Search.Lunr", "Assets", "lunr.min.js");
+
+    /// <summary>Returns true when <paramref name="outputPath"/> is a <c>.js</c> file inside <paramref name="srcRoot"/>.</summary>
+    /// <param name="outputPath">Absolute output path.</param>
+    /// <param name="srcRoot">Absolute path of <c>src/</c>.</param>
+    /// <returns>True when the tool may write there.</returns>
+    /// <remarks>The path comes from the command line and decides where a downloaded file is written, so it is kept inside the repository.</remarks>
+    private static bool IsAllowedOutput(string outputPath, string srcRoot) =>
+        outputPath.StartsWith(srcRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+        && outputPath.EndsWith(RequiredOutputExtension, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Returns true when <paramref name="version"/> is a plain npm version such as <c>2.3.9</c> or <c>3.0.0-beta.1</c>.</summary>
+    /// <param name="version">Version from the command line.</param>
+    /// <returns>True when it holds only letters, digits, dots and hyphens and does not start with a dot.</returns>
+    /// <remarks>The version is placed in the download URL, so path characters such as <c>/</c> must not get through.</remarks>
+    private static bool IsVersion(string version)
+    {
+        if (version.Length is 0 || version[0] is '.')
+        {
+            return false;
+        }
+
+        for (var i = 0; i < version.Length; i++)
+        {
+            if (!char.IsAsciiLetterOrDigit(version[i]) && version[i] is not ('.' or '-'))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Returns the value following <paramref name="flag"/> in <paramref name="args"/>, or null.</summary>
