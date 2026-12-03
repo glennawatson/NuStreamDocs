@@ -41,6 +41,7 @@
     <Project Path="NuStreamDocs.Versions/NuStreamDocs.Versions.csproj" />
     <Project Path="NuStreamDocs.Lightbox/NuStreamDocs.Lightbox.csproj" />
     <Project Path="NuStreamDocs.Feedback/NuStreamDocs.Feedback.csproj" />
+    <Project Path="NuStreamDocs.Comments/NuStreamDocs.Comments.csproj" />
     <Project Path="NuStreamDocs.Blog/NuStreamDocs.Blog.csproj" />
     <Project Path="NuStreamDocs.Blog.MkDocs/NuStreamDocs.Blog.MkDocs.csproj" />
     <Project Path="NuStreamDocs.Glossary/NuStreamDocs.Glossary.csproj" />
@@ -114,6 +115,7 @@
         <Project Path="tests/NuStreamDocs.Versions.Tests/NuStreamDocs.Versions.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Lightbox.Tests/NuStreamDocs.Lightbox.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Feedback.Tests/NuStreamDocs.Feedback.Tests.csproj" />
+        <Project Path="tests/NuStreamDocs.Comments.Tests/NuStreamDocs.Comments.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Blog.Tests/NuStreamDocs.Blog.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Blog.MkDocs.Tests/NuStreamDocs.Blog.MkDocs.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Glossary.Tests/NuStreamDocs.Glossary.Tests.csproj" />

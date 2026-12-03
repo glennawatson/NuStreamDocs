@@ -41,6 +41,7 @@ Welcome to the complete user and module documentation for **NuStreamDocs**.
 - [Page Components: Heroes, Buttons, Cards, Pills, Stats, Quotes & Timelines](modules/components.md): `NuStreamDocs.Components`
 - [Mermaid Diagrams & Image Lightbox](modules/mermaid-and-lightbox.md): `NuStreamDocs.Mermaid`, `NuStreamDocs.Lightbox`
 - [Page Feedback](modules/feedback.md): `NuStreamDocs.Feedback`
+- [Comments with giscus](modules/comments.md): `NuStreamDocs.Comments`
 - [Responsive Images, Dimensions & Figures](modules/images.md): `NuStreamDocs.Images`
 - [Icon Packs](modules/icons.md): `NuStreamDocs.Icons.MaterialDesign`, `NuStreamDocs.Icons.Material`, `NuStreamDocs.Icons.FontAwesome`
 

@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using NuStreamDocs.Building;
+using NuStreamDocs.Comments;
 using NuStreamDocs.Components;
 using NuStreamDocs.Emoji;
 using NuStreamDocs.Feedback;
@@ -432,6 +433,26 @@ public class PluginThemeIntegrationTests
 
         var hidden = await BuildPageAsync(theme, "---\nfeedback: false\n---\n# Index\n", static b => b.UseFeedback());
         await Assert.That(hidden).DoesNotContain("class=\"nd-feedback\"");
+    }
+
+    /// <summary>The giscus section ends the article with its settings, and <c>comments: false</c> removes it.</summary>
+    /// <param name="theme">Theme variant under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task GiscusSectionEndsTheArticleUnlessHidden(ThemeKind theme)
+    {
+        var html = await BuildPageAsync(theme, TitleOnlyPage, static b => b.UseGiscus("o/r"u8, "R_1"u8, "General"u8, "DIC_1"u8));
+        await Assert.That(html).Contains("data-repo=\"o/r\"");
+        await Assert.That(html).Contains("assets/extensions/comments.js");
+        await Assert.That(html.IndexOf("data-nd-comments", StringComparison.Ordinal)).IsLessThan(html.IndexOf("</article>", StringComparison.Ordinal));
+
+        var hidden = await BuildPageAsync(
+            theme,
+            "---\ncomments: false\n---\n# Index\n",
+            static b => b.UseGiscus("o/r"u8, "R_1"u8, "General"u8, "DIC_1"u8));
+        await Assert.That(hidden).DoesNotContain("data-nd-comments");
     }
 
     /// <summary>Builds a single-page site through the chosen theme and returns the rendered HTML for <c>index.md</c>.</summary>

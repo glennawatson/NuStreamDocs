@@ -120,6 +120,7 @@ Each module ships as its own NuGet package so you only pull what you use. Click 
 | [`NuStreamDocs.Mermaid`][Mer] | [![ver][MerV]][Mer] | [Guide](docs/modules/mermaid-and-lightbox.md) | `.UseMermaid()` | Fenced `mermaid` diagram rendering. |
 | [`NuStreamDocs.Lightbox`][LB] | [![ver][LBV]][LB] | [Guide](docs/modules/mermaid-and-lightbox.md) | `.UseLightbox()` | `glightbox` zoomable content images. |
 | [`NuStreamDocs.Feedback`][FdbkPkg] | [![ver][FdbkPkgV]][FdbkPkg] | [Guide](docs/modules/feedback.md) | `.UseFeedback()` | A "Was this page helpful?" widget that reports the answer to Google Analytics, Plausible, Umami or Fathom. |
+| [`NuStreamDocs.Comments`][CmtPkg] | [![ver][CmtPkgV]][CmtPkg] | [Guide](docs/modules/comments.md) | `.UseGiscus(...)` | giscus (GitHub Discussions) comments with light and dark theme following. |
 | [`NuStreamDocs.Images`][Images] | [![ver][ImagesV]][Images] | [Guide](docs/modules/images.md) | `.UseImages()` | Zero-CLS PNG/JPEG/GIF/WebP/AVIF/SVG dimension reader, `loading="lazy"`, `decoding="async"`, and `<figure>` captions. |
 | [`NuStreamDocs.Icons.MaterialDesign`][IcMD] | [![ver][IcMDV]][IcMD] | [Guide](docs/modules/icons.md) | `new MdiIconResolver()` | Inline SVG Pictogrammers Material Design Icons (~7,400 icons). |
 | [`NuStreamDocs.Icons.Material`][IcM] | [![ver][IcMV]][IcM] | [Guide](docs/modules/icons.md) | `.UseMaterialIcons()` | Google Material Icons / Symbols stylesheet link. |
@@ -283,6 +284,8 @@ MIT. See [LICENSE](LICENSE) and [Acknowledgements & Third-Party Credits](docs/ac
 [LBV]: https://img.shields.io/nuget/v/NuStreamDocs.Lightbox.svg?label=
 [FdbkPkg]: https://www.nuget.org/packages/NuStreamDocs.Feedback/
 [FdbkPkgV]: https://img.shields.io/nuget/v/NuStreamDocs.Feedback.svg?label=
+[CmtPkg]: https://www.nuget.org/packages/NuStreamDocs.Comments/
+[CmtPkgV]: https://img.shields.io/nuget/v/NuStreamDocs.Comments.svg?label=
 [Images]: https://www.nuget.org/packages/NuStreamDocs.Images/
 [ImagesV]: https://img.shields.io/nuget/v/NuStreamDocs.Images.svg?label=
 [Vid]: https://www.nuget.org/packages/NuStreamDocs.Videos/
