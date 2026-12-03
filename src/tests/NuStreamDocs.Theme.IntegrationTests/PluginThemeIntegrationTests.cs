@@ -214,6 +214,31 @@ public class PluginThemeIntegrationTests
         await Assert.That(html).Contains("Second");
     }
 
+    /// <summary>Linked tabs add the deferred sync script to a page with tabs on both themes.</summary>
+    /// <param name="theme">Theme variant under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task LinkedTabsAddSyncScript(ThemeKind theme)
+    {
+        const string Source = """
+                              # Hi
+
+                              === "C#"
+                                  first body
+
+                              === "F#"
+                                  second body
+                              """;
+
+        var html = await BuildPageAsync(theme, Source, static b => b.UseTabs(static o => o with { LinkTabs = true }));
+        await Assert.That(html).Contains("src=\"/assets/extensions/tabs-link.js\"");
+
+        var plain = await BuildPageAsync(theme, Source, static b => b.UseTabs());
+        await Assert.That(plain).DoesNotContain("tabs-link.js");
+    }
+
     /// <summary>A bullet list emits <c>&lt;ul&gt;</c> + <c>&lt;li&gt;</c> on both themes (covers the recent emitter bug fix).</summary>
     /// <param name="theme">Theme variant under test.</param>
     /// <returns>Async test.</returns>

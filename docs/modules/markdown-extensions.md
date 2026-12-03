@@ -67,6 +67,29 @@ builder.UseAdmonitions(static options => options with { GitHubAlerts = false });
     ```
 ```
 
+#### Linked tabs
+
+Tab linking is off by default. Turn it on and every tab group on a page that has a tab with the
+same label switches together. If a reader picks "Linux" in one group, all the other groups switch
+to "Linux" too. The clicked tab stays where it is on screen, so the page does not jump.
+
+```csharp
+builder.UseTabs(static options => options with { LinkTabs = true });
+```
+
+- The reader's choice is saved in the browser (`localStorage`, key `nstd-tab-label`). It is applied
+  on later page loads and after each soft navigation, so the choice follows the reader across the site.
+- Groups that have no tab with the chosen label are left alone.
+- Linking works by label text only. There is no group key, so every group that uses the same
+  label is linked.
+- The script (`assets/extensions/tabs-link.js`) is added only to pages that contain tabs. It loads
+  with `defer` and uses no third-party library.
+- Keyboard and screen reader behavior is unchanged. The tabs stay native radio buttons, and the
+  script only sets which one is checked.
+- Material for MkDocs has its own `content.tabs.link` feature. It only acts on the `[data-tabs]`
+  markup that Material generates. NuStreamDocs tabs do not use that markup, so the theme script
+  ignores them and the two do not conflict.
+
 ### Tables, Task Checklists, Footnotes & Abbreviations
 
 ```markdown

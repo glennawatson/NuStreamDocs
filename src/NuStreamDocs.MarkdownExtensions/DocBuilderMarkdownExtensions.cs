@@ -71,6 +71,16 @@ public static class DocBuilderMarkdownExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public DocBuilder UseTabs() => builder.UsePlugin(new TabsPlugin());
 
+        /// <summary>Registers <see cref="TabsPlugin"/> with configured options.</summary>
+        /// <param name="configure">Options transform.</param>
+        /// <returns>The builder for chaining.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="configure"/> is <c>null</c>.</exception>
+        public DocBuilder UseTabs(Func<TabsOptions, TabsOptions> configure)
+        {
+            ArgumentNullException.ThrowIfNull(configure);
+            return builder.UsePlugin(new TabsPlugin(configure(TabsOptions.Default)));
+        }
+
         /// <summary>Registers <see cref="CheckListPlugin"/>.</summary>
         /// <returns>The builder for chaining.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
