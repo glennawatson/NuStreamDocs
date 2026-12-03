@@ -48,8 +48,10 @@
 
     <MakeDir Directories="$(PagefindDownloadFolder)%(PagefindArchive.Identity)"/>
 
-    <!-- tar ships with Windows 10 and later, macOS and Linux. -->
-    <Exec Command="tar -xzf &quot;$(PagefindDownloadFolder)pagefind-v$(PagefindVersion)-%(PagefindArchive.RustTarget).tar.gz&quot; -C &quot;$(PagefindDownloadFolder)%(PagefindArchive.Identity)&quot; %(PagefindArchive.BinaryName)"
+    <!-- tar ships with Windows 10 and later, macOS and Linux. It runs inside the RID folder with plain relative names,
+         because GNU tar on Windows reads backslashes as escapes and a drive letter as a remote host. -->
+    <Exec Command="tar -xzf ../pagefind-v$(PagefindVersion)-%(PagefindArchive.RustTarget).tar.gz %(PagefindArchive.BinaryName)"
+          WorkingDirectory="$(PagefindDownloadFolder)%(PagefindArchive.Identity)"
           Condition="!Exists('$(PagefindDownloadFolder)%(PagefindArchive.Identity)/%(PagefindArchive.BinaryName)')"/>
 
     <ItemGroup>
