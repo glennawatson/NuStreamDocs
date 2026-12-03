@@ -16,18 +16,50 @@
     <Using Include="Microsoft.Extensions.Logging"/>
   </ItemGroup>
 
-  <!-- Per-RID Pagefind native binaries.
-       Layout: runtimes/[rid]/native/pagefind[.exe]
-       Refreshed by `dotnet run` against src/tools/NuStreamDocs.Search.Pagefind.Refresh.
-       The NuGet runtimes/ convention ships only the binary matching the consumer's RID at
-       publish time, so a 30 MB package translates into ~6 MB on the consumer's bin/. -->
+  <!-- Per-RID Pagefind native binaries, packed as runtimes/[rid]/native/pagefind[.exe].
+       They are not committed. Packing downloads each official release archive, checks it against the
+       SHA-256 pinned here, and extracts the binary. To move to a new release, change PagefindVersion
+       and copy each archive's hash from the .sha256 file published beside it, then bump
+       PagefindCli.PinnedVersion to match. -->
+  <PropertyGroup>
+    <PagefindVersion>1.5.2</PagefindVersion>
+    <PagefindDownloadFolder>$(BaseIntermediateOutputPath)pagefind/$(PagefindVersion)/</PagefindDownloadFolder>
+  </PropertyGroup>
+
   <ItemGroup>
-    <Content Include="runtimes\**\*"
-             Pack="true"
-             PackagePath="runtimes"
-             CopyToOutputDirectory="PreserveNewest"
-             CopyToPublishDirectory="PreserveNewest"/>
+    <PagefindArchive Include="linux-x64" RustTarget="x86_64-unknown-linux-musl" BinaryName="pagefind" Sha256="afb824a9e7f64905a934900481cea5be679c03975e527329e0e5e6cc70f5feda"/>
+    <PagefindArchive Include="linux-arm64" RustTarget="aarch64-unknown-linux-musl" BinaryName="pagefind" Sha256="f50ec608bcbf431cebd84e0efa3a5b041ee63df2ad81f138023e0cfd2f509424"/>
+    <PagefindArchive Include="win-x64" RustTarget="x86_64-pc-windows-msvc" BinaryName="pagefind.exe" Sha256="fab125d5e8e2d3481ffe7d36dec6e101f54a6581cd51cf5e2e09220d4bc78e9c"/>
+    <PagefindArchive Include="osx-x64" RustTarget="x86_64-apple-darwin" BinaryName="pagefind" Sha256="26f51b4ba921897142338fb13b836420696e251fe197b1782ea7981de311156d"/>
+    <PagefindArchive Include="osx-arm64" RustTarget="aarch64-apple-darwin" BinaryName="pagefind" Sha256="7286f394a349bd37677d44a65a20078a02b1747da0b0814d83403bf86be17abe"/>
   </ItemGroup>
+
+  <!-- Runs in the outer build that packs, once for all target frameworks, so parallel inner builds
+       never download into the same folder. The library finds Pagefind on PATH when the binary is absent. -->
+  <Target Name="DownloadPagefindBinaries" BeforeTargets="_GetPackageFiles">
+    <DownloadFile SourceUrl="https://github.com/CloudCannon/pagefind/releases/download/v$(PagefindVersion)/pagefind-v$(PagefindVersion)-%(PagefindArchive.RustTarget).tar.gz"
+                  DestinationFolder="$(PagefindDownloadFolder)"
+                  Retries="3"
+                  Condition="!Exists('$(PagefindDownloadFolder)%(PagefindArchive.Identity)/%(PagefindArchive.BinaryName)')"/>
+
+    <VerifyFileHash File="$(PagefindDownloadFolder)pagefind-v$(PagefindVersion)-%(PagefindArchive.RustTarget).tar.gz"
+                    Hash="%(PagefindArchive.Sha256)"
+                    Condition="!Exists('$(PagefindDownloadFolder)%(PagefindArchive.Identity)/%(PagefindArchive.BinaryName)')"/>
+
+    <MakeDir Directories="$(PagefindDownloadFolder)%(PagefindArchive.Identity)"/>
+
+    <!-- tar ships with Windows 10 and later, macOS and Linux. It runs inside the RID folder with plain relative names,
+         because GNU tar on Windows reads backslashes as escapes and a drive letter as a remote host. -->
+    <Exec Command="tar -xzf ../pagefind-v$(PagefindVersion)-%(PagefindArchive.RustTarget).tar.gz %(PagefindArchive.BinaryName)"
+          WorkingDirectory="$(PagefindDownloadFolder)%(PagefindArchive.Identity)"
+          Condition="!Exists('$(PagefindDownloadFolder)%(PagefindArchive.Identity)/%(PagefindArchive.BinaryName)')"/>
+
+    <ItemGroup>
+      <Content Include="$(PagefindDownloadFolder)%(PagefindArchive.Identity)/%(PagefindArchive.BinaryName)"
+               Pack="true"
+               PackagePath="runtimes/%(PagefindArchive.Identity)/native"/>
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <InternalsVisibleTo Include="NuStreamDocs.Search.Pagefind.Tests"/>
