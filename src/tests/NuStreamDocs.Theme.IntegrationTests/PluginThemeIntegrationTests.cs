@@ -17,6 +17,9 @@ namespace NuStreamDocs.Theme.IntegrationTests;
 /// <summary>End-to-end render tests that confirm each plugin's output flows through both Material 2 and Material 3 page templates.</summary>
 public class PluginThemeIntegrationTests
 {
+    /// <summary>Markdown for a page with only a title.</summary>
+    private const string TitleOnlyPage = "# Index";
+
     /// <summary>Theme variants the parameterized tests run against.</summary>
     public enum ThemeKind
     {
@@ -148,7 +151,7 @@ public class PluginThemeIntegrationTests
     [Arguments(ThemeKind.Material3)]
     public async Task NavTabsRenderInPageShell(ThemeKind theme)
     {
-        const string Source = "# Index";
+        const string Source = TitleOnlyPage;
         var html = await BuildPageAsync(
             theme,
             Source,
@@ -167,11 +170,50 @@ public class PluginThemeIntegrationTests
     [Test]
     public async Task Material3HeaderUsesSvgControls()
     {
-        const string Source = "# Index";
+        const string Source = TitleOnlyPage;
         var html = await BuildPageAsync(ThemeKind.Material3, Source, static _ => { });
 
         await Assert.That(html).Contains("data-md-component=\"palette-toggle\"");
         await Assert.That(html).Contains("<svg viewBox=\"0 0 24 24\"");
+    }
+
+    /// <summary>The Material 3 hamburger is a real button, so it needs no ARIA role or tabindex.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task Material3HamburgerIsAButton()
+    {
+        var html = await BuildPageAsync(ThemeKind.Material3, TitleOnlyPage, static _ => { });
+
+        await Assert.That(html).Contains("<button type=\"button\" class=\"md-header__button md-icon\" data-md-component=\"hamburger\"");
+        await Assert.That(html).DoesNotContain("role=\"button\"");
+    }
+
+    /// <summary>Without a search plugin the page has no search box and no search toggle, so no unlabeled form control is left behind.</summary>
+    /// <param name="theme">Theme variant under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task OmitsSearchBoxWithoutSearchPlugin(ThemeKind theme)
+    {
+        var html = await BuildPageAsync(theme, TitleOnlyPage, static _ => { });
+
+        await Assert.That(html).DoesNotContain("id=\"__search\"");
+        await Assert.That(html).DoesNotContain("data-md-component=\"search\"");
+    }
+
+    /// <summary>A registered search plugin brings back the search box and its toggle.</summary>
+    /// <param name="theme">Theme variant under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task RendersSearchBoxWithSearchPlugin(ThemeKind theme)
+    {
+        var html = await BuildPageAsync(theme, TitleOnlyPage, static b => b.UsePlugin(new SearchUiProviderPlugin()));
+
+        await Assert.That(html).Contains("data-md-toggle=\"search\"");
+        await Assert.That(html).Contains("data-md-component=\"search\"");
     }
 
     /// <summary>An emoji shortcode expands to an inline span on both themes.</summary>

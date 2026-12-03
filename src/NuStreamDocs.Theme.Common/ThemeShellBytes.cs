@@ -89,6 +89,9 @@ internal static class ThemeShellBytes
     /// <summary>Gets the UTF-8 template-data key for <c>toc_follow</c>.</summary>
     internal static byte[] TocFollowKey { get; } = [.. "toc_follow"u8];
 
+    /// <summary>Gets the UTF-8 template-data key for <c>search_enabled</c>, set when a search plugin is registered.</summary>
+    internal static byte[] SearchEnabledKey { get; } = [.. "search_enabled"u8];
+
     /// <summary>Gets the UTF-8 template-data key for <c>prev_url</c>.</summary>
     internal static byte[] PrevUrlKey { get; } = [.. "prev_url"u8];
 

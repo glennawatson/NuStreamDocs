@@ -171,13 +171,9 @@
         initializeSearchShell();
         initializeRepoStats();
 
-        /* Hamburger is a <label for="__drawer">. We hijack the click and toggle
-           the checkbox in JS — iOS Safari sometimes drops the label-for association
-           when the input is visually-hidden via clip-path, so taking the toggle
-           path explicitly is the most portable option. preventDefault stops the
-           native label action so we don't double-toggle.
-           The keydown handler covers Space/Enter (label doesn't activate on those
-           natively); change-listener mirrors checked state into aria-expanded. */
+        /* The hamburger is a <button> that toggles the __drawer checkbox the
+           drawer CSS keys on. A button handles Space and Enter natively; the
+           change listener mirrors the checked state into aria-expanded. */
         var drawerBtn = document.querySelector("[data-md-component=\"hamburger\"]");
         var drawerCheckbox = document.getElementById("__drawer");
         if (drawerBtn && drawerCheckbox) {
@@ -185,20 +181,11 @@
                 drawerBtn.setAttribute("aria-expanded", drawerCheckbox.checked ? "true" : "false");
             }
 
-            function toggleDrawer(event) {
-                event.preventDefault();
-                drawerCheckbox.checked = !drawerCheckbox.checked;
-                drawerCheckbox.dispatchEvent(new Event("change"));
-            }
-
             syncExpanded();
             drawerCheckbox.addEventListener("change", syncExpanded);
-            drawerBtn.addEventListener("click", toggleDrawer);
-            drawerBtn.addEventListener("keydown", function (event) {
-                if (event.key !== " " && event.key !== "Enter") {
-                    return;
-                }
-                toggleDrawer(event);
+            drawerBtn.addEventListener("click", function () {
+                drawerCheckbox.checked = !drawerCheckbox.checked;
+                drawerCheckbox.dispatchEvent(new Event("change"));
             });
         }
 

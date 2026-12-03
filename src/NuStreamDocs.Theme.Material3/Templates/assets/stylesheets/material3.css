@@ -313,6 +313,30 @@ a:hover {
     text-overflow: ellipsis;
 }
 
+/* ----- Back-to-top button. ----- */
+.md-top {
+    position: fixed;
+    right: 1rem;
+    bottom: 1rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.4rem;
+    height: 2.4rem;
+    border: 0;
+    border-radius: 50%;
+    background: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+    cursor: pointer;
+    text-decoration: none;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, .2);
+    transition: opacity .15s ease;
+}
+
+.md-top[hidden] {
+    display: none;
+}
+
 /* ----- Top tabs. ----- */
 .md-tabs {
     background: var(--md-sys-color-surface);
@@ -1296,8 +1320,7 @@ a:hover {
     display: none;
 }
 
-/* Click on the inner SVG should register on the label, not the SVG — iOS Safari
-   sometimes drops the label `for` association when the tap lands on a child element. */
+/* Taps on the inner SVG register on the button itself. */
 [data-md-component="hamburger"] svg {
     pointer-events: none;
 }

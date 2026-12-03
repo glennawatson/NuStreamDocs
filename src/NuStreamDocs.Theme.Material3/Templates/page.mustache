@@ -30,8 +30,8 @@
 </head>
 <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
 <a href="#md-content" class="md-skip">Skip to content</a>
-<input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
-<input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+<input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off" aria-hidden="true" tabindex="-1">
+{{#search_enabled}}<input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off" aria-hidden="true" tabindex="-1">{{/search_enabled}}
 <label class="md-overlay" for="__drawer"></label>
 <div class="md-container">
     {{> header}}
@@ -50,28 +50,6 @@
 </div>
 {{#scroll_to_top}}
     <button type="button" class="md-top" data-md-component="top" aria-label="Back to top" hidden>&#8593;</button>
-    <style>.md-top {
-        position: fixed;
-        right: 1rem;
-        bottom: 1rem;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 2.4rem;
-        height: 2.4rem;
-        border-radius: 50%;
-        background: var(--md3-primary, #6750a4);
-        color: #fff;
-        border: 0;
-        cursor: pointer;
-        text-decoration: none;
-        box-shadow: 0 2px 6px rgba(0, 0, 0, .2);
-        transition: opacity .15s ease
-    }
-
-    .md-top[hidden] {
-        display: none
-    }</style>
     <script>(function () {
         var b = document.querySelector('[data-md-component=top]');
         if (!b) return;
@@ -79,12 +57,22 @@
             window.scrollTo({top: 0, behavior: 'smooth'})
         });
 
+        // Read the scroll position once per frame, so neither page load nor scrolling forces a synchronous layout.
+        var queued = false;
+
         function u() {
-            if (window.scrollY > 200) b.removeAttribute('hidden'); else b.setAttribute('hidden', '')
+            queued = false;
+            b.hidden = window.scrollY <= 200
         }
 
-        u();
-        window.addEventListener('scroll', u, {passive: true})
+        function q() {
+            if (queued) return;
+            queued = true;
+            requestAnimationFrame(u)
+        }
+
+        q();
+        window.addEventListener('scroll', q, {passive: true})
     })();</script>
 {{/scroll_to_top}}
 {{#toc_follow}}
