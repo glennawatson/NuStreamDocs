@@ -12,7 +12,7 @@ namespace NuStreamDocs.MarkdownExtensions.Tabs;
 
 /// <summary>Content-tabs plugin — rewrites <c>=== "Title"</c> blocks into a radio-button-driven tabbed group.</summary>
 [System.Diagnostics.DebuggerDisplay("TabsPlugin: {Name}")]
-public sealed class TabsPlugin : IPagePreRenderPlugin, IStaticAssetProvider, IHeadExtraProvider
+public sealed class TabsPlugin : IPagePreRenderPlugin, IPagePostRenderPlugin, IStaticAssetProvider, IHeadExtraProvider
 {
     /// <summary>Stylesheet shipped with every site.</summary>
     private static readonly byte[] CssBytes =
@@ -39,6 +39,15 @@ public sealed class TabsPlugin : IPagePreRenderPlugin, IStaticAssetProvider, IHe
     /// <inheritdoc/>
     public (FilePath Path, byte[] Bytes)[] StaticAssets => [(AssetFilePath, CssBytes)];
 
+    /// <inheritdoc/>
+    public PluginPriority PostRenderPriority => PageStylesheetPruner.PostRenderPriority;
+
+    /// <summary>Gets the path the stylesheet link's <c>href</c> ends with.</summary>
+    private static ReadOnlySpan<byte> StylesheetPath => "assets/extensions/tabs.css"u8;
+
+    /// <summary>Gets the markup a tab group writes into the page body.</summary>
+    private static ReadOnlySpan<byte> BodyMarker => "tabbed-set"u8;
+
     /// <summary>Gets the stylesheet link injected on every page.</summary>
     private static ReadOnlySpan<byte> LinkBytes => """<link rel="stylesheet" href="/assets/extensions/tabs.css">"""u8;
 
@@ -55,4 +64,14 @@ public sealed class TabsPlugin : IPagePreRenderPlugin, IStaticAssetProvider, IHe
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteHeadExtra(IBufferWriter<byte> writer) => writer.Write(LinkBytes);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    bool IPagePostRenderPlugin.NeedsRewrite(ReadOnlySpan<byte> html) =>
+        PageStylesheetPruner.IsUnused(html, StylesheetPath, BodyMarker);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void PostRender(in PagePostRenderContext context) =>
+        PageStylesheetPruner.WriteWithoutLink(context.Html, StylesheetPath, context.Output);
 }

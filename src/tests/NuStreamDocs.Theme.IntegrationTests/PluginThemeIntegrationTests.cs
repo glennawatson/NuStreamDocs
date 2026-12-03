@@ -75,6 +75,28 @@ public class PluginThemeIntegrationTests
         await Assert.That(html).Contains("admonition-title");
     }
 
+    /// <summary>A page links only the extension stylesheets for markup it actually contains.</summary>
+    /// <param name="theme">Theme variant under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task LinksOnlyTheExtensionStylesheetsAPageUses(ThemeKind theme)
+    {
+        const string Source = """
+                              # Hi
+
+                              !!! note
+                                  A note body.
+                              """;
+
+        var html = await BuildPageAsync(theme, Source, static b => b.UseCommonMarkdownExtensions());
+        await Assert.That(html).Contains("extensions/admonition.css");
+        await Assert.That(html).DoesNotContain("extensions/details.css");
+        await Assert.That(html).DoesNotContain("extensions/tabs.css");
+        await Assert.That(html).DoesNotContain("extensions/checklist.css");
+    }
+
     /// <summary>A pymdownx-style tabbed block emits the <c>tabbed-set</c> wrapper on both themes.</summary>
     /// <param name="theme">Theme variant under test.</param>
     /// <returns>Async test.</returns>

@@ -12,7 +12,7 @@ namespace NuStreamDocs.MarkdownExtensions.Details;
 
 /// <summary>Collapsible-details plugin — rewrites <c>???</c> (collapsed) and <c>???+</c> (open) blocks into <c>&lt;details&gt;</c> elements.</summary>
 [System.Diagnostics.DebuggerDisplay("DetailsPlugin: {Name}")]
-public sealed class DetailsPlugin : IPagePreRenderPlugin, IStaticAssetProvider, IHeadExtraProvider
+public sealed class DetailsPlugin : IPagePreRenderPlugin, IPagePostRenderPlugin, IStaticAssetProvider, IHeadExtraProvider
 {
     /// <summary>Stylesheet shipped with every site.</summary>
     private static readonly byte[] CssBytes =
@@ -44,6 +44,15 @@ public sealed class DetailsPlugin : IPagePreRenderPlugin, IStaticAssetProvider, 
     /// <inheritdoc/>
     public (FilePath Path, byte[] Bytes)[] StaticAssets => [(AssetFilePath, CssBytes)];
 
+    /// <inheritdoc/>
+    public PluginPriority PostRenderPriority => PageStylesheetPruner.PostRenderPriority;
+
+    /// <summary>Gets the path the stylesheet link's <c>href</c> ends with.</summary>
+    private static ReadOnlySpan<byte> StylesheetPath => "assets/extensions/details.css"u8;
+
+    /// <summary>Gets the markup a collapsible block writes into the page body.</summary>
+    private static ReadOnlySpan<byte> BodyMarker => "<details"u8;
+
     /// <summary>Gets the stylesheet link injected on every page.</summary>
     private static ReadOnlySpan<byte> LinkBytes => """<link rel="stylesheet" href="/assets/extensions/details.css">"""u8;
 
@@ -60,4 +69,14 @@ public sealed class DetailsPlugin : IPagePreRenderPlugin, IStaticAssetProvider, 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteHeadExtra(IBufferWriter<byte> writer) => writer.Write(LinkBytes);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    bool IPagePostRenderPlugin.NeedsRewrite(ReadOnlySpan<byte> html) =>
+        PageStylesheetPruner.IsUnused(html, StylesheetPath, BodyMarker);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void PostRender(in PagePostRenderContext context) =>
+        PageStylesheetPruner.WriteWithoutLink(context.Html, StylesheetPath, context.Output);
 }

@@ -12,7 +12,7 @@ namespace NuStreamDocs.MarkdownExtensions.Admonitions;
 
 /// <summary>Rewrites <c>!!! type "title"</c> blocks and GitHub <c>&gt; [!TYPE]</c> alerts into admonition HTML and ships the stylesheet.</summary>
 [System.Diagnostics.DebuggerDisplay("AdmonitionPlugin: {Name}")]
-public sealed class AdmonitionPlugin : IPagePreRenderPlugin, IStaticAssetProvider, IHeadExtraProvider
+public sealed class AdmonitionPlugin : IPagePreRenderPlugin, IPagePostRenderPlugin, IStaticAssetProvider, IHeadExtraProvider
 {
     /// <summary>Stylesheet shipped with every site.</summary>
     private static readonly byte[] CssBytes =
@@ -61,6 +61,15 @@ public sealed class AdmonitionPlugin : IPagePreRenderPlugin, IStaticAssetProvide
     /// <inheritdoc/>
     public (FilePath Path, byte[] Bytes)[] StaticAssets => [(AssetFilePath, CssBytes)];
 
+    /// <inheritdoc/>
+    public PluginPriority PostRenderPriority => PageStylesheetPruner.PostRenderPriority;
+
+    /// <summary>Gets the path the stylesheet link's <c>href</c> ends with.</summary>
+    private static ReadOnlySpan<byte> StylesheetPath => "assets/extensions/admonition.css"u8;
+
+    /// <summary>Gets the markup an admonition writes into the page body.</summary>
+    private static ReadOnlySpan<byte> BodyMarker => "admonition"u8;
+
     /// <summary>Gets the stylesheet link injected on every page.</summary>
     private static ReadOnlySpan<byte> LinkBytes => """<link rel="stylesheet" href="/assets/extensions/admonition.css">"""u8;
 
@@ -78,4 +87,14 @@ public sealed class AdmonitionPlugin : IPagePreRenderPlugin, IStaticAssetProvide
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteHeadExtra(IBufferWriter<byte> writer) => writer.Write(LinkBytes);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    bool IPagePostRenderPlugin.NeedsRewrite(ReadOnlySpan<byte> html) =>
+        PageStylesheetPruner.IsUnused(html, StylesheetPath, BodyMarker);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void PostRender(in PagePostRenderContext context) =>
+        PageStylesheetPruner.WriteWithoutLink(context.Html, StylesheetPath, context.Output);
 }
