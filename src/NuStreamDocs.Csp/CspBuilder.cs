@@ -3,42 +3,65 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
 
 namespace NuStreamDocs.Csp;
 
 /// <summary>Builds the <c>Content-Security-Policy</c> directive string for a page from its inline-block hashes and the configured options.</summary>
 public static class CspBuilder
 {
+    /// <summary>Position of <c>frame-ancestors</c> in a header policy, after <c>object-src</c>, so the header output keeps its directive order.</summary>
+    private const int FrameAncestorsPosition = 3;
+
+    /// <summary>Directive names browsers ignore when the policy arrives in a <c>&lt;meta&gt;</c> element; they only work as a response header.</summary>
+    private static readonly byte[][] HeaderOnlyDirectives =
+    [
+        [.. "frame-ancestors"u8],
+        [.. "report-uri"u8],
+        [.. "report-to"u8],
+        [.. "sandbox"u8],
+    ];
+
     /// <summary>Gets the self source bytes.</summary>
     private static ReadOnlySpan<byte> SelfSource => "'self'"u8;
 
-    /// <summary>Builds the CSP value (the <c>content="…"</c> string) for one page.</summary>
+    /// <summary>Builds the CSP value for one page, for a <c>Content-Security-Policy</c> response header.</summary>
     /// <param name="scriptHashes"><c>'sha256-…'</c> tokens for the page's inline scripts (used only when <see cref="CspOptions.HashInlineScripts"/> is true).</param>
     /// <param name="styleHashes"><c>'sha256-…'</c> tokens for the page's inline styles (used only when <see cref="CspOptions.HashInlineStyles"/> is true).</param>
     /// <param name="options">Plugin options.</param>
     /// <returns>The CSP value bytes.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static byte[] Build(
         IReadOnlyList<byte[]> scriptHashes,
         IReadOnlyList<byte[]> styleHashes,
-        in CspOptions options)
+        in CspOptions options) =>
+        Build(scriptHashes, styleHashes, options, false);
+
+    /// <summary>Builds the CSP value for one page's <c>&lt;meta http-equiv&gt;</c> element, leaving out the directives that only work as a response header.</summary>
+    /// <param name="scriptHashes"><c>'sha256-…'</c> tokens for the page's inline scripts (used only when <see cref="CspOptions.HashInlineScripts"/> is true).</param>
+    /// <param name="styleHashes"><c>'sha256-…'</c> tokens for the page's inline styles (used only when <see cref="CspOptions.HashInlineStyles"/> is true).</param>
+    /// <param name="options">Plugin options.</param>
+    /// <returns>The CSP value bytes.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static byte[] BuildForMetaElement(
+        IReadOnlyList<byte[]> scriptHashes,
+        IReadOnlyList<byte[]> styleHashes,
+        in CspOptions options) =>
+        Build(scriptHashes, styleHashes, options, true);
+
+    /// <summary>Builds the CSP value for one page.</summary>
+    /// <param name="scriptHashes">Hash tokens for the page's inline scripts.</param>
+    /// <param name="styleHashes">Hash tokens for the page's inline styles.</param>
+    /// <param name="options">Plugin options.</param>
+    /// <param name="metaElement">True to leave out the header-only directives.</param>
+    /// <returns>The CSP value bytes.</returns>
+    private static byte[] Build(
+        IReadOnlyList<byte[]> scriptHashes,
+        IReadOnlyList<byte[]> styleHashes,
+        in CspOptions options,
+        bool metaElement)
     {
-        var directives = new List<Directive>
-        {
-            new([.. "default-src"u8], [options.DefaultSrc]),
-            new([.. "base-uri"u8], [options.BaseUri]),
-            new([.. "object-src"u8], [[.. "'none'"u8]]),
-            new([.. "frame-ancestors"u8], [options.FrameAncestors]),
-            new([.. "img-src"u8], [[.. SelfSource], [.. "data:"u8]]),
-            new([.. "font-src"u8], [[.. SelfSource]]),
-            new([.. "style-src"u8], InlineSourceList(options.HashInlineStyles, styleHashes)),
-            new([.. "script-src"u8], InlineSourceList(options.HashInlineScripts, scriptHashes)),
-        };
-
-        for (var i = 0; i < options.ExtraSources.Length; i++)
-        {
-            FindOrAdd(directives, options.ExtraSources[i].Directive).Sources.Add(options.ExtraSources[i].Source);
-        }
-
+        var directives = CreateDirectives(scriptHashes, styleHashes, options, metaElement);
         ArrayBufferWriter<byte> sink = new();
         var first = true;
         for (var i = 0; i < directives.Count; i++)
@@ -52,8 +75,65 @@ public static class CspBuilder
             }
         }
 
+        WriteTrailingDirectives(sink, ref first, options, metaElement);
+        return sink.WrittenSpan.ToArray();
+    }
+
+    /// <summary>Creates the source-list directives, with the configured extra sources merged in.</summary>
+    /// <param name="scriptHashes">Hash tokens for the page's inline scripts.</param>
+    /// <param name="styleHashes">Hash tokens for the page's inline styles.</param>
+    /// <param name="options">Plugin options.</param>
+    /// <param name="metaElement">True to leave out the header-only directives.</param>
+    /// <returns>The directives in output order.</returns>
+    private static List<Directive> CreateDirectives(
+        IReadOnlyList<byte[]> scriptHashes,
+        IReadOnlyList<byte[]> styleHashes,
+        in CspOptions options,
+        bool metaElement)
+    {
+        var directives = new List<Directive>
+        {
+            new([.. "default-src"u8], [options.DefaultSrc]),
+            new([.. "base-uri"u8], [options.BaseUri]),
+            new([.. "object-src"u8], [[.. "'none'"u8]]),
+            new([.. "img-src"u8], [[.. SelfSource], [.. "data:"u8]]),
+            new([.. "font-src"u8], [[.. SelfSource]]),
+            new([.. "style-src"u8], InlineSourceList(options.HashInlineStyles, styleHashes)),
+            new([.. "script-src"u8], InlineSourceList(options.HashInlineScripts, scriptHashes)),
+        };
+
+        if (!metaElement)
+        {
+            directives.Insert(FrameAncestorsPosition, new([.. "frame-ancestors"u8], [options.FrameAncestors]));
+        }
+
+        for (var i = 0; i < options.ExtraSources.Length; i++)
+        {
+            if (metaElement && IsHeaderOnly(options.ExtraSources[i].Directive))
+            {
+                continue;
+            }
+
+            FindOrAdd(directives, options.ExtraSources[i].Directive).Sources.Add(options.ExtraSources[i].Source);
+        }
+
+        return directives;
+    }
+
+    /// <summary>Writes the verbatim extra directives, <c>upgrade-insecure-requests</c> and <c>report-uri</c>.</summary>
+    /// <param name="sink">Destination.</param>
+    /// <param name="first">Tracks whether the next write is the first directive.</param>
+    /// <param name="options">Plugin options.</param>
+    /// <param name="metaElement">True to leave out the header-only directives.</param>
+    private static void WriteTrailingDirectives(IBufferWriter<byte> sink, ref bool first, in CspOptions options, bool metaElement)
+    {
         for (var i = 0; i < options.ExtraDirectives.Length; i++)
         {
+            if (metaElement && IsHeaderOnly(options.ExtraDirectives[i]))
+            {
+                continue;
+            }
+
             WriteSeparator(sink, ref first);
             sink.Write(options.ExtraDirectives[i]);
         }
@@ -64,14 +144,33 @@ public static class CspBuilder
             sink.Write("upgrade-insecure-requests"u8);
         }
 
-        if (options.ReportUri is [_, ..])
+        if (metaElement || options.ReportUri is [])
         {
-            WriteSeparator(sink, ref first);
-            sink.Write("report-uri "u8);
-            sink.Write(options.ReportUri);
+            return;
         }
 
-        return sink.WrittenSpan.ToArray();
+        WriteSeparator(sink, ref first);
+        sink.Write("report-uri "u8);
+        sink.Write(options.ReportUri);
+    }
+
+    /// <summary>True when <paramref name="directive"/> (a name, or a full directive starting with its name) only works as a response header.</summary>
+    /// <param name="directive">UTF-8 directive name or directive text.</param>
+    /// <returns>True for <c>frame-ancestors</c>, <c>report-uri</c>, <c>report-to</c> and <c>sandbox</c>.</returns>
+    private static bool IsHeaderOnly(ReadOnlySpan<byte> directive)
+    {
+        var trimmed = directive.TrimStart(" "u8);
+        var nameEnd = trimmed.IndexOf((byte)' ');
+        var name = nameEnd < 0 ? trimmed : trimmed[..nameEnd];
+        for (var i = 0; i < HeaderOnlyDirectives.Length; i++)
+        {
+            if (name.SequenceEqual(HeaderOnlyDirectives[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Returns <c>['self', …hashes]</c> when hashing is on, otherwise <c>['self', 'unsafe-inline']</c>.</summary>

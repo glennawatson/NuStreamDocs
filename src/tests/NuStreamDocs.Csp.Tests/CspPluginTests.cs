@@ -16,25 +16,64 @@ public class CspPluginTests
     private static ReadOnlySpan<byte> Page =>
         "<html><head><title>t</title></head><body><script>alert(1)</script><p>hi</p></body></html>"u8;
 
-    /// <summary>The plugin splices a <c>&lt;meta http-equiv="Content-Security-Policy"&gt;</c> before <c>&lt;/head&gt;</c>, with the page's inline script hashed in.</summary>
+    /// <summary>The plugin splices a <c>&lt;meta http-equiv="Content-Security-Policy"&gt;</c> at the top of the head, with the page's inline script hashed in.</summary>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task InjectsMetaBeforeHeadClose()
+    public async Task InjectsMetaAtStartOfHead()
     {
         var plugin = new CspPlugin();
         await Assert.That(plugin.Name.SequenceEqual("csp"u8)).IsTrue();
         await Assert.That(plugin.NeedsRewrite(Page)).IsTrue();
 
         var output = Run(plugin, Page);
-        var metaIdx = output.IndexOf(
-            "<meta http-equiv=\"Content-Security-Policy\" content=\"",
-            StringComparison.Ordinal);
-        await Assert.That(metaIdx).IsGreaterThan(0);
-        await Assert.That(metaIdx).IsLessThan(output.IndexOf("</head>", StringComparison.Ordinal));
+        await Assert.That(output).StartsWith("<html><head><meta http-equiv=\"Content-Security-Policy\" content=\"");
         var hash = $"'sha256-{Convert.ToBase64String(SHA256.HashData("alert(1)"u8))}'";
         await Assert.That(output).Contains($"script-src 'self' {hash}");
         await Assert.That(output).Contains("default-src 'self'");
         await Assert.That(output).Contains("<p>hi</p>"); // body left intact
+    }
+
+    /// <summary>The policy goes after a leading <c>&lt;meta charset&gt;</c>, so the character set stays the first element, and before every stylesheet.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task InjectsMetaAfterCharsetAndBeforeStylesheets()
+    {
+        var output = Run(
+            new(),
+            "<!doctype html><html lang=\"en\"><head class=\"x\">\n    <meta charset=\"utf-8\">\n    <link rel=\"stylesheet\" href=\"a.css\"></head><body></body></html>"u8);
+
+        await Assert.That(output).StartsWith(
+            "<!doctype html><html lang=\"en\"><head class=\"x\">\n    <meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\"");
+        await Assert.That(output.IndexOf("Content-Security-Policy", StringComparison.Ordinal))
+            .IsLessThan(output.IndexOf("<link", StringComparison.Ordinal));
+    }
+
+    /// <summary>A <c>&lt;header&gt;</c> before the head does not count as the head.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task SkipsElementsThatOnlyStartWithHead()
+    {
+        var output = Run(new(), "<header></header><head><title>t</title></head>"u8);
+
+        await Assert.That(output).StartsWith("<header></header><head><meta http-equiv=");
+    }
+
+    /// <summary>The meta policy leaves out the directives browsers ignore in a meta element, which would otherwise log console errors.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task MetaPolicyOmitsHeaderOnlyDirectives()
+    {
+        var options = CspOptions.Default
+            .WithReportUri("https://report.example/csp"u8)
+            .WithExtraDirective("sandbox allow-scripts"u8)
+            .AllowSource("frame-ancestors"u8, "https://parent.example"u8);
+
+        var output = Run(new(options), Page);
+
+        await Assert.That(output).DoesNotContain("frame-ancestors");
+        await Assert.That(output).DoesNotContain("report-uri");
+        await Assert.That(output).DoesNotContain("sandbox");
+        await Assert.That(output).Contains("default-src 'self'");
     }
 
     /// <summary>Report-only mode emits the <c>-Report-Only</c> header.</summary>

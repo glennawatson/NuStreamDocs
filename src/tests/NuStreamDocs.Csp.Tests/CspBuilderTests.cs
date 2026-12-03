@@ -27,6 +27,23 @@ public class CspBuilderTests
         await Assert.That(csp).DoesNotContain("upgrade-insecure-requests");
     }
 
+    /// <summary>The meta-element policy keeps every directive except the header-only ones.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task MetaElementPolicyLeavesOutHeaderOnlyDirectives()
+    {
+        var options = CspOptions.Default.WithReportUri("https://report.example/csp"u8).WithExtraDirective("report-to csp"u8);
+
+        var header = Encoding.UTF8.GetString(CspBuilder.Build([], [], options));
+        var meta = Encoding.UTF8.GetString(CspBuilder.BuildForMetaElement([], [], options));
+
+        await Assert.That(header).Contains("frame-ancestors 'self'");
+        await Assert.That(header).Contains("report-uri https://report.example/csp");
+        await Assert.That(header).Contains("report-to csp");
+        await Assert.That(meta).IsEqualTo(
+            "default-src 'self'; base-uri 'self'; object-src 'none'; img-src 'self' data:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'");
+    }
+
     /// <summary>Script hashes are placed in <c>script-src</c> after <c>'self'</c>.</summary>
     /// <returns>Async test.</returns>
     [Test]
