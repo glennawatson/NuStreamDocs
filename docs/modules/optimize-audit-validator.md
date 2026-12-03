@@ -6,11 +6,17 @@
 
 Minifies emitted HTML (`.UseHtmlMinify()`) and pre-compresses static assets into `.gz` (GZip) and `.br` (Brotli) sibling files (`.UseOptimize()`) so Nginx, Caddy, and CDNs serve pre-compressed responses without runtime CPU cost.
 
+`.UseAssetMinify()` minifies every `.css` and `.js` file in the output, including the theme's own, before compression runs. Files named `*.min.css` or `*.min.js` are skipped.
+
+- **CSS:** comments and whitespace go where they have no meaning, and each block's last semicolon is dropped. Strings and `/*!` license comments are kept.
+- **JavaScript:** indentation, blank lines and whole-line comments go, and every line break stays, so automatic semicolon insertion is unchanged. A script whose code uses template literals is left as it is.
+
 ```csharp
 using NuStreamDocs.Optimize;
 
 builder
     .UseHtmlMinify()
+    .UseAssetMinify()
     .UseOptimize();
 ```
 

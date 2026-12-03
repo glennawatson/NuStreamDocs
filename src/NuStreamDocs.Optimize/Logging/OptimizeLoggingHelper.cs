@@ -37,4 +37,12 @@ internal static partial class OptimizeLoggingHelper
     [LoggerMessage(Level = LogLevel.Information,
         Message = "Optimize complete: {FilesProcessed} file(s) processed, {BytesSaved} byte(s) saved")]
     internal static partial void LogOptimizeComplete(ILogger logger, int filesProcessed, long bytesSaved);
+
+    /// <summary>Logs the end of an asset minify pass.</summary>
+    /// <param name="logger">Target logger.</param>
+    /// <param name="filesMinified">Stylesheets and scripts rewritten.</param>
+    /// <param name="bytesSaved">Total bytes removed.</param>
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "Asset minify complete: {FilesMinified} file(s) minified, {BytesSaved} byte(s) saved")]
+    internal static partial void LogAssetMinifyComplete(ILogger logger, int filesMinified, long bytesSaved);
 }

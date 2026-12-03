@@ -45,5 +45,16 @@ public static class DocBuilderOptimizeExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public DocBuilder UseHtmlMinify(HtmlMinifyOptions options) =>
             builder.UsePlugin(new HtmlMinifyPlugin(options));
+
+        /// <summary>Registers <see cref="AssetMinifyPlugin"/>, which minifies the output's stylesheets and scripts.</summary>
+        /// <returns>The builder for chaining.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public DocBuilder UseAssetMinify() => builder.UsePlugin(new AssetMinifyPlugin());
+
+        /// <summary>Registers <see cref="AssetMinifyPlugin"/> with a logger for its summary line.</summary>
+        /// <param name="logger">Logger.</param>
+        /// <returns>The builder for chaining.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public DocBuilder UseAssetMinify(ILogger logger) => builder.UsePlugin(new AssetMinifyPlugin(logger));
     }
 }
