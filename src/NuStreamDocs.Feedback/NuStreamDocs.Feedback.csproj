@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <PackageId>NuStreamDocs.Feedback</PackageId>
+    <Description>A "Was this page helpful?" widget for NuStreamDocs pages that reports the answer to Google Analytics, Plausible, Umami or Fathom.</Description>
+    <RootNamespace>NuStreamDocs.Feedback</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NuStreamDocs\NuStreamDocs.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="NuStreamDocs.Feedback.Tests"/>
+  </ItemGroup>
+
+</Project>

@@ -5,6 +5,7 @@
 using NuStreamDocs.Building;
 using NuStreamDocs.Components;
 using NuStreamDocs.Emoji;
+using NuStreamDocs.Feedback;
 using NuStreamDocs.Highlight;
 using NuStreamDocs.MarkdownExtensions;
 using NuStreamDocs.Nav;
@@ -414,6 +415,23 @@ public class PluginThemeIntegrationTests
         await Assert.That(html).Contains("https://player.vimeo.com/video/76979871?dnt=1");
         await Assert.That(html).Contains("https://www.videoindexer.ai/embed/player/00000000-0000-0000-0000-000000000000/a1b2c3d4e5/");
         await Assert.That(html).Contains("title=\"Azure Overview\"");
+    }
+
+    /// <summary>The feedback widget ends the article, links its assets, and is skipped by <c>feedback: false</c>.</summary>
+    /// <param name="theme">Theme variant under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task FeedbackWidgetEndsTheArticleUnlessHidden(ThemeKind theme)
+    {
+        var html = await BuildPageAsync(theme, TitleOnlyPage, static b => b.UseFeedback());
+        await Assert.That(html).Contains("class=\"nd-feedback\"");
+        await Assert.That(html).Contains("assets/extensions/feedback.js");
+        await Assert.That(html.IndexOf("nd-feedback\"", StringComparison.Ordinal)).IsLessThan(html.IndexOf("</article>", StringComparison.Ordinal));
+
+        var hidden = await BuildPageAsync(theme, "---\nfeedback: false\n---\n# Index\n", static b => b.UseFeedback());
+        await Assert.That(hidden).DoesNotContain("class=\"nd-feedback\"");
     }
 
     /// <summary>Builds a single-page site through the chosen theme and returns the rendered HTML for <c>index.md</c>.</summary>
