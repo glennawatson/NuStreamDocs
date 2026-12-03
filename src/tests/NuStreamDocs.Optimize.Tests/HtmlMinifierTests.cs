@@ -53,6 +53,43 @@ public class HtmlMinifierTests
     public async Task DropsWhitespaceBetweenBlockTags() =>
         await Assert.That(Minify("<p>a</p>\n\n  <p>b</p>")).IsEqualTo("<p>a</p><p>b</p>");
 
+    /// <summary>The space between text and an inline element is visible, so it stays as one space.</summary>
+    /// <param name="input">HTML with whitespace beside inline elements.</param>
+    /// <param name="expected">Minified HTML.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("<p>I am a <strong>MVP</strong>, an <strong>engineer</strong>.</p>", "<p>I am a <strong>MVP</strong>, an <strong>engineer</strong>.</p>")]
+    [Arguments("<p>than <span>570 million</span>\n   times</p>", "<p>than <span>570 million</span> times</p>")]
+    [Arguments("<p>consider <a href=\"x\">sponsoring</a> me</p>", "<p>consider <a href=\"x\">sponsoring</a> me</p>")]
+    [Arguments("<p><em>a</em>\n  <em>b</em></p>", "<p><em>a</em> <em>b</em></p>")]
+    [Arguments("<p>code <code>x</code> here</p>", "<p>code <code>x</code> here</p>")]
+    public async Task KeepsOneSpaceBesideInlineElements(string input, string expected) =>
+        await Assert.That(Minify(input)).IsEqualTo(expected);
+
+    /// <summary>Whitespace beside block-level and head elements is dropped.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task DropsWhitespaceBesideBlockAndHeadElements()
+    {
+        const string Input = """
+                             <!doctype html>
+                             <html>
+                              <head>
+                               <meta charset="utf-8">
+                               <title>T</title>
+                              </head>
+                              <body>
+                               <ul>
+                                <li> <a href="/">x</a> </li>
+                               </ul>
+                              </body>
+                             </html>
+
+                             """;
+        const string Expected = "<!doctype html><html><head><meta charset=\"utf-8\"><title>T</title></head><body><ul><li><a href=\"/\">x</a></li></ul></body></html>";
+        await Assert.That(Minify(Input)).IsEqualTo(Expected);
+    }
+
     /// <summary>Empty input produces empty output.</summary>
     /// <returns>Async test.</returns>
     [Test]
