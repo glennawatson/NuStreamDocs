@@ -176,6 +176,203 @@ public class ComponentRewriterTests
             + "<a class=\"nd-button quiet\" href=\"https://github.com/reactiveui\">GitHub</a></p>\n</div>");
     }
 
+    /// <summary>A hero image sits beside the content and loads eagerly with its size, srcset and sizes.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task HeroWritesImageBesideContent()
+    {
+        const string Source = """
+                              /// hero
+                                  image: /images/me.webp
+                                  image-alt: Cartoon portrait
+                                  image-size: 460
+                                  image-srcset: /images/me-320.webp 320w, /images/me.webp 460w
+                                  image-sizes: (min-width: 60em) 18rem, 70vw
+                              # Me
+                              ///
+                              """;
+
+        var html = Rewrite(Source);
+
+        await Assert.That(html).StartsWith("<div class=\"nd-hero nd-hero--media\">\n<div class=\"nd-hero__content\">\n\n# Me\n");
+        await Assert.That(html).Contains(
+            "</div>\n<img class=\"nd-hero__image\" src=\"/images/me.webp\" alt=\"Cartoon portrait\" width=\"460\" height=\"460\""
+            + " srcset=\"/images/me-320.webp 320w, /images/me.webp 460w\" sizes=\"(min-width: 60em) 18rem, 70vw\""
+            + " fetchpriority=\"high\" decoding=\"async\">\n</div>");
+    }
+
+    /// <summary>A hero image size may be <c>WxH</c>; any other size is left out.</summary>
+    /// <param name="size">The <c>image-size</c> value.</param>
+    /// <param name="expected">The size attributes written.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("640x360", " width=\"640\" height=\"360\"")]
+    [Arguments("big", "")]
+    [Arguments("640x", "")]
+    public async Task HeroImageSize(string size, string expected)
+    {
+        var html = Rewrite($"/// hero\n    image: a.png\n    image-size: {size}\n# A\n///\n");
+
+        await Assert.That(html).Contains($"alt=\"\"{expected} fetchpriority=\"high\"");
+    }
+
+    /// <summary>A steps block wraps its Markdown list so the list still renders as Markdown.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task StepsWrapsMarkdownList()
+    {
+        var html = Rewrite("/// steps\n1. Install the tool.\n2. Run `build`.\n///\n");
+
+        await Assert.That(html).IsEqualTo("<div class=\"nd-steps\">\n\n1. Install the tool.\n2. Run `build`.\n\n\n</div>\n\n");
+    }
+
+    /// <summary>A gallery takes a column hint and keeps its image list as Markdown.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task GalleryUsesColumnHint()
+    {
+        var html = Rewrite("/// gallery | 3\n- ![Front](front.webp \"The front\")\n///\n");
+
+        await Assert.That(html).StartsWith("<div class=\"nd-gallery nd-gallery--3\">\n\n- ![Front](front.webp \"The front\")\n");
+    }
+
+    /// <summary>A specs panel leaves out items with no value.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task SpecsSkipsEmptyValues()
+    {
+        const string Source = """
+                              /// specs | At a glance
+                              - Price: $55,990
+                              - Engine:
+                              - Power: 165 kW
+                              - 0-100: 7.4 s
+                              ///
+                              """;
+
+        var html = Rewrite(Source);
+
+        await Assert.That(html).IsEqualTo(
+            "<aside class=\"nd-specs\"><p class=\"nd-specs__title\">At a glance</p><dl>"
+            + "<dt>Price</dt><dd>$55,990</dd><dt>Power</dt><dd>165 kW</dd><dt>0-100</dt><dd>7.4 s</dd></dl></aside>\n\n");
+    }
+
+    /// <summary>A specs panel with no values writes nothing at all.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task SpecsWithNoValuesWritesNothing()
+    {
+        var html = Rewrite("/// specs | At a glance\n- Price:\n- Engine:\n///\n");
+
+        await Assert.That(html).IsEqualTo(string.Empty);
+    }
+
+    /// <summary>A file tree nests folders, closes them at the right depth, and keeps notes and highlights.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task FileTreeNestsFolders()
+    {
+        const string Source = """
+                              /// file-tree
+                              - src/
+                                - **Program.cs** the entry point
+                                - Services/
+                                  - Api.cs
+                                - ...
+                              - empty/
+                              - README.md
+                              ///
+                              """;
+
+        var html = Rewrite(Source);
+
+        await Assert.That(html).IsEqualTo(
+            "<div class=\"nd-file-tree\"><ul>"
+            + "<li class=\"nd-file-tree__folder\"><details open><summary><span class=\"nd-file-tree__name\">src</span></summary><ul>"
+            + "<li class=\"nd-file-tree__file\"><strong class=\"nd-file-tree__name\">Program.cs</strong>"
+            + "<span class=\"nd-file-tree__note\">the entry point</span></li>"
+            + "<li class=\"nd-file-tree__folder\"><details open><summary><span class=\"nd-file-tree__name\">Services</span></summary><ul>"
+            + "<li class=\"nd-file-tree__file\"><span class=\"nd-file-tree__name\">Api.cs</span></li>"
+            + "</ul></details></li>"
+            + "<li class=\"nd-file-tree__more\"><span class=\"nd-file-tree__name\">...</span></li>"
+            + "</ul></details></li>"
+            + "<li class=\"nd-file-tree__folder\"><span class=\"nd-file-tree__name\">empty</span></li>"
+            + "<li class=\"nd-file-tree__file\"><span class=\"nd-file-tree__name\">README.md</span></li>"
+            + "</ul></div>\n\n");
+    }
+
+    /// <summary>A file tree escapes names so they cannot add markup.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task FileTreeEscapesNames()
+    {
+        var html = Rewrite("/// file-tree\n- <b>.txt\n///\n");
+
+        await Assert.That(html).Contains("&lt;b&gt;.txt");
+    }
+
+    /// <summary>A verdict writes its title, stars, summary, and pros and cons.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task VerdictWritesRatingAndLists()
+    {
+        const string Source = """
+                              /// verdict | Would we buy it?
+                                  rating: 3.5/5
+                                  pros:
+                                    - Quiet cabin
+                                  cons:
+                                    - Firm ride
+                              Yes, as a second car.
+                              ///
+                              """;
+
+        var html = Rewrite(Source);
+
+        await Assert.That(html).StartsWith(
+            "<section class=\"nd-verdict\"><div class=\"nd-verdict__head\"><p class=\"nd-verdict__title\">Would we buy it?</p>"
+            + "<p class=\"nd-verdict__rating\" role=\"img\" aria-label=\"Rated 3.5 out of 5\"><span class=\"nd-verdict__stars\" aria-hidden=\"true\">"
+            + "<span class=\"nd-star nd-star--full\"></span><span class=\"nd-star nd-star--full\"></span><span class=\"nd-star nd-star--full\"></span>"
+            + "<span class=\"nd-star nd-star--half\"></span><span class=\"nd-star\"></span></span>"
+            + "<span class=\"nd-verdict__score\" aria-hidden=\"true\"><b>3.5</b>/5</span></p></div>\n\nYes, as a second car.");
+        await Assert.That(html).EndsWith(
+            "<div class=\"nd-verdict__lists\"><div class=\"nd-verdict__pros\"><p class=\"nd-verdict__list-title\">Pros</p><ul><li>Quiet cabin</li></ul></div>"
+            + "<div class=\"nd-verdict__cons\"><p class=\"nd-verdict__list-title\">Cons</p><ul><li>Firm ride</li></ul></div></div></section>\n\n");
+    }
+
+    /// <summary>An empty verdict writes nothing, so a template with no review filled in leaves no empty box.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyVerdictWritesNothing()
+    {
+        var html = Rewrite("/// verdict | Would we buy it?\n///\n");
+
+        await Assert.That(html).IsEqualTo(string.Empty);
+    }
+
+    /// <summary>Ratings default to a scale of five, clamp to the scale, and reject bad input.</summary>
+    /// <param name="value">The rating option.</param>
+    /// <param name="valid">Whether it parses.</param>
+    /// <param name="score">The expected score.</param>
+    /// <param name="scale">The expected scale.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("4", true, 4.0, 5)]
+    [Arguments("8/10", true, 8.0, 10)]
+    [Arguments("7/5", true, 5.0, 5)]
+    [Arguments("great", false, 0.0, 5)]
+    [Arguments("4/0", false, 0.0, 0)]
+    [Arguments("4/11", false, 0.0, 11)]
+    [Arguments("-1", false, 0.0, 5)]
+    public async Task VerdictRatingParsing(string value, bool valid, double score, int scale)
+    {
+        var parsed = VerdictWriter.TryParseRating(System.Text.Encoding.UTF8.GetBytes(value), out var actualScore, out var actualScale, out _, out _);
+
+        await Assert.That(parsed).IsEqualTo(valid);
+        await Assert.That(actualScore).IsEqualTo(score);
+        await Assert.That(actualScale).IsEqualTo(scale);
+    }
+
     /// <summary>A buttons block highlights only its first button.</summary>
     /// <returns>Async test.</returns>
     [Test]

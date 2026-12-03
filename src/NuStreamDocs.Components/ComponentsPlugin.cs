@@ -32,6 +32,11 @@ public sealed class ComponentsPlugin : IPagePreRenderPlugin, IPagePostRenderPlug
         [.. "nd-hero"u8],
         [.. "nd-button"u8],
         [.. "nd-quote"u8],
+        [.. "nd-steps"u8],
+        [.. "nd-gallery"u8],
+        [.. "nd-specs"u8],
+        [.. "nd-file-tree"u8],
+        [.. "nd-verdict"u8],
     ];
 
     /// <inheritdoc/>

@@ -158,6 +158,82 @@ public class PluginThemeIntegrationTests
         await Assert.That(html).DoesNotContain("&lt;");
     }
 
+    /// <summary>A hero with an image keeps its Markdown heading and tagline inside the content column, next to the image.</summary>
+    /// <param name="theme">Theme variant under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task ComponentHeroImageRendersBesideContent(ThemeKind theme)
+    {
+        const string Source = """
+                              /// hero
+                                  image: https://example.com/me.webp
+                                  image-alt: Portrait
+                              # Welcome
+
+                              A *short* tagline.
+                              ///
+                              """;
+
+        var html = await BuildPageAsync(theme, Source, static b => b.UseComponents(), [(PlainPagePath, PlainPageSource)]);
+        await Assert.That(html).Contains("<div class=\"nd-hero nd-hero--media\">");
+        await Assert.That(html).Contains(">Welcome</h1>");
+        await Assert.That(html).Contains("<p>A <em>short</em> tagline.</p>");
+        await Assert.That(html).Contains("<img class=\"nd-hero__image\" src=\"https://example.com/me.webp\" alt=\"Portrait\"");
+    }
+
+    /// <summary>Steps, gallery, specs, file tree and verdict blocks render, with their Markdown bodies still rendered as Markdown.</summary>
+    /// <param name="theme">Theme variant under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task ComponentContentBlocksRender(ThemeKind theme)
+    {
+        const string Source = """
+                              # Review
+
+                              /// steps
+                              1. Install *it*.
+                              2. Run it.
+                              ///
+
+                              /// gallery | 2
+                              - ![Front](https://example.com/front.webp)
+                              - ![Back](https://example.com/back.webp)
+                              ///
+
+                              /// specs | At a glance
+                              - Power: 165 kW
+                              ///
+
+                              /// file-tree
+                              - src/
+                                - Program.cs
+                              ///
+
+                              /// verdict | Would we buy it?
+                                  rating: 4/5
+                                  pros:
+                                    - Quiet
+                              Yes, *probably*.
+                              ///
+                              """;
+
+        var html = await BuildPageAsync(theme, Source, static b => b.UseComponents(), [(PlainPagePath, PlainPageSource)]);
+        await Assert.That(html).Contains("<div class=\"nd-steps\">");
+        await Assert.That(html).Contains("<li>Install <em>it</em>.</li>");
+        await Assert.That(html).Contains("<div class=\"nd-gallery nd-gallery--2\">");
+        await Assert.That(html).Contains("src=\"https://example.com/front.webp\"");
+        await Assert.That(html).Contains("<dt>Power</dt><dd>165 kW</dd>");
+        await Assert.That(html).Contains("<span class=\"nd-file-tree__name\">Program.cs</span>");
+        await Assert.That(html).Contains("aria-label=\"Rated 4 out of 5\"");
+        await Assert.That(html).Contains("<p>Yes, <em>probably</em>.</p>");
+        await Assert.That(html).Contains("<li>Quiet</li>");
+        await Assert.That(html).Contains("components.css");
+    }
+
     /// <summary>A hero's Markdown heading still renders as the page heading, and a quote's body renders as Markdown.</summary>
     /// <param name="theme">Theme variant under test.</param>
     /// <returns>Async test.</returns>

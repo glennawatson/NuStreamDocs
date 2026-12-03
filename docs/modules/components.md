@@ -4,7 +4,7 @@
 
 ## What It Does
 
-Landing and profile pages often need heroes, buttons, card grids, rows of badges, headline numbers, quotes and timelines. Without a component, each one is hand-written HTML. This package lets you write them as Markdown blocks. It turns each block into HTML before the page renders, so card and timeline bodies stay ordinary Markdown.
+Landing, profile, guide and review pages often need heroes, buttons, card grids, rows of badges, headline numbers, quotes, timelines, numbered steps, file trees, photo galleries, spec panels and review verdicts. Without a component, each one is hand-written HTML. This package lets you write them as Markdown blocks. It turns each block into HTML before the page renders, so card and timeline bodies stay ordinary Markdown.
 
 The styles use the Material 3 theme's color tokens, with plain fallbacks for other themes. The stylesheet is linked only on pages that use a component.
 
@@ -82,6 +82,30 @@ A family of open-source .NET libraries for building apps.
 
 The body is ordinary Markdown, so its `#` heading is still the page heading. The first paragraph is styled as a tagline. `actions` uses the button syntax below.
 
+Add an `image` to show a picture beside the text on wide screens and below it on narrow ones:
+
+```markdown
+/// hero
+    image: /images/portrait.webp
+    image-alt: Portrait of the author
+    image-size: 460
+    image-srcset: /images/portrait-320.webp 320w, /images/portrait.webp 460w
+    image-sizes: (min-width: 60em) 18rem, 70vw
+# Jane Doe
+
+I build developer tools.
+///
+```
+
+| Hero option | Meaning |
+|---|---|
+| `image` | The picture's address. |
+| `image-alt` | Text for screen readers. Leave it empty for a decorative picture. |
+| `image-size` | `460` for a square, or `640x360`, so the browser reserves space before the picture loads. |
+| `image-srcset` and `image-sizes` | Smaller copies for small screens, as in the HTML `srcset` and `sizes` attributes. |
+
+The hero image is usually the largest thing on the page, so it loads straight away with high priority rather than lazily.
+
 ## Buttons
 
 ```markdown
@@ -154,6 +178,87 @@ Built a content submission tool for game artists.
 |---|---|
 | `logo` | An icon shortcode or short text, shown in a badge beside the entry. |
 | `when` | The date line under the title. |
+
+## Steps
+
+```markdown
+/// steps
+1. Install the package.
+
+    ```bash
+    dotnet add package NuStreamDocs.Components
+    ```
+
+2. Call `UseComponents()` on the builder.
+3. Build the site.
+///
+```
+
+The body is an ordinary numbered list, so each step can hold paragraphs, code and images. The numbers sit in circles joined by a line.
+
+## File Tree
+
+```markdown
+/// file-tree
+- src/
+  - **Program.cs** the entry point
+  - Services/
+    - Api.cs
+  - ...
+- README.md
+///
+```
+
+- **Folders:** an entry with indented entries under it, or a name ending in `/`, is a folder. Folders with entries can be collapsed.
+- **Names:** the name runs to the first space. Wrap it in `**` to highlight it.
+- **Notes:** text after the name is shown beside it, dimmed.
+- **Placeholders:** `...` or `…` stands for entries left out.
+
+## Gallery
+
+```markdown
+/// gallery | 3
+- ![Front three-quarter view](images/front.webp "Parked at the lookout")
+- ![The cabin](images/cabin.webp)
+///
+```
+
+The body is a list of Markdown images, laid out as a grid. `gallery` takes an optional column hint of `2`, `3` or `4`. Because the images stay Markdown, the Images plugin still adds their sizes and lazy loading, a title still becomes a caption, and the Lightbox plugin still lets readers open them full size.
+
+## Specs
+
+```markdown
+/// specs | At a glance
+- Price: $55,990
+- Power: 165 kW
+- 0-100 km/h: 7.4 s
+- Range:
+///
+```
+
+The argument is the panel title and each `Key: value` item becomes one row. An item with no value is left out, and a panel with no values is not written at all, so a page template can list every key and fill in only what it knows.
+
+## Verdict
+
+```markdown
+/// verdict | Would we buy it?
+    rating: 4.5/5
+    pros:
+      - Quiet, comfortable cabin
+      - Real-world range close to the claim
+    cons:
+      - Firm ride on rough roads
+Yes, as a second car for a household that can charge at home.
+///
+```
+
+| Verdict option | Meaning |
+|---|---|
+| `rating` | A score such as `4.5/5`, `8/10` or `4`. The scale defaults to 5 and can be up to 10. It is drawn as stars, with half stars, and read out as "Rated 4.5 out of 5". |
+| `pros` and `cons` | Lists shown side by side. |
+| `pros-title` and `cons-title` | Change the "Pros" and "Cons" headings. |
+
+The body is the summary, in Markdown. A verdict with no rating, summary, pros or cons is not written at all.
 
 ## Safety
 
