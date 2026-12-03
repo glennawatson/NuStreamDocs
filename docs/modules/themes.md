@@ -6,6 +6,8 @@
 
 Themes wrap each rendered HTML fragment into a complete, responsive documentation shell with a top header, collapsible left navigation drawer, right-hand table-of-contents sidebar, dark/light color-scheme toggle, search modal dialog, and embedded CSS/JS assets.
 
+The search box and its toggle render only when a search plugin is registered. A custom search plugin opts in by implementing `ISearchUiProvider`; plugins built on `SearchPluginBase` already do.
+
 - **`NuStreamDocs.Theme.Material`**: Classic `mkdocs-material` layout and class structure.
 - **`NuStreamDocs.Theme.Material3`**: Modern Material Design 3 token-driven surface (tonal elevation, shape tokens, and MD3 color roles).
 

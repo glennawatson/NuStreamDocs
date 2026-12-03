@@ -18,7 +18,7 @@ namespace NuStreamDocs.Search;
 /// <param name="logger">Logger for diagnostics.</param>
 [System.Diagnostics.DebuggerDisplay("SearchPluginBase: {Name}")]
 public abstract class SearchPluginBase(ISearchEngine engine, ILogger logger) : IBuildConfigurePlugin, IPageScanPlugin, IBuildFinalizePlugin,
-    IHeadExtraProvider
+    IHeadExtraProvider, ISearchUiProvider
 {
     /// <summary>Html to text capacity divisor.</summary>
     private const int HtmlToTextCapacityDivisor = 2;

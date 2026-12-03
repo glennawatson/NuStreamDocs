@@ -7,6 +7,9 @@ namespace NuStreamDocs.Privacy.Tests;
 /// <summary>Direct tests for the byte-only HostFilter overload — the production hot path that decides without UTF-16 transcoding for the scheme + skip-list + allow-list common cases.</summary>
 public class HostFilterByteTests
 {
+    /// <summary>Host used by the userinfo, port and query test cases.</summary>
+    private const string ExampleHost = "example.com";
+
     /// <summary>Non-http(s) schemes are rejected without consulting the allow/skip lists.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -76,7 +79,7 @@ public class HostFilterByteTests
     [Test]
     public async Task StripsUserinfoBeforeHostMatch()
     {
-        HostFilter filter = new(PrivacyTestHelpers.Utf8("example.com"), null);
+        HostFilter filter = new(PrivacyTestHelpers.Utf8(ExampleHost), null);
         await Assert.That(filter.ShouldLocalize("https://user:pass@example.com/x"u8)).IsFalse();
     }
 
@@ -85,7 +88,27 @@ public class HostFilterByteTests
     [Test]
     public async Task IgnoresPortInHostMatch()
     {
-        HostFilter filter = new(null, PrivacyTestHelpers.Utf8("example.com"));
+        HostFilter filter = new(null, PrivacyTestHelpers.Utf8(ExampleHost));
         await Assert.That(filter.ShouldLocalize("https://example.com:8443/x"u8)).IsTrue();
+    }
+
+    /// <summary>An <c>@</c> in the path, as in jsDelivr's npm URLs, is not userinfo, so the host still matches the allow list.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task AtSignInPathDoesNotChangeHost()
+    {
+        HostFilter filter = new(null, PrivacyTestHelpers.Utf8("cdn.jsdelivr.net"));
+        await Assert.That(filter.ShouldLocalize("https://cdn.jsdelivr.net/npm/glightbox@3.3.1/dist/css/glightbox.min.css"u8)).IsTrue();
+        await Assert.That(filter.ShouldLocalize("https://other.example/npm/x@1.0.0/cdn.jsdelivr.net"u8)).IsFalse();
+    }
+
+    /// <summary>An <c>@</c> in the query or fragment is not userinfo either.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task AtSignInQueryOrFragmentDoesNotChangeHost()
+    {
+        HostFilter filter = new(PrivacyTestHelpers.Utf8(ExampleHost), null);
+        await Assert.That(filter.ShouldLocalize("https://example.com?to=user@other.example"u8)).IsFalse();
+        await Assert.That(filter.ShouldLocalize("https://example.com#user@other.example"u8)).IsFalse();
     }
 }

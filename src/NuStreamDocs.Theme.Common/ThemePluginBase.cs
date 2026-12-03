@@ -56,6 +56,9 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
     /// <summary>Nav-neighbour provider, when registered.</summary>
     private INavNeighboursProvider? _neighbours;
 
+    /// <summary>Whether a search plugin is registered, so the page renders the search box.</summary>
+    private bool _hasSearch;
+
     /// <summary>Edit-link prefix; empty when edit links are disabled.</summary>
     private byte[] _editUrlPrefix = [];
 
@@ -136,6 +139,7 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
         _headExtras = HeadExtraComposer.Compose(context.Plugins);
         _plugins = context.Plugins;
         _neighbours = FindNavNeighboursProvider(context.Plugins);
+        _hasSearch = HasSearchUiProvider(context.Plugins);
         _editUrlPrefix = BuildEditUrlPrefix(_options.RepoUrl, _options.EditUri);
         _canonicalUrlPrefix = BuildCanonicalUrlPrefix(_options.SiteUrl);
         _repoLabel = BuildRepoLabel(_options.RepoUrl);
@@ -301,6 +305,22 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
         }
 
         return null;
+    }
+
+    /// <summary>Returns true when <paramref name="plugins"/> holds an <see cref="ISearchUiProvider"/>.</summary>
+    /// <param name="plugins">Registered plugins.</param>
+    /// <returns>True when a search plugin is registered.</returns>
+    private static bool HasSearchUiProvider(IPlugin[] plugins)
+    {
+        for (var i = 0; i < plugins.Length; i++)
+        {
+            if (plugins[i] is ISearchUiProvider)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Resolves the page description — front-matter <c>description:</c>, or empty when absent.</summary>
@@ -951,6 +971,7 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
         scalars[ThemeShellBytes.EditUrlKey] = ResolveEditUrlBytes(context.RelativePath);
         scalars[ThemeShellBytes.ScrollToTopKey] = _options.EnableScrollToTop ? ThemeShellBytes.Truthy : null;
         scalars[ThemeShellBytes.TocFollowKey] = _options.EnableTocFollow ? ThemeShellBytes.Truthy : null;
+        scalars[ThemeShellBytes.SearchEnabledKey] = _hasSearch ? ThemeShellBytes.Truthy : null;
         scalars[ThemeShellBytes.PrevUrlKey] = ServedUrlBytes.FromPath(neighbours.PreviousPath, _useDirectoryUrls, true);
         scalars[ThemeShellBytes.PrevTitleKey] = neighbours.PreviousTitle;
         scalars[ThemeShellBytes.NextUrlKey] = ServedUrlBytes.FromPath(neighbours.NextPath, _useDirectoryUrls, true);

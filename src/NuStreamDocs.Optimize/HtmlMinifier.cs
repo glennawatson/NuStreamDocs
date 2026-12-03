@@ -36,6 +36,19 @@ internal static class HtmlMinifier
         [.. "style"u8]
     ];
 
+    /// <summary>Lower-case names of block-level and non-rendered elements, whose surrounding whitespace never shows.</summary>
+    private static readonly byte[][] BlockTags =
+    [
+        [.. "address"u8], [.. "article"u8], [.. "aside"u8], [.. "base"u8], [.. "blockquote"u8], [.. "body"u8],
+        [.. "br"u8], [.. "dd"u8], [.. "details"u8], [.. "dialog"u8], [.. "div"u8], [.. "dl"u8], [.. "dt"u8],
+        [.. "fieldset"u8], [.. "figcaption"u8], [.. "figure"u8], [.. "footer"u8], [.. "form"u8], [.. "h1"u8],
+        [.. "h2"u8], [.. "h3"u8], [.. "h4"u8], [.. "h5"u8], [.. "h6"u8], [.. "head"u8], [.. "header"u8],
+        [.. "hr"u8], [.. "html"u8], [.. "li"u8], [.. "link"u8], [.. "main"u8], [.. "meta"u8], [.. "nav"u8],
+        [.. "noscript"u8], [.. "ol"u8], [.. "option"u8], [.. "p"u8], [.. "pre"u8], [.. "script"u8],
+        [.. "section"u8], [.. "style"u8], [.. "summary"u8], [.. "table"u8], [.. "tbody"u8], [.. "td"u8],
+        [.. "template"u8], [.. "tfoot"u8], [.. "th"u8], [.. "thead"u8], [.. "title"u8], [.. "tr"u8], [.. "ul"u8]
+    ];
+
     /// <summary>Minifies <paramref name="source"/> into <paramref name="writer"/> in a single forward pass.</summary>
     /// <param name="source">UTF-8 HTML bytes.</param>
     /// <param name="writer">Destination buffer writer.</param>
@@ -44,17 +57,19 @@ internal static class HtmlMinifier
     {
         var cursor = 0;
         var pendingSpace = false;
-        var afterTag = true;
+
+        // A whitespace run is dropped when it touches the document edge or a block-level tag, and kept as one space
+        // otherwise, because the space between text and an inline element such as <strong> or <a> is visible.
+        var afterBlock = true;
         while (cursor < source.Length)
         {
             if (source[cursor] is (byte)'<')
             {
-                cursor = HandleAngleBracket(source, cursor, writer, options, ref pendingSpace);
-                afterTag = true;
+                cursor = HandleAngleBracket(source, cursor, writer, options, ref pendingSpace, ref afterBlock);
                 continue;
             }
 
-            cursor = HandleText(source, cursor, writer, options, ref pendingSpace, ref afterTag);
+            cursor = HandleText(source, cursor, writer, options, ref pendingSpace, ref afterBlock);
         }
     }
 
@@ -64,7 +79,7 @@ internal static class HtmlMinifier
     /// <param name="writer">Destination.</param>
     /// <param name="options">Options.</param>
     /// <param name="pendingSpace">Whether a single collapsed space is pending emission.</param>
-    /// <param name="afterTag">Whether the previous emission ended with a tag.</param>
+    /// <param name="afterBlock">Whether the previous emission was a block-level tag or the document start.</param>
     /// <returns>New cursor offset.</returns>
     private static int HandleText(
         ReadOnlySpan<byte> source,
@@ -72,16 +87,12 @@ internal static class HtmlMinifier
         IBufferWriter<byte> writer,
         in HtmlMinifyOptions options,
         ref bool pendingSpace,
-        ref bool afterTag)
+        ref bool afterBlock)
     {
         var b = source[cursor];
         if (options.CollapseWhitespace && Whitespace.Contains(b))
         {
-            if (!afterTag)
-            {
-                pendingSpace = true;
-            }
-
+            pendingSpace |= !afterBlock;
             return cursor + 1;
         }
 
@@ -92,7 +103,7 @@ internal static class HtmlMinifier
         }
 
         WriteByte(writer, b);
-        afterTag = false;
+        afterBlock = false;
         return cursor + 1;
     }
 
@@ -101,29 +112,69 @@ internal static class HtmlMinifier
     /// <param name="offset">Cursor offset of the <c>&lt;</c>.</param>
     /// <param name="writer">Destination.</param>
     /// <param name="options">Options.</param>
-    /// <param name="pendingSpace">Whether a collapsed space was pending; cleared on tag emission.</param>
+    /// <param name="pendingSpace">Whether a collapsed space is pending; written before an inline tag and cleared.</param>
+    /// <param name="afterBlock">Whether the previous emission was a block-level tag; updated to this tag.</param>
     /// <returns>Cursor positioned just past the handled construct.</returns>
     private static int HandleAngleBracket(
         ReadOnlySpan<byte> source,
         int offset,
         IBufferWriter<byte> writer,
         in HtmlMinifyOptions options,
-        ref bool pendingSpace)
+        ref bool pendingSpace,
+        ref bool afterBlock)
     {
         if (options.StripComments && StartsWith(source, offset, "<!--"u8))
         {
             return SkipComment(source, offset + CommentOpenLength);
         }
 
-        var preserveLen = MatchPreserveTag(source, offset);
-        if (preserveLen > 0)
+        var isBlock = IsBlockTagAt(source, offset);
+        if (pendingSpace && !isBlock)
         {
-            pendingSpace = false;
-            return CopyPreserveBlock(source, offset, preserveLen, writer);
+            WriteByte(writer, (byte)' ');
         }
 
         pendingSpace = false;
-        return CopyTag(source, offset, writer);
+        afterBlock = isBlock;
+        var preserveLen = MatchPreserveTag(source, offset);
+        return preserveLen > 0
+            ? CopyPreserveBlock(source, offset, preserveLen, writer)
+            : CopyTag(source, offset, writer);
+    }
+
+    /// <summary>Returns true when the tag at <paramref name="offset"/> is block-level or not rendered, so whitespace beside it has no effect.</summary>
+    /// <param name="source">UTF-8 source.</param>
+    /// <param name="offset">Offset of the leading <c>&lt;</c>.</param>
+    /// <returns>True for a block-level or non-rendered tag, a doctype, or a comment.</returns>
+    private static bool IsBlockTagAt(ReadOnlySpan<byte> source, int offset)
+    {
+        var start = offset + 1;
+        if (start < source.Length && source[start] is (byte)'/')
+        {
+            start++;
+        }
+
+        if (start >= source.Length || source[start] is (byte)'!' or (byte)'?')
+        {
+            return true;
+        }
+
+        var end = start;
+        while (end < source.Length && !IsTagBoundary(source[end]))
+        {
+            end++;
+        }
+
+        var name = source[start..end];
+        for (var i = 0; i < BlockTags.Length; i++)
+        {
+            if (AsciiByteHelpers.EqualsIgnoreAsciiCase(name, BlockTags[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Determines whether <paramref name="source"/> at <paramref name="offset"/> starts with <paramref name="prefix"/>.</summary>

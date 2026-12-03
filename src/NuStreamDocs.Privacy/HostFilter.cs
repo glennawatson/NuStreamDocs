@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Privacy;
@@ -9,6 +10,9 @@ namespace NuStreamDocs.Privacy;
 /// <summary>Accepts or rejects URLs based on host allow/skip lists and optional URL-level glob patterns.</summary>
 internal sealed class HostFilter
 {
+    /// <summary>Bytes that end a URL's authority: the start of the path, query or fragment.</summary>
+    private static readonly SearchValues<byte> AuthorityTerminators = SearchValues.Create("/?#"u8);
+
     /// <summary>Pre-encoded lowercase UTF-8 bytes of the skip list, for the byte fast-reject path.</summary>
     private readonly byte[][] _hostsToSkipBytes;
 
@@ -130,24 +134,22 @@ internal sealed class HostFilter
             return false;
         }
 
+        // The authority ends at the first '/' (path), '?' (query) or '#' (fragment). An '@' after it belongs to the
+        // path, as in jsDelivr's "/npm/package@1.2.3/" URLs, so the userinfo is only looked for inside the authority.
         var rest = urlBytes[schemeLength..];
+        var authorityEnd = rest.IndexOfAny(AuthorityTerminators);
+        var authority = authorityEnd < 0 ? rest : rest[..authorityEnd];
 
         // Strip optional userinfo prefix ("user:pass@").
-        var at = rest.IndexOf((byte)'@');
+        var at = authority.LastIndexOf((byte)'@');
         if (at >= 0)
         {
-            rest = rest[(at + 1)..];
+            authority = authority[(at + 1)..];
         }
 
-        // Host ends at the first ':' (port), '/' (path), '?' (query), or '#' (fragment).
-        var endIdx = rest.IndexOfAny((byte)':', (byte)'/', (byte)'?');
-        var hashIdx = rest.IndexOf((byte)'#');
-        if (hashIdx >= 0 && (endIdx < 0 || hashIdx < endIdx))
-        {
-            endIdx = hashIdx;
-        }
-
-        var hostSlice = endIdx < 0 ? rest : rest[..endIdx];
+        // Host ends at the ':' before a port.
+        var portIdx = authority.IndexOf((byte)':');
+        var hostSlice = portIdx < 0 ? authority : authority[..portIdx];
         if (hostSlice.IsEmpty)
         {
             return false;

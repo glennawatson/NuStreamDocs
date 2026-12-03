@@ -31,7 +31,7 @@
 <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
 <a href="#md-content" class="md-skip">Skip to content</a>
 <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
-<input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+{{#search_enabled}}<input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off" aria-hidden="true" tabindex="-1">{{/search_enabled}}
 <label class="md-overlay" for="__drawer"></label>
 <div class="md-container">
     {{> header}}
