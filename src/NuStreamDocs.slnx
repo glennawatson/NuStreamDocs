@@ -79,6 +79,7 @@
     <Project Path="NuStreamDocs.Toc/NuStreamDocs.Toc.csproj" />
     <Project Path="NuStreamDocs.Transitions/NuStreamDocs.Transitions.csproj" />
     <Project Path="NuStreamDocs.TableSort/NuStreamDocs.TableSort.csproj" />
+    <Project Path="NuStreamDocs.ExternalLinks/NuStreamDocs.ExternalLinks.csproj" />
     <Project Path="NuStreamDocs.Videos/NuStreamDocs.Videos.csproj" />
     <Project Path="NuStreamDocs.Components/NuStreamDocs.Components.csproj" />
     <Project Path="NuStreamDocs.Xrefs/NuStreamDocs.Xrefs.csproj" />
@@ -154,6 +155,7 @@
         <Project Path="tests/NuStreamDocs.Toc.Tests/NuStreamDocs.Toc.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Transitions.Tests/NuStreamDocs.Transitions.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.TableSort.Tests/NuStreamDocs.TableSort.Tests.csproj" />
+        <Project Path="tests/NuStreamDocs.ExternalLinks.Tests/NuStreamDocs.ExternalLinks.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Videos.Tests/NuStreamDocs.Videos.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Components.Tests/NuStreamDocs.Components.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Xrefs.Tests/NuStreamDocs.Xrefs.Tests.csproj" />
