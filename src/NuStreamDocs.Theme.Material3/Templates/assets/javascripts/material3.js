@@ -223,10 +223,20 @@
             return;
         }
 
-        var sidebarRect = sidebar.getBoundingClientRect();
-        var activeRect = active.getBoundingClientRect();
-        var offset = activeRect.top - sidebarRect.top - sidebar.clientHeight / 2 + active.clientHeight / 2;
-        sidebar.scrollTop = sidebar.scrollTop + offset;
+        // The observer reports both rectangles after the browser's own layout, so reading them here never forces a
+        // synchronous reflow during page load. A link that is already fully visible is left where it is.
+        var observer = new IntersectionObserver(function (entries) {
+            observer.disconnect();
+            var entry = entries[0];
+            if (!entry || entry.intersectionRatio >= 1 || !entry.rootBounds) {
+                return;
+            }
+
+            var rootBounds = entry.rootBounds;
+            var linkBounds = entry.boundingClientRect;
+            sidebar.scrollTop += linkBounds.top - rootBounds.top - rootBounds.height / 2 + linkBounds.height / 2;
+        }, {root: sidebar, threshold: 1});
+        observer.observe(active);
     }
 
     document.addEventListener("DOMContentLoaded", scrollActiveIntoView);
