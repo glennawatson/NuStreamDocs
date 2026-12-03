@@ -116,6 +116,7 @@ Each module ships as its own NuGet package so you only pull what you use. Click 
 | Package | NuGet | Docs | Builder | Summary |
 |---|---|---|---|---|
 | [`NuStreamDocs.Videos`][Vid] | [![ver][VidV]][Vid] | [Guide](docs/modules/videos.md) | `.UseVideos()` | Responsive embeds for YouTube, Vimeo, OneDrive, SharePoint/Stream, Azure, Loom, Dailymotion, Twitch, Wistia, Cloudflare, Google Drive, Bilibili, Vidyard, and HTML5 video. |
+| [`NuStreamDocs.Components`][Cmp] | [![ver][CmpV]][Cmp] | [Guide](docs/modules/components.md) | `.UseComponents()` | Card grids, pills, stat rows and timelines written as Markdown blocks instead of hand-written HTML. |
 | [`NuStreamDocs.Mermaid`][Mer] | [![ver][MerV]][Mer] | [Guide](docs/modules/mermaid-and-lightbox.md) | `.UseMermaid()` | Fenced `mermaid` diagram rendering. |
 | [`NuStreamDocs.Lightbox`][LB] | [![ver][LBV]][LB] | [Guide](docs/modules/mermaid-and-lightbox.md) | `.UseLightbox()` | `glightbox` zoomable content images. |
 | [`NuStreamDocs.Images`][Images] | [![ver][ImagesV]][Images] | [Guide](docs/modules/images.md) | `.UseImages()` | Zero-CLS PNG/JPEG/GIF/WebP/AVIF/SVG dimension reader, `loading="lazy"`, `decoding="async"`, and `<figure>` captions. |
@@ -156,7 +157,7 @@ Each module ships as its own NuGet package so you only pull what you use. Click 
 | [`NuStreamDocs.Csp`][Csp] | [![ver][CspV]][Csp] | [Guide](docs/modules/privacy-csp-fonts.md) | `.UseCsp(...)` | Per-page SHA-256 hashed `Content-Security-Policy` meta injection. |
 | [`NuStreamDocs.Analytics`][Analytics] | [![ver][AnalyticsV]][Analytics] | [Guide](docs/modules/analytics.md) | `.UseCloudflareWebAnalytics(...)` | Cloudflare Web Analytics, Google Analytics 4, Plausible, Umami or Fathom tracking scripts. |
 | [`NuStreamDocs.Fonts`][Fonts] | [![ver][FontsV]][Fonts] | [Guide](docs/modules/privacy-csp-fonts.md) | `.UseFonts(...)` | Build-time `.woff2` font self-hosting with zero-CLS fallback metrics. |
-| [`NuStreamDocs.Optimize`][Opt] | [![ver][OptV]][Opt] | [Guide](docs/modules/optimize-audit-validator.md) | `.UseOptimize()`, `.UseHtmlMinify()` | HTML minification and pre-compressed `.gz` / `.br` sibling assets. |
+| [`NuStreamDocs.Optimize`][Opt] | [![ver][OptV]][Opt] | [Guide](docs/modules/optimize-audit-validator.md) | `.UseOptimize()`, `.UseHtmlMinify()`, `.UseAssetMinify()` | HTML, CSS and JavaScript minification and pre-compressed `.gz` / `.br` sibling assets. |
 | [`NuStreamDocs.Audit`][Audit] | [![ver][AuditV]][Audit] | [Guide](docs/modules/optimize-audit-validator.md) | `.UseAudit(...)` | Build-time accessibility and HTML quality linter. |
 | [`NuStreamDocs.LinkValidator`][LV] | [![ver][LVV]][LV] | [Guide](docs/modules/optimize-audit-validator.md) | `.UseLinkValidator()` | Strict internal anchor/path checker and throttled external URL validator. |
 | [`NuStreamDocs.Transitions`][Trans] | [![ver][TransV]][Trans] | [Guide](docs/modules/transitions-and-serve.md) | `.UseTransitions(...)` | View Transitions soft router with hover prefetching. |
@@ -283,6 +284,8 @@ MIT. See [LICENSE](LICENSE) and [Acknowledgements & Third-Party Credits](docs/ac
 [ImagesV]: https://img.shields.io/nuget/v/NuStreamDocs.Images.svg?label=
 [Vid]: https://www.nuget.org/packages/NuStreamDocs.Videos/
 [VidV]: https://img.shields.io/nuget/v/NuStreamDocs.Videos.svg?label=
+[Cmp]: https://www.nuget.org/packages/NuStreamDocs.Components/
+[CmpV]: https://img.shields.io/nuget/v/NuStreamDocs.Components.svg?label=
 [IcM]: https://www.nuget.org/packages/NuStreamDocs.Icons.Material/
 [IcMV]: https://img.shields.io/nuget/v/NuStreamDocs.Icons.Material.svg?label=
 [IcMD]: https://www.nuget.org/packages/NuStreamDocs.Icons.MaterialDesign/

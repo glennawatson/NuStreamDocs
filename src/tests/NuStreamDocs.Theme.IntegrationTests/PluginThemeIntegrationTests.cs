@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using NuStreamDocs.Building;
+using NuStreamDocs.Components;
 using NuStreamDocs.Emoji;
 using NuStreamDocs.Highlight;
 using NuStreamDocs.MarkdownExtensions;
@@ -95,6 +96,35 @@ public class PluginThemeIntegrationTests
         await Assert.That(html).DoesNotContain("extensions/details.css");
         await Assert.That(html).DoesNotContain("extensions/tabs.css");
         await Assert.That(html).DoesNotContain("extensions/checklist.css");
+    }
+
+    /// <summary>A card's Markdown body renders inside the card, and the components stylesheet is linked only on pages that use it.</summary>
+    /// <param name="theme">Theme variant under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task ComponentCardRendersMarkdownBody(ThemeKind theme)
+    {
+        const string Source = """
+                              # Hi
+
+                              //// cards | 2
+                              /// card | Refit
+                                  href: https://example.com/refit
+                              Turns a REST API into a **C# interface**.
+
+                              - First point
+                              ///
+                              ////
+                              """;
+
+        var html = await BuildPageAsync(theme, Source, static b => b.UseComponents(), [("plain.md", "# Plain\n")]);
+        await Assert.That(html).Contains("<div class=\"nd-cards nd-cards--2\">");
+        await Assert.That(html).Contains("<a class=\"nd-card__link\" href=\"https://example.com/refit\">Refit</a>");
+        await Assert.That(html).Contains("<p>Turns a REST API into a <strong>C# interface</strong>.</p>");
+        await Assert.That(html).Contains("<li>First point</li>");
+        await Assert.That(html).Contains("extensions/components.css");
     }
 
     /// <summary>A pymdownx-style tabbed block emits the <c>tabbed-set</c> wrapper on both themes.</summary>
