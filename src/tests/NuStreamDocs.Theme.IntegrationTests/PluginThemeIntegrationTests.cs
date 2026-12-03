@@ -127,6 +127,38 @@ public class PluginThemeIntegrationTests
         await Assert.That(html).Contains("extensions/components.css");
     }
 
+    /// <summary>A hero's Markdown heading still renders as the page heading, and a quote's body renders as Markdown.</summary>
+    /// <param name="theme">Theme variant under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task ComponentHeroAndQuoteRenderMarkdown(ThemeKind theme)
+    {
+        const string Source = """
+                              /// hero
+                                  actions:
+                                    - [Start](https://example.com/start)
+                              # Welcome
+
+                              A *short* tagline.
+                              ///
+
+                              /// quote | Ana
+                                  when: May 2018
+                              It **works**.
+                              ///
+                              """;
+
+        var html = await BuildPageAsync(theme, Source, static b => b.UseComponents(), [("plain.md", "# Plain\n")]);
+        await Assert.That(html).Contains("<div class=\"nd-hero\">");
+        await Assert.That(html).Contains(">Welcome</h1>");
+        await Assert.That(html).Contains("<p>A <em>short</em> tagline.</p>");
+        await Assert.That(html).Contains("<a class=\"nd-button nd-button--primary\" href=\"https://example.com/start\">Start</a>");
+        await Assert.That(html).Contains("<p>It <strong>works</strong>.</p>");
+        await Assert.That(html).Contains("<cite>Ana</cite> · <span>May 2018</span>");
+    }
+
     /// <summary>A pymdownx-style tabbed block emits the <c>tabbed-set</c> wrapper on both themes.</summary>
     /// <param name="theme">Theme variant under test.</param>
     /// <returns>Async test.</returns>

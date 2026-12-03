@@ -7,7 +7,7 @@ using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Components;
 
-/// <summary>Writes a <c>card</c> block: an optional image or icon, a title, a Markdown body, pills and a footer line.</summary>
+/// <summary>Writes a <c>card</c> block: an optional image or icon, a title, a Markdown body, pills, links and a footer line.</summary>
 /// <remarks>
 /// When the card has an <c>href</c>, the title link is stretched over the whole card in CSS. The card stays a
 /// <c>&lt;div&gt;</c> so its Markdown body still renders, and screen readers hear only the title as the link.
@@ -35,6 +35,12 @@ internal static class CardWriter
         if (pills is [_, ..])
         {
             PillWriter.WriteList(writer, pills, default);
+        }
+
+        var links = ComponentOptionReader.GetList(options, "links"u8);
+        if (links is [_, ..])
+        {
+            LinkRowWriter.Write(writer, links, "nd-card__links"u8, default, default, default);
         }
 
         var meta = ComponentOptionReader.GetValue(options, "meta"u8);

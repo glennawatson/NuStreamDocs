@@ -129,6 +129,109 @@ public class ComponentRewriterTests
         await Assert.That(html).Contains("\nBuilt a content tool.\n\n- Bullet one.\n");
     }
 
+    /// <summary>A card's <c>links</c> option writes a row of links after the body.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task CardWritesLinkRow()
+    {
+        const string Source = """
+                              /// card | ReactiveUI
+                                  href: reactiveui/index.md
+                                  links:
+                                    - [:material-arrow-right: Docs](reactiveui/index.md)
+                                    - [:fontawesome-brands-github: GitHub](https://github.com/reactiveui/ReactiveUI)
+                              An MVVM framework.
+                              ///
+                              """;
+
+        var html = Rewrite(Source);
+
+        await Assert.That(html).Contains(
+            "<p class=\"nd-card__links\"><a href=\"reactiveui/index.md\"><i class=\"nd-glyph\">:material-arrow-right:</i> Docs</a> "
+            + "<a href=\"https://github.com/reactiveui/ReactiveUI\"><i class=\"nd-glyph\">:fontawesome-brands-github:</i> GitHub</a></p>");
+    }
+
+    /// <summary>A hero keeps its Markdown body, so the page heading still renders, and writes its actions as buttons.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task HeroWritesBodyAndButtons()
+    {
+        const string Source = """
+                              /// hero
+                                  actions:
+                                    - [:material-rocket-launch: Get started](getting-started/index.md)
+                                    - [GitHub](https://github.com/reactiveui){ .quiet }
+                              # ReactiveUI
+
+                              A family of .NET libraries.
+                              ///
+                              """;
+
+        var html = Rewrite(Source);
+
+        await Assert.That(html).StartsWith("<div class=\"nd-hero\">\n\n# ReactiveUI\n\nA family of .NET libraries.\n");
+        await Assert.That(html).Contains(
+            "<p class=\"nd-buttons\"><a class=\"nd-button nd-button--primary\" href=\"getting-started/index.md\">"
+            + "<i class=\"nd-glyph\">:material-rocket-launch:</i> Get started</a> "
+            + "<a class=\"nd-button quiet\" href=\"https://github.com/reactiveui\">GitHub</a></p>\n</div>");
+    }
+
+    /// <summary>A buttons block highlights only its first button.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task ButtonsHighlightFirst()
+    {
+        const string Source = """
+                              /// buttons
+                              - [Start](a.md)
+                              - [Install](b.md)
+                              ///
+                              """;
+
+        var html = Rewrite(Source);
+
+        await Assert.That(html).IsEqualTo(
+            "<p class=\"nd-buttons\"><a class=\"nd-button nd-button--primary\" href=\"a.md\">Start</a> <a class=\"nd-button\" href=\"b.md\">Install</a></p>\n\n");
+    }
+
+    /// <summary>A quote writes its Markdown body in a blockquote, and links the date to the source.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task QuoteWritesBodyAndCaption()
+    {
+        const string Source = """
+                              /// quote | Geoffrey Huntley (@GeoffreyHuntley)
+                                  when: May 7, 2018
+                                  source: https://twitter.com/GeoffreyHuntley/status/1
+                              I'm **extremely** excited.
+                              ///
+                              """;
+
+        var html = Rewrite(Source);
+
+        await Assert.That(html).StartsWith("<figure class=\"nd-quote\">\n<blockquote>\n\nI'm **extremely** excited.\n");
+        await Assert.That(html).Contains("\n\n</blockquote>\n");
+        await Assert.That(html).Contains(
+            "<figcaption class=\"nd-quote__caption\"><cite>Geoffrey Huntley (@GeoffreyHuntley)</cite> · "
+            + "<a href=\"https://twitter.com/GeoffreyHuntley/status/1\"><span>May 7, 2018</span></a></figcaption>\n</figure>");
+    }
+
+    /// <summary>Without a date, the quote's source links the author.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task QuoteLinksAuthorWithoutDate()
+    {
+        const string Source = """
+                              /// quote | Ana
+                                  source: https://example.com/post
+                              Hi.
+                              ///
+                              """;
+
+        await Assert.That(Rewrite(Source)).Contains(
+            "<figcaption class=\"nd-quote__caption\"><a href=\"https://example.com/post\"><cite>Ana</cite></a></figcaption>");
+    }
+
     /// <summary>Unknown names, unclosed blocks, fenced code and plain slashes are left as they are.</summary>
     /// <param name="source">Markdown that holds no component.</param>
     /// <returns>Async test.</returns>

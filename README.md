@@ -116,7 +116,7 @@ Each module ships as its own NuGet package so you only pull what you use. Click 
 | Package | NuGet | Docs | Builder | Summary |
 |---|---|---|---|---|
 | [`NuStreamDocs.Videos`][Vid] | [![ver][VidV]][Vid] | [Guide](docs/modules/videos.md) | `.UseVideos()` | Responsive embeds for YouTube, Vimeo, OneDrive, SharePoint/Stream, Azure, Loom, Dailymotion, Twitch, Wistia, Cloudflare, Google Drive, Bilibili, Vidyard, and HTML5 video. |
-| [`NuStreamDocs.Components`][Cmp] | [![ver][CmpV]][Cmp] | [Guide](docs/modules/components.md) | `.UseComponents()` | Card grids, pills, stat rows and timelines written as Markdown blocks instead of hand-written HTML. |
+| [`NuStreamDocs.Components`][Cmp] | [![ver][CmpV]][Cmp] | [Guide](docs/modules/components.md) | `.UseComponents()` | Heroes, buttons, card grids, pills, stat rows, quotes and timelines written as Markdown blocks instead of hand-written HTML. |
 | [`NuStreamDocs.Mermaid`][Mer] | [![ver][MerV]][Mer] | [Guide](docs/modules/mermaid-and-lightbox.md) | `.UseMermaid()` | Fenced `mermaid` diagram rendering. |
 | [`NuStreamDocs.Lightbox`][LB] | [![ver][LBV]][LB] | [Guide](docs/modules/mermaid-and-lightbox.md) | `.UseLightbox()` | `glightbox` zoomable content images. |
 | [`NuStreamDocs.Images`][Images] | [![ver][ImagesV]][Images] | [Guide](docs/modules/images.md) | `.UseImages()` | Zero-CLS PNG/JPEG/GIF/WebP/AVIF/SVG dimension reader, `loading="lazy"`, `decoding="async"`, and `<figure>` captions. |

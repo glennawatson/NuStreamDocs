@@ -26,6 +26,8 @@ internal static class ComponentsStylesheet
         .nd-card__link{color:inherit;text-decoration:none}
         .nd-card__link::after{content:"";position:absolute;inset:0;border-radius:inherit}
         .nd-card__link:focus-visible{outline:none}
+        .nd-card a:not(.nd-card__link),.nd-card pre,.nd-card button{position:relative;z-index:1}
+        .nd-card__links{display:flex;flex-wrap:wrap;gap:.35rem 1rem;margin-top:auto!important;font-size:.9em}
         .nd-card:has(.nd-card__link):hover{border-color:var(--md-sys-color-primary,currentColor)}
         .nd-card:has(.nd-card__link:focus-visible){outline:2px solid var(--md-sys-color-primary,currentColor);outline-offset:2px}
         .nd-card__image{width:2.5rem;height:2.5rem;object-fit:contain}
@@ -50,5 +52,20 @@ internal static class ComponentsStylesheet
         .nd-timeline__body>:first-child{margin-top:0}
         .nd-timeline__title{margin:0}
         .nd-timeline__when{margin:.1em 0 .5em;font-size:.85em;opacity:.75}
+        .nd-hero{margin:1.5em 0 2.5em}
+        .nd-hero>h1{margin-bottom:.4em}
+        .nd-hero>p:not(.nd-buttons){max-width:42rem;font-size:1.2em;opacity:.85}
+        .nd-buttons{display:flex;flex-wrap:wrap;gap:.75rem;margin:1.25em 0}
+        .nd-button{display:inline-flex;align-items:center;gap:.5rem;padding:.55rem 1.25rem;border-radius:999px;font-weight:600;text-decoration:none;
+        color:var(--md-sys-color-primary,inherit);border:1px solid var(--md-sys-color-outline,currentColor)}
+        .nd-button:hover{background:var(--md-sys-color-surface-container-high,rgba(0,0,0,.06))}
+        .nd-button--primary{color:var(--md-sys-color-on-primary,#fff);background:var(--md-sys-color-primary,#1a73e8);border-color:transparent}
+        .nd-button--primary:hover{background:var(--md-sys-color-primary,#1a73e8);filter:brightness(1.1)}
+        .nd-quote{margin:1.5em 0;padding:1rem 1.25rem;border-left:4px solid var(--md-sys-color-primary,currentColor);
+        border-radius:0 .75rem .75rem 0;background:var(--md-sys-color-surface-container-low,rgba(0,0,0,.03))}
+        .nd-quote blockquote{margin:0;padding:0;border:0}
+        .nd-quote blockquote>:first-child{margin-top:0}
+        .nd-quote__caption{margin-top:.5em;font-size:.85em;opacity:.8}
+        .nd-quote__caption cite{font-style:normal;font-weight:600}
         """u8;
 }

@@ -58,6 +58,26 @@ internal static class PillWriter
         writer.Write(isLink ? "</a></li>"u8 : "</span></li>"u8);
     }
 
+    /// <summary>Splits a Markdown link <c>[inner](href)</c> that spans all of <paramref name="content"/>.</summary>
+    /// <param name="content">Item text.</param>
+    /// <param name="inner">Link text.</param>
+    /// <param name="href">Link target.</param>
+    /// <returns>True when the item is a link.</returns>
+    internal static bool TrySplitLink(ReadOnlySpan<byte> content, out ReadOnlySpan<byte> inner, out ReadOnlySpan<byte> href)
+    {
+        inner = default;
+        href = default;
+        var middle = content.LastIndexOf(LinkMiddle);
+        if (content is not [(byte)'[', .., (byte)')'] || middle < 1)
+        {
+            return false;
+        }
+
+        inner = content[1..middle];
+        href = content[(middle + LinkMiddle.Length)..^1];
+        return true;
+    }
+
     /// <summary>Writes the icon, label and bold value of a pill.</summary>
     /// <param name="writer">Destination.</param>
     /// <param name="content">Pill text without its link or attributes.</param>
@@ -76,25 +96,5 @@ internal static class PillWriter
         ComponentInlineWriter.Write(writer, value);
         writer.Write("</b>"u8);
         ComponentInlineWriter.Write(writer, rest);
-    }
-
-    /// <summary>Splits a Markdown link <c>[inner](href)</c> that spans all of <paramref name="content"/>.</summary>
-    /// <param name="content">Pill text.</param>
-    /// <param name="inner">Link text.</param>
-    /// <param name="href">Link target.</param>
-    /// <returns>True when the pill is a link.</returns>
-    private static bool TrySplitLink(ReadOnlySpan<byte> content, out ReadOnlySpan<byte> inner, out ReadOnlySpan<byte> href)
-    {
-        inner = default;
-        href = default;
-        var middle = content.LastIndexOf(LinkMiddle);
-        if (content is not [(byte)'[', .., (byte)')'] || middle < 1)
-        {
-            return false;
-        }
-
-        inner = content[1..middle];
-        href = content[(middle + LinkMiddle.Length)..^1];
-        return true;
     }
 }

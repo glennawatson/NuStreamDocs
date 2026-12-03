@@ -4,7 +4,7 @@
 
 ## What It Does
 
-Landing and profile pages often need card grids, rows of badges, headline numbers and timelines. Without a component, each one is hand-written HTML. This package lets you write them as Markdown blocks. It turns each block into HTML before the page renders, so card and timeline bodies stay ordinary Markdown.
+Landing and profile pages often need heroes, buttons, card grids, rows of badges, headline numbers, quotes and timelines. Without a component, each one is hand-written HTML. This package lets you write them as Markdown blocks. It turns each block into HTML before the page renders, so card and timeline bodies stay ordinary Markdown.
 
 The styles use the Material 3 theme's color tokens, with plain fallbacks for other themes. The stylesheet is linked only on pages that use a component.
 
@@ -62,7 +62,48 @@ Agents that do real work inside large systems.
 | `image` | A small logo above the title. `image-size` sets its width and height in pixels. |
 | `icon` | An icon shortcode such as `:material-robot:`, or short text such as `AI`, shown in a badge. |
 | `pills` | A list of pills shown at the foot of the card, using the pill syntax below. |
+| `links` | A list of `[text](url)` links shown in a row at the foot of the card, such as Docs and GitHub. |
 | `meta` | A footer line, such as a date. |
+
+Links, pills, code blocks and buttons inside a linked card stay clickable and selectable. Only the rest of the card opens `href`.
+
+## Hero
+
+```markdown
+/// hero
+    actions:
+      - [:material-rocket-launch: Get started](getting-started/index.md)
+      - [:fontawesome-brands-github: GitHub](https://github.com/reactiveui)
+# ReactiveUI
+
+A family of open-source .NET libraries for building apps.
+///
+```
+
+The body is ordinary Markdown, so its `#` heading is still the page heading. The first paragraph is styled as a tagline. `actions` uses the button syntax below.
+
+## Buttons
+
+```markdown
+/// buttons
+- [:material-rocket-launch: Getting started](getting-started/index.md)
+- [:material-package-variant: Installation](getting-started/installation.md)
+///
+```
+
+Each item is a `[text](url)` link and the first one is highlighted. An attribute list touching the link, such as `[Docs](docs.md){ .quiet }`, adds classes or attributes to that button.
+
+## Quote
+
+```markdown
+/// quote | Geoffrey Huntley (@GeoffreyHuntley)
+    when: May 7, 2018
+    source: https://twitter.com/GeoffreyHuntley/status/993271337012121600
+I'm extremely excited about us bringing **ReactiveUI** to .NET Core 3.
+///
+```
+
+The argument is the author and the body is the quote, in Markdown. `source` links the date, or the author when there is no `when`. Use it in place of a social-media embed: it needs no third-party script and still shows the text when the original is deleted.
 
 ## Pills
 
