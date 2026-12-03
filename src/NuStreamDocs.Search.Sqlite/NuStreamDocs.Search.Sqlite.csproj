@@ -17,12 +17,43 @@
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3"/>
   </ItemGroup>
 
-  <!-- Vendored sqlite-wasm-http runtime (ESM entry + sqlite3.wasm). Embedded in
-       the dll so the plugin can write it through IStaticAssetProvider without a
-       loose file dependency. Populated in Task 2. -->
+  <!-- Vendored sql.js-httpvfs runtime, embedded in the dll so the plugin can write it through
+       IStaticAssetProvider without a loose file dependency. See Assets/VENDORED.md. -->
   <ItemGroup>
     <EmbeddedResource Include="Assets\**"/>
   </ItemGroup>
+
+  <!-- sql-wasm.wasm is not committed. The build downloads the pinned npm package, checks it against the
+       SHA-256 here, and embeds the wasm from it. To move to a new release, change SqlJsHttpVfsVersion and
+       SqlJsHttpVfsSha256 together, along with SqliteAssets.PinnedRuntimeVersion. -->
+  <PropertyGroup>
+    <SqlJsHttpVfsVersion>0.8.12</SqlJsHttpVfsVersion>
+    <SqlJsHttpVfsSha256>f7e7c499dc1e098b25177b0dd7381def6182df98821bdf3b7b1a1910741b1b70</SqlJsHttpVfsSha256>
+  </PropertyGroup>
+
+  <!-- Each target framework downloads into its own intermediate folder, so parallel inner builds never share a file. -->
+  <Target Name="DownloadSqlWasm" BeforeTargets="BeforeBuild">
+    <PropertyGroup>
+      <_SqlJsHttpVfsFolder>$(IntermediateOutputPath)sql.js-httpvfs/$(SqlJsHttpVfsVersion)/</_SqlJsHttpVfsFolder>
+      <_SqlJsHttpVfsArchive>$(_SqlJsHttpVfsFolder)sql.js-httpvfs-$(SqlJsHttpVfsVersion).tgz</_SqlJsHttpVfsArchive>
+      <_SqlWasmFile>$(_SqlJsHttpVfsFolder)package/dist/sql-wasm.wasm</_SqlWasmFile>
+    </PropertyGroup>
+
+    <DownloadFile SourceUrl="https://registry.npmjs.org/sql.js-httpvfs/-/sql.js-httpvfs-$(SqlJsHttpVfsVersion).tgz"
+                  DestinationFolder="$(_SqlJsHttpVfsFolder)"
+                  Retries="3"
+                  Condition="!Exists('$(_SqlWasmFile)')"/>
+
+    <VerifyFileHash File="$(_SqlJsHttpVfsArchive)" Hash="$(SqlJsHttpVfsSha256)" Condition="!Exists('$(_SqlWasmFile)')"/>
+
+    <!-- tar ships with Windows 10 and later, macOS and Linux. -->
+    <Exec Command="tar -xzf &quot;$(_SqlJsHttpVfsArchive)&quot; -C &quot;$(_SqlJsHttpVfsFolder)&quot; package/dist/sql-wasm.wasm"
+          Condition="!Exists('$(_SqlWasmFile)')"/>
+
+    <ItemGroup>
+      <EmbeddedResource Include="$(_SqlWasmFile)" LogicalName="NuStreamDocs.Search.Sqlite.Assets.sql-wasm.wasm"/>
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <Using Include="Microsoft.Extensions.Logging"/>
