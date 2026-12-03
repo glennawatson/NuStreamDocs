@@ -28,6 +28,20 @@ Include either the entire file or a single named section:
 --8<-- "_partials/common.md#install"
 ```
 
+### Auto-append
+
+To add the same snippet to the end of every page (for example a "Follow along" social block), list the files when you register the plugin. Paths resolve like `--8<--` includes, and the files are appended in order:
+
+```csharp
+builder.UseSnippetsWithAutoAppend([[.. "_partials/follow.md"u8]]);
+```
+
+A page can opt out with this frontmatter:
+
+```yaml
+snippets_auto_append: false
+```
+
 ---
 
 ## `NuStreamDocs.Macros`

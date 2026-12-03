@@ -18,6 +18,15 @@ public class SnippetsPluginTests
     /// <summary>Large output capacity.</summary>
     private const int LargeOutputCapacity = 64;
 
+    /// <summary>Text of the auto-appended snippet.</summary>
+    private const string FollowText = "FOLLOW";
+
+    /// <summary>Text of the plain page fixture.</summary>
+    private const string PlainPageText = "plain page";
+
+    /// <summary>Gets the plain page fixture bytes.</summary>
+    private static ReadOnlySpan<byte> PlainPage => "plain page"u8;
+
     /// <summary>Plugin name is stable.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -96,6 +105,65 @@ public class SnippetsPluginTests
         DocBuilder builder = new();
         var ex = Assert.Throws<ArgumentException>(() => builder.UseSnippets("   "));
         await Assert.That(ex).IsNotNull();
+    }
+
+    /// <summary>Auto-append adds the snippet to the end of a page with no include markers.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task AutoAppendAddsSnippetToEveryPage()
+    {
+        using TempDir temp = new();
+        var plugin = await ConfigureAutoAppendAsync(temp);
+
+        await Assert.That(plugin.NeedsRewrite(PlainPage)).IsTrue();
+        var output = RunPreRender(plugin, PlainPage);
+        await Assert.That(output).StartsWith(PlainPageText);
+        await Assert.That(output).EndsWith(FollowText);
+    }
+
+    /// <summary>Frontmatter opt-out leaves the page untouched.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task AutoAppendHonorsFrontmatterOptOut()
+    {
+        using TempDir temp = new();
+        var plugin = await ConfigureAutoAppendAsync(temp);
+
+        var output = RunPreRender(plugin, "---\nsnippets_auto_append: false\n---\nbody"u8);
+        await Assert.That(output).DoesNotContain(FollowText);
+    }
+
+    /// <summary>UseSnippetsWithAutoAppend returns the same builder.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task UseSnippetsWithAutoAppendRegisters()
+    {
+        DocBuilder builder = new();
+        await Assert.That(builder.UseSnippetsWithAutoAppend([[.. "a.md"u8]])).IsSameReferenceAs(builder);
+        await Assert.That(builder.UseSnippetsWithAutoAppend("/some/path", [[.. "a.md"u8]])).IsSameReferenceAs(builder);
+    }
+
+    /// <summary>Builds a configured plugin that auto-appends <c>follow.md</c>.</summary>
+    /// <param name="temp">Scratch directory holding the snippet.</param>
+    /// <returns>The configured plugin.</returns>
+    private static async Task<SnippetsPlugin> ConfigureAutoAppendAsync(TempDir temp)
+    {
+        await File.WriteAllTextAsync(Path.Combine(temp.Root, "follow.md"), FollowText);
+        SnippetsPlugin plugin = new(temp.Root, [[.. "follow.md"u8]]);
+        await plugin.ConfigureAsync(new(temp.Root, "/out", [], new()), CancellationToken.None);
+        return plugin;
+    }
+
+    /// <summary>Runs one pre-render pass.</summary>
+    /// <param name="plugin">Plugin under test.</param>
+    /// <param name="source">Markdown source.</param>
+    /// <returns>Rewritten markdown.</returns>
+    private static string RunPreRender(SnippetsPlugin plugin, ReadOnlySpan<byte> source)
+    {
+        ArrayBufferWriter<byte> sink = new(LargeOutputCapacity);
+        PagePreRenderContext ctx = new("auto.md", source, sink);
+        plugin.PreRender(in ctx);
+        return Encoding.UTF8.GetString(sink.WrittenSpan);
     }
 
     /// <summary>Disposable scratch directory.</summary>
