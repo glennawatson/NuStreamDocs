@@ -94,7 +94,7 @@ public static class ImageWrapper
     {
         afterTag = FindTagEnd(source, tagStart);
         var tag = source[tagStart..afterTag];
-        if (!TryGetSrcRange(tag, out var srcStart, out var srcLength) || HasEmptyAltText(tag) || HasOptOut(tag))
+        if (!TryGetSrcRange(tag, out var srcStart, out var srcLength) || HasEmptyAltText(tag) || IsOptedOutOrIncomplete(tag))
         {
             return false;
         }
@@ -110,9 +110,9 @@ public static class ImageWrapper
     }
 
     /// <summary>Finds the opt-out attribute without matching text inside a quoted value.</summary>
-    /// <param name="tag">Complete image tag.</param>
-    /// <returns>True when the image opts out of automatic wrapping.</returns>
-    private static bool HasOptOut(ReadOnlySpan<byte> tag)
+    /// <param name="tag">Image tag candidate.</param>
+    /// <returns>True when the image opts out or a quoted value is incomplete.</returns>
+    private static bool IsOptedOutOrIncomplete(ReadOnlySpan<byte> tag)
     {
         for (var i = 1; i < tag.Length; i++)
         {
@@ -122,7 +122,7 @@ public static class ImageWrapper
                 var close = tag[(i + 1)..].IndexOf(current);
                 if (close < 0)
                 {
-                    return false;
+                    return true;
                 }
 
                 i += close + 1;

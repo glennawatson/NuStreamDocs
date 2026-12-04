@@ -41,6 +41,7 @@ public class ImageWrapperTests
     [Arguments("alt=\"logo\" data-no-lightbox=\"\"", 0)]
     [Arguments("alt=\"logo data-no-lightbox yes\"", 1)]
     [Arguments("alt=\"logo\" data-no-lightbox-label=\"named\"", 1)]
+    [Arguments("alt=\"logo\" title=\"unfinished", 0)]
     public async Task SupportsPerImageOptOut(string attributes, int expected)
     {
         var html = $"<img src=\"/mark.svg\" {attributes}>";
