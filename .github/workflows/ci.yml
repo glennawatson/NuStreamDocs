@@ -34,12 +34,24 @@ jobs:
         10.0.x
         11.0.x
 
+  browser-assets:
+    name: Verify browser assets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - run: dotnet run --file .github/actions/browser-assets/BrowserAssets.cs -- --check
+
   # The branch ruleset requires only this check. It waits for every other job and fails when any of them failed or
   # was cancelled, so skipped jobs count as passing and a new job needs no ruleset change.
   ci-result:
     name: ci-result
     if: always()
-    needs: [build]
+    needs: [build, browser-assets]
     runs-on: ubuntu-latest
     permissions: {}
     steps:

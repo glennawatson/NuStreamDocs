@@ -6,6 +6,7 @@ using System.Buffers;
 using System.Text;
 using NuStreamDocs.Building;
 using NuStreamDocs.Common;
+using NuStreamDocs.Lightbox;
 using NuStreamDocs.Plugins;
 using NuStreamDocs.Theme.Material3;
 
@@ -58,6 +59,8 @@ public sealed class ImagesPluginTests
                 ![Hero](/hero.png "Hero caption")
 
                 ![Diagram](diagram.svg?v=1#top)
+
+                Text before ![Inline](/hero.png "Inline title") and after.
                 """u8.ToArray(),
                 cancellationToken);
 
@@ -67,13 +70,20 @@ public sealed class ImagesPluginTests
                 .UseDirectoryUrls()
                 .UseMaterial3Theme()
                 .UseImages(static opts => opts.WithEagerFirstImages(1))
+                .UseLightbox()
                 .BuildAsync(cancellationToken);
 
             var html = Encoding.UTF8.GetString(await (outputDir / "guide").File("index.html").ReadAllBytesAsync(cancellationToken));
             await Assert.That(html).Contains("/assets/stylesheets/images.css");
-            await Assert.That(html).Contains("<figure class=\"nd-figure\"><img ");
+            await Assert.That(html).Contains("<figure class=\"nd-figure\"><a href=\"/hero.png\" class=\"glightbox\"><img ");
+            await Assert.That(html).DoesNotContain("<p><figure");
+            await Assert.That(html).DoesNotContain("</figure></p>");
             await Assert.That(html).Contains("width=\"800\" height=\"450\" loading=\"eager\" decoding=\"async\"");
             await Assert.That(html).Contains("<figcaption class=\"nd-figcaption\">Hero caption</figcaption></figure>");
+            await Assert.That(html).Contains("<p>Text before <a href=\"/hero.png\"");
+            await Assert.That(html).Contains("title=\"Inline title\"");
+            await Assert.That(html).Contains("</a> and after.</p>");
+            await Assert.That(html).DoesNotContain(">Inline title</figcaption>");
             await Assert.That(html).Contains("width=\"320\" height=\"180\" loading=\"lazy\" decoding=\"async\"");
             await Assert.That((outputDir / "assets" / "stylesheets").File("images.css").Exists()).IsTrue();
         }

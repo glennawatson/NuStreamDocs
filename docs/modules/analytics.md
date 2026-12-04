@@ -30,6 +30,12 @@ builder
 
 For any service, `UseAnalytics(new AnalyticsOptions(provider, siteId, scriptUrl))` does the same. The script address must start with `https://`, or with `/` for a script served from your own site.
 
+## Pinning a script's contents
+
+For a script whose bytes do not change at its URL, set `AnalyticsOptions.ScriptIntegrity` to the script's Subresource Integrity hash. Use one base64-encoded SHA-256, SHA-384 or SHA-512 hash, prefixed with `sha256-`, `sha384-` or `sha512-`.
+
+Pinning requires an explicit script URL. For an HTTPS URL, the plugin adds `crossorigin="anonymous"`, so the script host must allow cross-origin requests from your site. Leave integrity unset for a provider URL that updates in place: the browser blocks the script if its contents change.
+
 ## Using more than one service
 
 Each service registers its own plugin, so you can add more than one. For example, keep Cloudflare Web Analytics while you try Plausible.

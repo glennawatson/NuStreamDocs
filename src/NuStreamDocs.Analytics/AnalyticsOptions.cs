@@ -18,4 +18,7 @@ public sealed record AnalyticsOptions(AnalyticsProvider Provider, byte[] SiteId,
         : this(provider, siteId, [])
     {
     }
+
+    /// <summary>Gets or sets one UTF-8 integrity hash for the explicitly configured, immutable script URL.</summary>
+    public byte[] ScriptIntegrity { get; init; } = [];
 }

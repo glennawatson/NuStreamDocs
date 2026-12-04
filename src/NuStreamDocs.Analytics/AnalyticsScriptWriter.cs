@@ -3,6 +3,8 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Buffers.Text;
+using System.Security.Cryptography;
 using NuStreamDocs.Html;
 using NuStreamDocs.Plugins;
 
@@ -54,7 +56,7 @@ internal static class AnalyticsScriptWriter
     /// <param name="options">Options to check.</param>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The provider is not a defined value.</exception>
-    /// <exception cref="ArgumentException">The site ID is empty or has unsupported characters, or the script URL is not HTTPS or site-relative.</exception>
+    /// <exception cref="ArgumentException">The site ID, script URL or integrity configuration is invalid.</exception>
     internal static void Validate(AnalyticsOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -67,12 +69,19 @@ internal static class AnalyticsScriptWriter
                 nameof(options));
         }
 
-        if (options.ScriptUrl is [] || options.ScriptUrl.AsSpan().StartsWith("https://"u8) || options.ScriptUrl is [(byte)'/', not (byte)'/', ..])
+        if (options.ScriptUrl is [_, ..]
+            && !options.ScriptUrl.AsSpan().StartsWith("https://"u8)
+            && options.ScriptUrl is not [(byte)'/', not (byte)'/', ..])
         {
-            return;
+            throw new ArgumentException("ScriptUrl must be an https:// address or a site-relative path starting with '/'.", nameof(options));
         }
 
-        throw new ArgumentException("ScriptUrl must be an https:// address or a site-relative path starting with '/'.", nameof(options));
+        if (options.ScriptIntegrity is [_, ..] && (options.ScriptUrl is [] || !IsIntegrityHash(options.ScriptIntegrity)))
+        {
+            throw new ArgumentException(
+                "ScriptIntegrity requires an explicit ScriptUrl and one Base64-encoded SHA-256, SHA-384 or SHA-512 integrity hash.",
+                nameof(options));
+        }
     }
 
     /// <summary>Writes the tracking tag for <paramref name="options"/>.</summary>
@@ -88,7 +97,8 @@ internal static class AnalyticsScriptWriter
             case AnalyticsProvider.CloudflareWebAnalytics:
             {
                 WriteScriptOpen(writer, "<script defer src=\""u8, scriptUrl);
-                HeadExtraWriter.WriteUtf8(writer, "\" data-cf-beacon='{\"token\": \""u8);
+                WriteScriptAttributes(writer, scriptUrl, options.ScriptIntegrity);
+                HeadExtraWriter.WriteUtf8(writer, " data-cf-beacon='{\"token\": \""u8);
                 HeadExtraWriter.WriteUtf8(writer, siteId);
                 HeadExtraWriter.WriteUtf8(writer, "\"}'></script>\n"u8);
                 break;
@@ -99,7 +109,8 @@ internal static class AnalyticsScriptWriter
                 WriteScriptOpen(writer, "<script async src=\""u8, scriptUrl);
                 HeadExtraWriter.WriteUtf8(writer, "?id="u8);
                 HeadExtraWriter.WriteUtf8(writer, siteId);
-                HeadExtraWriter.WriteUtf8(writer, "\"></script>\n"u8);
+                WriteScriptAttributes(writer, scriptUrl, options.ScriptIntegrity);
+                HeadExtraWriter.WriteUtf8(writer, "></script>\n"u8);
                 HeadExtraWriter.WriteUtf8(writer, "<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','"u8);
                 HeadExtraWriter.WriteUtf8(writer, siteId);
                 HeadExtraWriter.WriteUtf8(writer, "');</script>\n"u8);
@@ -108,19 +119,19 @@ internal static class AnalyticsScriptWriter
 
             case AnalyticsProvider.Plausible:
             {
-                WriteTaggedScript(writer, scriptUrl, " data-domain=\""u8, siteId);
+                WriteTaggedScript(writer, scriptUrl, options.ScriptIntegrity, " data-domain=\""u8, siteId);
                 break;
             }
 
             case AnalyticsProvider.Umami:
             {
-                WriteTaggedScript(writer, scriptUrl, " data-website-id=\""u8, siteId);
+                WriteTaggedScript(writer, scriptUrl, options.ScriptIntegrity, " data-website-id=\""u8, siteId);
                 break;
             }
 
             case AnalyticsProvider.Fathom:
             {
-                WriteTaggedScript(writer, scriptUrl, " data-site=\""u8, siteId);
+                WriteTaggedScript(writer, scriptUrl, options.ScriptIntegrity, " data-site=\""u8, siteId);
                 break;
             }
 
@@ -131,17 +142,67 @@ internal static class AnalyticsScriptWriter
         }
     }
 
+    /// <summary>Validates a single integrity metadata token.</summary>
+    /// <param name="integrity">UTF-8 algorithm and Base64 digest.</param>
+    /// <returns>True when the digest length matches a supported algorithm.</returns>
+    private static bool IsIntegrityHash(ReadOnlySpan<byte> integrity)
+    {
+        var separator = integrity.IndexOf((byte)'-');
+        if (separator < 0)
+        {
+            return false;
+        }
+
+        var expectedBytes = integrity[..separator] switch
+        {
+            var algorithm when algorithm.SequenceEqual("sha256"u8) => SHA256.HashSizeInBytes,
+            var algorithm when algorithm.SequenceEqual("sha384"u8) => SHA384.HashSizeInBytes,
+            var algorithm when algorithm.SequenceEqual("sha512"u8) => SHA512.HashSizeInBytes,
+            _ => 0,
+        };
+        var digest = integrity[(separator + 1)..];
+        return expectedBytes > 0
+            && !digest.ContainsAny(" \t\r\n"u8)
+            && Base64.IsValid(digest, out var actualBytes)
+            && actualBytes == expectedBytes;
+    }
+
     /// <summary>Writes <c>&lt;script defer src="…" {attribute}{value}"&gt;&lt;/script&gt;</c>.</summary>
     /// <param name="writer">UTF-8 sink.</param>
     /// <param name="scriptUrl">Script address.</param>
+    /// <param name="integrity">Optional integrity hash.</param>
     /// <param name="attributePrefix">Attribute name with the leading space and <c>="</c>.</param>
     /// <param name="value">Validated attribute value.</param>
-    private static void WriteTaggedScript(IBufferWriter<byte> writer, ReadOnlySpan<byte> scriptUrl, ReadOnlySpan<byte> attributePrefix, ReadOnlySpan<byte> value)
+    private static void WriteTaggedScript(
+        IBufferWriter<byte> writer,
+        ReadOnlySpan<byte> scriptUrl,
+        ReadOnlySpan<byte> integrity,
+        ReadOnlySpan<byte> attributePrefix,
+        ReadOnlySpan<byte> value)
     {
         WriteScriptOpen(writer, "<script defer src=\""u8, scriptUrl);
-        HeadExtraWriter.WriteUtf8(writer, "\""u8);
+        WriteScriptAttributes(writer, scriptUrl, integrity);
         HeadExtraWriter.AppendAttribute(writer, attributePrefix, value);
         HeadExtraWriter.WriteUtf8(writer, "></script>\n"u8);
+    }
+
+    /// <summary>Closes the script address and adds integrity and CORS attributes when configured.</summary>
+    /// <param name="writer">UTF-8 sink.</param>
+    /// <param name="scriptUrl">Script address.</param>
+    /// <param name="integrity">Optional integrity hash.</param>
+    private static void WriteScriptAttributes(IBufferWriter<byte> writer, ReadOnlySpan<byte> scriptUrl, ReadOnlySpan<byte> integrity)
+    {
+        HeadExtraWriter.WriteUtf8(writer, "\""u8);
+        if (integrity.IsEmpty)
+        {
+            return;
+        }
+
+        HeadExtraWriter.AppendAttribute(writer, " integrity=\""u8, integrity);
+        if (scriptUrl.StartsWith("https://"u8))
+        {
+            HeadExtraWriter.WriteUtf8(writer, " crossorigin=\"anonymous\""u8);
+        }
     }
 
     /// <summary>Writes the opening of a script tag and its escaped address, leaving the <c>src</c> attribute open.</summary>

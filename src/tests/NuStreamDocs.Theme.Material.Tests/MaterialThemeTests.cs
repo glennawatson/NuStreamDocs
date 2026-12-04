@@ -68,6 +68,8 @@ public class MaterialThemeTests
 
         var cssPath = Path.Combine(fixture.Site, "assets", "stylesheets", "material.min.css");
         await Assert.That(File.Exists(cssPath)).IsTrue();
+        var extrasPath = Path.Combine(Path.GetDirectoryName(cssPath)!, "extras.css");
+        await Assert.That(File.Exists(extrasPath)).IsTrue();
 
         var pagePath = Path.Combine(fixture.Site, "intro.html");
         var html = await File.ReadAllTextAsync(pagePath);
@@ -75,6 +77,7 @@ public class MaterialThemeTests
         await Assert.That(html).Contains("Hi");
         await Assert.That(html).Contains("<h1>");
         await Assert.That(html).Contains("href=\"assets/stylesheets/material.min.css\"");
+        await Assert.That(html).Contains("href=\"assets/stylesheets/extras.css\"");
     }
 
     /// <summary>CDN mode should skip the asset write and point the page template at the CDN URL.</summary>

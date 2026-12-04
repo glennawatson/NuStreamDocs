@@ -1,5 +1,23 @@
 /* NuSourceDocs parity overrides on top of the vendored mkdocs-material CSS. */
 
+/* Keep section toggles keyboard-focusable without showing the checkbox itself. */
+.md-nav__toggle.md-toggle {
+    display: block;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    border: 0;
+}
+
+.md-nav__toggle:focus-visible + .md-nav__container > label.md-nav__link {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
 /* ----- Tables: keep them inside the content track. -----
  * Stock material.min.css applies `display: inline-block; overflow: auto` only on narrow viewports,
  * then switches to `display: table` at wider widths. mkdocs-material then injects a JS wrapper

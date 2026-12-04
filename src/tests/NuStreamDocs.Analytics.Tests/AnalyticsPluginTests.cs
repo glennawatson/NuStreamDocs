@@ -11,8 +11,40 @@ namespace NuStreamDocs.Analytics.Tests;
 /// <summary>Tests for the tags <see cref="AnalyticsPlugin"/> writes and the options it accepts.</summary>
 public class AnalyticsPluginTests
 {
+    /// <summary>A SHA-256 integrity token used to test attribute emission.</summary>
+    private const string ScriptIntegrity = "sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
+
     /// <summary>Gets the site domain used by the Plausible tests.</summary>
     private static ReadOnlySpan<byte> Domain => "example.com"u8;
+
+    /// <summary>Only absolute script URLs get a CORS attribute with integrity.</summary>
+    /// <param name="url">Explicit script URL.</param>
+    /// <param name="integrity">Integrity metadata to emit.</param>
+    /// <param name="expectedCors">Expected attributes following integrity.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("https://stats.example.com/beacon-1.js", ScriptIntegrity, " crossorigin=\"anonymous\"")]
+    [Arguments("/js/beacon-1.js", ScriptIntegrity, "")]
+    public async Task PinnedBeaconWritesIntegrity(string url, string integrity, string expectedCors)
+    {
+        var html = Render(new(AnalyticsProvider.CloudflareWebAnalytics, [.. "pinned"u8], Encoding.UTF8.GetBytes(url)) { ScriptIntegrity = Encoding.UTF8.GetBytes(integrity) });
+
+        await Assert.That(html).IsEqualTo(
+            $"<script defer src=\"{url}\" integrity=\"{integrity}\"{expectedCors} data-cf-beacon='{{\"token\": \"pinned\"}}'></script>\n");
+    }
+
+    /// <summary>Rejects integrity options that do not identify an immutable URL and a complete digest.</summary>
+    /// <param name="url">Configured script URL.</param>
+    /// <param name="integrity">Integrity metadata to validate.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("", ScriptIntegrity)]
+    [Arguments("/js/beacon-1.js", "sha256-YWJj")]
+    [Arguments("/js/beacon-1.js", "sha256-%%%")]
+    [Arguments("/js/beacon-1.js", "md5-YWJj")]
+    public async Task RejectsInvalidIntegrity(string url, string integrity) =>
+        await Assert.That(() => new AnalyticsPlugin(
+            new(AnalyticsProvider.CloudflareWebAnalytics, [.. "abc123"u8], Encoding.UTF8.GetBytes(url)) { ScriptIntegrity = Encoding.UTF8.GetBytes(integrity) })).Throws<ArgumentException>();
 
     /// <summary>Cloudflare writes the beacon script with the token in its JSON settings.</summary>
     /// <returns>Async test.</returns>

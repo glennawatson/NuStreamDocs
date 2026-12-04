@@ -118,6 +118,22 @@
       "matchManagers": ["github-actions"],
       "matchPackageNames": ["glennawatson/actions-common"],
       "groupName": "shared GitHub Actions"
+    },
+    {
+      "matchDepTypes": ["browser-cdn", "browser-bundle"],
+      "ignoreUnstable": true,
+      "addLabels": ["browser-assets"]
+    },
+    {
+      "matchDepTypes": ["browser-cdn", "browser-bundle"],
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true,
+      "automerge": false
+    },
+    {
+      "matchDepTypes": ["browser-bundle"],
+      "automerge": false,
+      "prBodyNotes": ["Run `dotnet run --file .github/actions/browser-assets/BrowserAssets.cs -- --sync` and commit the regenerated bundles or checksums to this branch."]
     }
   ],
   "customManagers": [
@@ -135,6 +151,51 @@
       "matchStrings": ["(?m)^#:sdk\\s+(?<depName>[^@\\s]+)@(?<currentValue>\\S+)"],
       "datasourceTemplate": "nuget",
       "depTypeTemplate": "msbuild-sdk"
+    },
+    {
+      "description": "Browser runtimes served from immutable jsDelivr npm URLs.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^src/NuStreamDocs\\.(Arithmatex\\.MathJax|Icons\\.FontAwesome|Lightbox|Mermaid)/[^/]+Options\\.cs$/"],
+      "matchStrings": ["https://cdn\\.jsdelivr\\.net/npm/(?<depName>@?[a-z0-9./-]+)@(?<currentValue>\\d+\\.\\d+\\.\\d+)/"],
+      "datasourceTemplate": "npm",
+      "depTypeTemplate": "browser-cdn"
+    },
+    {
+      "description": "MkDocs Material wheel used for the classic theme bundle.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^src/NuStreamDocs\\.Theme\\.Material/Templates/THIRD_PARTY_NOTICES\\.md$/"],
+      "matchStrings": ["mkdocs-material (?<currentValue>\\d+\\.\\d+\\.\\d+) wheel"],
+      "depNameTemplate": "mkdocs-material",
+      "datasourceTemplate": "pypi",
+      "depTypeTemplate": "browser-bundle"
+    },
+    {
+      "description": "Embedded Lunr browser bundle.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^src/NuStreamDocs\\.Search\\.Lunr/LunrAssets\\.cs$/"],
+      "matchStrings": ["PinnedVersion = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\";"],
+      "depNameTemplate": "lunr",
+      "datasourceTemplate": "npm",
+      "depTypeTemplate": "browser-bundle"
+    },
+    {
+      "description": "Embedded SQLite JavaScript, worker, and WASM.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^src/NuStreamDocs\\.Search\\.Sqlite/NuStreamDocs\\.Search\\.Sqlite\\.csproj$/"],
+      "matchStrings": ["<SqlJsHttpVfsVersion>(?<currentValue>\\d+\\.\\d+\\.\\d+)</SqlJsHttpVfsVersion>"],
+      "depNameTemplate": "sql.js-httpvfs",
+      "datasourceTemplate": "npm",
+      "depTypeTemplate": "browser-bundle"
+    },
+    {
+      "description": "Pagefind release used to generate the browser search index.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^src/NuStreamDocs\\.Search\\.Pagefind/NuStreamDocs\\.Search\\.Pagefind\\.csproj$/"],
+      "matchStrings": ["<PagefindVersion>(?<currentValue>\\d+\\.\\d+\\.\\d+)</PagefindVersion>"],
+      "depNameTemplate": "Pagefind/pagefind",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>\\d+\\.\\d+\\.\\d+)$",
+      "depTypeTemplate": "browser-bundle"
     }
   ]
 }

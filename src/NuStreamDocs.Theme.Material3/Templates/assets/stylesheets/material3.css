@@ -500,6 +500,11 @@ a:hover {
     background: var(--md-sys-color-surface-container-high);
 }
 
+.md-nav__toggle:focus-visible + .md-nav__container > label.md-nav__link {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
 /* Chevron glyph — masked SVG so we don't need an icon font. Rotates 90° when checkbox is `:checked`. */
 .md-sidebar--primary .md-nav__icon {
     display: inline-block;

@@ -5,6 +5,7 @@
 using System.Buffers;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Images;
 
@@ -29,8 +30,8 @@ internal static class ImagesHtmlRewriter
     /// <summary>Gets the opening <c>&lt;figure</c> prefix bytes.</summary>
     private static ReadOnlySpan<byte> FigureOpen => "<figure"u8;
 
-    /// <summary>Gets the closing <c>&lt;/figure&gt;</c> tag bytes.</summary>
-    private static ReadOnlySpan<byte> FigureClose => "</figure>"u8;
+    /// <summary>Gets the closing <c>&lt;/figure</c> prefix bytes.</summary>
+    private static ReadOnlySpan<byte> FigureClose => "</figure"u8;
 
     /// <summary>Rewrites all <c>&lt;img &gt;</c> elements in <paramref name="html"/> into <paramref name="output"/>.</summary>
     /// <param name="html">Input UTF-8 HTML.</param>
@@ -46,6 +47,7 @@ internal static class ImagesHtmlRewriter
         var cursor = 0;
         var imageIndex = 0;
         var figureDepth = 0;
+        var insideParagraph = false;
 
         while (cursor < html.Length)
         {
@@ -57,28 +59,90 @@ internal static class ImagesHtmlRewriter
             }
 
             var imgStart = cursor + rel;
-            var skipped = html[cursor..imgStart];
-            UpdateFigureDepth(skipped, ref figureDepth);
-            output.Write(skipped);
-
             var tagEndRel = FindTagClose(html[imgStart..]);
             if (tagEndRel < 0)
             {
-                output.Write(html[imgStart..]);
+                output.Write(html[cursor..]);
                 return;
             }
 
-            var tagSlice = html.Slice(imgStart, tagEndRel + 1);
-            RewriteSingleImg(tagSlice, imageIndex, figureDepth > 0, options, dimensionResolver, output);
-            imageIndex++;
+            var skipped = html[cursor..imgStart];
             cursor = imgStart + tagEndRel + 1;
+            var tag = html[imgStart..cursor];
+            var selfClosing = tag.EndsWith("/>"u8);
+            var beforeClose = selfClosing ? tag[..^SelfCloseSuffixLength].TrimEnd((byte)' ') : tag[..^1];
+            var parsed = ScanImgAttributes(beforeClose[ImgTagNameLength..]);
+            var paragraphEnd = 0;
+            var wrapFigure = options.WrapTitledInFigure
+                && PrepareCaption(ref skipped, html[cursor..], parsed.Title, ref figureDepth, ref insideParagraph, out paragraphEnd);
+            cursor += paragraphEnd;
+
+            output.Write(skipped);
+            if (wrapFigure)
+            {
+                output.Write("<figure class=\"nd-figure\">"u8);
+            }
+
+            output.Write(beforeClose);
+            EmitMissingDimensions(parsed, options.InjectDimensions, dimensionResolver, output);
+            EmitLoadingAndDecoding(parsed, imageIndex, options, output);
+            output.Write(selfClosing ? " />"u8 : ">"u8);
+            if (wrapFigure)
+            {
+                output.Write("<figcaption class=\"nd-figcaption\">"u8);
+                output.Write(parsed.Title);
+                output.Write("</figcaption></figure>"u8);
+            }
+
+            imageIndex++;
         }
     }
 
-    /// <summary>Updates <paramref name="figureDepth"/> across an HTML segment preceding the next <c>&lt;img&gt;</c>.</summary>
+    /// <summary>Decides if a caption can be emitted and removes an enclosing bare paragraph.</summary>
+    /// <param name="beforeImage">HTML since the preceding image.</param>
+    /// <param name="afterImage">HTML after the image tag.</param>
+    /// <param name="title">Image title to use as the caption.</param>
+    /// <param name="figureDepth">Running figure nesting counter.</param>
+    /// <param name="insideParagraph">Whether the image is inside a paragraph.</param>
+    /// <param name="paragraphEnd">Number of bytes to skip after the image.</param>
+    /// <returns>True when a figure can replace the image.</returns>
+    private static bool PrepareCaption(
+        ref ReadOnlySpan<byte> beforeImage,
+        ReadOnlySpan<byte> afterImage,
+        ReadOnlySpan<byte> title,
+        ref int figureDepth,
+        ref bool insideParagraph,
+        out int paragraphEnd)
+    {
+        UpdateContainerState(beforeImage, ref figureDepth, ref insideParagraph);
+        paragraphEnd = 0;
+        if (title.IsEmpty || figureDepth > 0)
+        {
+            return false;
+        }
+
+        if (!insideParagraph)
+        {
+            return true;
+        }
+
+        // Do not split paragraphs with inline content or discard paragraph attributes.
+        if (!TryFindStandaloneParagraph(beforeImage, afterImage, out var opening, out var closing))
+        {
+            return false;
+        }
+
+        beforeImage = beforeImage[..opening];
+        paragraphEnd = closing;
+        insideParagraph = false;
+        return true;
+    }
+
+    /// <summary>Tracks figures and paragraphs between images.</summary>
     /// <param name="segment">HTML slice.</param>
     /// <param name="figureDepth">Running <c>&lt;figure&gt;</c> nesting counter.</param>
-    private static void UpdateFigureDepth(ReadOnlySpan<byte> segment, ref int figureDepth)
+    /// <param name="insideParagraph">Whether the next image is inside a paragraph.</param>
+    private static void UpdateContainerState(ReadOnlySpan<byte> segment, ref int figureDepth, ref bool insideParagraph)
     {
         var pos = 0;
         while (pos < segment.Length)
@@ -91,18 +155,62 @@ internal static class ImagesHtmlRewriter
 
             var at = pos + lt;
             var rest = segment[at..];
-            if (rest.StartsWith(FigureOpen)
-                && (rest.Length == FigureOpen.Length || rest[FigureOpen.Length] is (byte)'>' or (byte)' '))
+            var tagEnd = FindTagClose(rest);
+            if (tagEnd < 0)
+            {
+                return;
+            }
+
+            if (IsTag(rest, FigureOpen))
             {
                 figureDepth++;
             }
-            else if (rest.StartsWith(FigureClose) && figureDepth > 0)
+            else if (IsTag(rest, FigureClose) && figureDepth > 0)
             {
                 figureDepth--;
             }
+            else if (IsTag(rest, "<p"u8))
+            {
+                insideParagraph = true;
+            }
+            else if (IsTag(rest, "</p"u8))
+            {
+                insideParagraph = false;
+            }
 
-            pos = at + 1;
+            pos = at + tagEnd + 1;
         }
+    }
+
+    /// <summary>Matches an HTML tag prefix at a tag-name boundary.</summary>
+    /// <param name="source">HTML starting at the opening angle.</param>
+    /// <param name="prefix">Lowercase prefix up to the end of the tag name.</param>
+    /// <returns>True when the tag name matches.</returns>
+    private static bool IsTag(ReadOnlySpan<byte> source, ReadOnlySpan<byte> prefix) =>
+        source.Length > prefix.Length
+        && (source[prefix.Length] is (byte)'>' || AsciiByteHelpers.IsAsciiWhitespace(source[prefix.Length]))
+        && AsciiByteHelpers.StartsWithIgnoreAsciiCase(source, 0, prefix);
+
+    /// <summary>Locates the bare paragraph tags surrounding a standalone image.</summary>
+    /// <param name="beforeImage">HTML since the preceding image.</param>
+    /// <param name="afterImage">HTML after the image tag.</param>
+    /// <param name="paragraphStart">Opening tag offset in <paramref name="beforeImage"/>.</param>
+    /// <param name="paragraphEnd">Offset after the closing tag in <paramref name="afterImage"/>.</param>
+    /// <returns>True when only whitespace separates the image from its paragraph tags.</returns>
+    private static bool TryFindStandaloneParagraph(
+        ReadOnlySpan<byte> beforeImage,
+        ReadOnlySpan<byte> afterImage,
+        out int paragraphStart,
+        out int paragraphEnd)
+    {
+        var opening = "<p>"u8;
+        var closing = "</p>"u8;
+        paragraphStart = beforeImage.LastIndexOf(opening);
+        var closingStart = AsciiByteHelpers.SkipWhitespace(afterImage, 0);
+        paragraphEnd = closingStart + closing.Length;
+        return paragraphStart >= 0
+            && AsciiByteHelpers.TrimAsciiWhitespace(beforeImage[(paragraphStart + opening.Length)..]).IsEmpty
+            && afterImage[closingStart..].StartsWith(closing);
     }
 
     /// <summary>Finds the closing <c>&gt;</c> of an HTML tag while skipping quoted attribute values.</summary>
@@ -135,46 +243,6 @@ internal static class ImagesHtmlRewriter
         }
 
         return -1;
-    }
-
-    /// <summary>Emits a single rewritten <c>&lt;img&gt;</c> tag and optional <c>&lt;figure&gt;</c> wrapper.</summary>
-    /// <param name="tag">Complete <c>&lt;img ...&gt;</c> slice.</param>
-    /// <param name="imageIndex">Zero-based image index on the current page.</param>
-    /// <param name="insideFigure">Whether the tag is already inside an ancestor <c>&lt;figure&gt;</c>.</param>
-    /// <param name="options">Plugin options.</param>
-    /// <param name="dimensionResolver">Dimension lookup callback.</param>
-    /// <param name="output">Destination buffer.</param>
-    private static void RewriteSingleImg(
-        ReadOnlySpan<byte> tag,
-        int imageIndex,
-        bool insideFigure,
-        in ImagesOptions options,
-        Func<byte[], ImageDimensions?> dimensionResolver,
-        IBufferWriter<byte> output)
-    {
-        var selfClosing = tag.EndsWith("/>"u8);
-        var beforeClose = selfClosing ? tag[..^SelfCloseSuffixLength].TrimEnd((byte)' ') : tag[..^1];
-        var parsed = ScanImgAttributes(beforeClose[ImgTagNameLength..]);
-
-        var wrapFigure = options.WrapTitledInFigure && parsed.Title.Length > 0 && !insideFigure;
-        if (wrapFigure)
-        {
-            output.Write("<figure class=\"nd-figure\">"u8);
-        }
-
-        output.Write(beforeClose);
-        EmitMissingDimensions(parsed, options.InjectDimensions, dimensionResolver, output);
-        EmitLoadingAndDecoding(parsed, imageIndex, options, output);
-        output.Write(selfClosing ? " />"u8 : ">"u8);
-
-        if (!wrapFigure)
-        {
-            return;
-        }
-
-        output.Write("<figcaption class=\"nd-figcaption\">"u8);
-        output.Write(parsed.Title);
-        output.Write("</figcaption></figure>"u8);
     }
 
     /// <summary>Appends <c>width</c> and <c>height</c> when missing and resolvable from <paramref name="dimensionResolver"/>.</summary>

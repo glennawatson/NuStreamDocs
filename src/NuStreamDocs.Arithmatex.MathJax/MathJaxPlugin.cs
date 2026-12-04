@@ -10,7 +10,7 @@ using NuStreamDocs.Plugins;
 
 namespace NuStreamDocs.Arithmatex.MathJax;
 
-/// <summary>Ships the MathJax 3 runtime to every rendered page so <c>ArithmatexPlugin</c> output is typeset client-side.</summary>
+/// <summary>Loads MathJax to typeset Arithmatex output client-side.</summary>
 [System.Diagnostics.DebuggerDisplay("MathJaxPlugin: {Name}")]
 public sealed class MathJaxPlugin : IPlugin, IHeadExtraProvider
 {
@@ -59,7 +59,7 @@ public sealed class MathJaxPlugin : IPlugin, IHeadExtraProvider
                 ? MathJaxOptions.Default.IgnoreHtmlClass.Value
                 : options.IgnoreHtmlClass.Value) ?? string.Empty;
 
-        // MathJax 3 reads `window.MathJax` at startup, so we set it before loading the bundle.
+        // MathJax reads `window.MathJax` at startup, so we set it before loading the bundle.
         // Inline math delimiters mirror Arithmatex's output: `\(…\)` for inline, `\[…\]` for
         // display. Escape only the chars that matter inside a single-quoted JS string literal
         // ('\\' for backslash, "'" for the quote itself).

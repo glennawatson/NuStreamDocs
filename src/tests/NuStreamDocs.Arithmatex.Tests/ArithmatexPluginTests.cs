@@ -26,6 +26,21 @@ public class ArithmatexPluginTests
         await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).Contains("arithmatex");
     }
 
+    /// <summary>Rendered HTML preserves inline math delimiters and the original TeX punctuation.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task RenderingPreservesInlineTex()
+    {
+        ArrayBufferWriter<byte> markdown = new(InitialOutputCapacity);
+        PagePreRenderContext context = new("p.md", """Solve $x_{i} < x_{j} + \pi$."""u8, markdown);
+        new ArithmatexPlugin().PreRender(in context);
+
+        ArrayBufferWriter<byte> html = new(InitialOutputCapacity);
+        MarkdownRenderer.Render(markdown.WrittenSpan, html);
+        await Assert.That(Encoding.UTF8.GetString(html.WrittenSpan))
+            .Contains("""<span class="arithmatex">\(x_{i} &lt; x_{j} + \pi\)</span>""");
+    }
+
     /// <summary>Plugin name is stable.</summary>
     /// <returns>Async test.</returns>
     [Test]

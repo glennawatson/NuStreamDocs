@@ -18,6 +18,7 @@ public sealed class MaterialTheme : IThemePackage
     [
         "assets/stylesheets/material.min.css",
         "assets/stylesheets/palette.min.css",
+        "assets/stylesheets/extras.css",
         "assets/javascripts/material.min.js"
     ];
 

@@ -103,11 +103,35 @@ internal static class ArithmatexRewriter
             return false;
         }
 
-        writer.Write("<span class=\"arithmatex\">\\("u8);
-        writer.Write(source[contentStart..closeOffset]);
-        writer.Write("\\)</span>"u8);
+        // Markdown still parses inline HTML contents. Escape the delimiters and TeX punctuation
+        // so MathJax receives the original text instead of Markdown formatting.
+        writer.Write("<span class=\"arithmatex\">\\\\("u8);
+        WriteInlineTex(source[contentStart..closeOffset], writer);
+        writer.Write("\\\\)</span>"u8);
         consumed = closeOffset + 1 - offset;
         return true;
+    }
+
+    /// <summary>Writes TeX with Markdown punctuation escaped.</summary>
+    /// <param name="tex">UTF-8 inline TeX.</param>
+    /// <param name="writer">UTF-8 sink.</param>
+    private static void WriteInlineTex(ReadOnlySpan<byte> tex, IBufferWriter<byte> writer)
+    {
+        var start = 0;
+        for (var i = 0; i < tex.Length; i++)
+        {
+            if (tex[i] is not (>= (byte)'!' and <= (byte)'/' or >= (byte)':' and <= (byte)'@'
+                or >= (byte)'[' and <= (byte)'`' or >= (byte)'{' and <= (byte)'~'))
+            {
+                continue;
+            }
+
+            writer.Write(tex[start..i]);
+            writer.Write("\\"u8);
+            start = i;
+        }
+
+        writer.Write(tex[start..]);
     }
 
     /// <summary>Scans for the matching closing <c>$</c> for an inline-math span.</summary>
