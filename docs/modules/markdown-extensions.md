@@ -112,3 +112,4 @@ Here is a statement with a footnote[^1] and TLS abbreviation.
 - `H~2~O` and `x^2^` -> `<sub>` and `<sup>`
 - `{++added++}`, `{--deleted--}`, `{~~old~>new~~}` -> CriticMarkup `<ins>` / `<del>`
 - `[Button](url){ .md-button .md-button--primary }` -> attaches classes/IDs/attributes
+- `[570 million]{ data-stat="downloads" }` -> wraps only the bracketed text in a span. With `UseAttrList()`, the label can contain inline Markdown or appear inside emphasis: `**[570 *million*]{ data-stat="downloads" }**`. Links, reference links, and images keep their usual meaning.

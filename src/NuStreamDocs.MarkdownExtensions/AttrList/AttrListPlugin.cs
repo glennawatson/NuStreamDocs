@@ -9,11 +9,12 @@ namespace NuStreamDocs.MarkdownExtensions.AttrList;
 
 /// <summary>
 /// Block attr-list plugin — lifts a trailing <c>{: #id .class key=value}</c> token into HTML
-/// attributes on the enclosing block element. Covers <c>h1-h6</c>, <c>p</c>, <c>li</c>,
+/// attributes on the enclosing block element. Also supports inline <c>[text]{ attributes }</c>
+/// spans. Covers <c>h1-h6</c>, <c>p</c>, <c>li</c>,
 /// <c>td</c>, <c>th</c>, <c>dd</c>, <c>dt</c>, <c>blockquote</c>.
 /// </summary>
 [System.Diagnostics.DebuggerDisplay("AttrListPlugin: {Name}")]
-public sealed class AttrListPlugin : IPagePostRenderPlugin
+public sealed class AttrListPlugin : IPagePostRenderPlugin, IPagePreRenderPlugin
 {
     /// <inheritdoc/>
     public ReadOnlySpan<byte> Name => "attr-list"u8;
@@ -24,6 +25,18 @@ public sealed class AttrListPlugin : IPagePostRenderPlugin
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool NeedsRewrite(ReadOnlySpan<byte> html) => AttrListRewriter.NeedsRewrite(html);
+
+    /// <inheritdoc/>
+    PluginPriority IPagePreRenderPlugin.PreRenderPriority => PluginPriority.Normal;
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    bool IPagePreRenderPlugin.NeedsRewrite(ReadOnlySpan<byte> source) => SpanAttrListRewriter.NeedsRewrite(source);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    void IPagePreRenderPlugin.PreRender(in PagePreRenderContext context) =>
+        SpanAttrListRewriter.Rewrite(context.Source, context.Output);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

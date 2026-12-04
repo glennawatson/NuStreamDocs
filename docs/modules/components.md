@@ -33,6 +33,22 @@ A block inside another block uses fewer slashes than its parent. Fenced code is 
 
 Every component takes an `attributes` option. It adds classes, an id or other attributes to the outer element, for example `attributes: .featured #intro`.
 
+## Layout Wrappers
+
+Use `container` for a plain `<div>` and `section` for a semantic `<section>`. Neither adds a heading or a layout style. Their bodies can contain ordinary Markdown and nested components.
+
+```markdown
+//// container
+    attributes: .landing
+/// section
+    attributes: .features #projects
+## Projects
+
+- [Browse the projects](/projects/)
+///
+////
+```
+
 ## Cards
 
 ```markdown
@@ -61,6 +77,8 @@ Agents that do real work inside large systems.
 | `href` | Makes the whole card a link. The title is the link text, so screen readers announce only the title. |
 | `image` | A small logo above the title. `image-size` sets its width and height in pixels. |
 | `icon` | An icon shortcode such as `:material-robot:`, or short text such as `AI`, shown in a badge. |
+| `icon-image` | A local SVG or raster image in the icon badge. It takes precedence over `icon` without changing the separate `image` option. |
+| `icon-size` | Square icon badge size in pixels. The default is 40. |
 | `pills` | A list of pills shown at the foot of the card, using the pill syntax below. |
 | `links` | A list of `[text](url)` links shown in a row at the foot of the card, such as Docs and GitHub. |
 | `meta` | A footer line, such as a date. |
@@ -91,6 +109,8 @@ Add an `image` to show a picture beside the text on wide screens and below it on
     image-size: 460
     image-srcset: /images/portrait-320.webp 320w, /images/portrait.webp 460w
     image-sizes: (min-width: 60em) 18rem, 70vw
+    media-pills:
+      - :material-map-marker: Melbourne
 # Jane Doe
 
 I build developer tools.
@@ -103,6 +123,7 @@ I build developer tools.
 | `image-alt` | Text for screen readers. Leave it empty for a decorative picture. |
 | `image-size` | `460` for a square, or `640x360`, so the browser reserves space before the picture loads. |
 | `image-srcset` and `image-sizes` | Smaller copies for small screens, as in the HTML `srcset` and `sizes` attributes. |
+| `media-pills` | Pills below the image, using the list syntax below. They stay with the image on narrow screens. |
 
 The hero image is usually the largest thing on the page, so it loads straight away with high priority rather than lazily.
 
@@ -136,6 +157,8 @@ The argument is the author and the body is the quote, in Markdown. `source` link
 - [:material-microsoft: Microsoft MVP **since 2019**](https://mvp.microsoft.com/)
 - :material-star:{ .gold } GitHub **[24.4k]{ data-stat="stars" } stars**
 - :material-map-marker: Melbourne { .quiet }
+- ![Pride flag](/images/pride.svg) { .quiet title="Pride" }
+- [![](/images/project.svg) Project](https://example.com)
 ///
 ```
 
@@ -144,6 +167,7 @@ Each list item is one pill:
 - **Link:** wrap the item in `[...](url)` to make the pill a link.
 - **Value:** `**text**` becomes the bold value.
 - **Icon:** a leading icon shortcode becomes the icon.
+- **Image:** a leading Markdown image can replace the icon. Supply alt text for an image-only pill. When a pill has visible text, its image is decorative. Badge images do not open Lightbox.
 - **Attributes:**
   - A list touching an icon or a value, as in `:material-star:{ .gold }` or `**9.6k**{ data-stat="x" }`, applies to that element.
   - `[text]{ attrs }` wraps part of a value in a `<span>`.
@@ -177,6 +201,8 @@ Built a content submission tool for game artists.
 | Entry option | Meaning |
 |---|---|
 | `logo` | An icon shortcode or short text, shown in a badge beside the entry. |
+| `logo-image` | A local SVG or raster image in the badge. It is decorative because the entry already has a title. Takes precedence over `logo`. |
+| `logo-size` | Square logo badge size in pixels. The default is 40. |
 | `when` | The date line under the title. |
 
 ## Steps

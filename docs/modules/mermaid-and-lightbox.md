@@ -34,3 +34,9 @@ using NuStreamDocs.Lightbox;
 
 builder.UseLightbox();
 ```
+
+Lightbox leaves decorative images and images inside existing links alone. To keep a named image from opening the lightbox, add `data-no-lightbox`. With `UseAttrList()`, write:
+
+```markdown
+![Project mark](/images/project.svg){ data-no-lightbox="" }
+```

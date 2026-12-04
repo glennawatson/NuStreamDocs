@@ -54,7 +54,7 @@ internal static class PillWriter
         }
 
         writer.Write(">"u8);
-        WriteContent(writer, isLink ? inner : content);
+        WriteContent(writer, BadgeImageWriter.WritePillPrefix(writer, isLink ? inner : content));
         writer.Write(isLink ? "</a></li>"u8 : "</span></li>"u8);
     }
 

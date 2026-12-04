@@ -29,8 +29,13 @@ internal static class ComponentRewriter
                 continue;
             }
 
-            if (source[i] is (byte)'/' && ComponentBlockScanner.TryRead(source, i, out var block) && TryWrite(block, writer))
+            if (source[i] is (byte)'/' && ComponentBlockScanner.TryRead(source, i, out var block))
             {
+                if (!TryWrite(block, writer))
+                {
+                    writer.Write(source[i..block.End]);
+                }
+
                 i = block.End;
                 continue;
             }
@@ -76,6 +81,18 @@ internal static class ComponentRewriter
                     return true;
                 }
 
+            case var name when name.SequenceEqual("section"u8):
+                {
+                    WriteLayout(block.Body, attributes, "section"u8, writer);
+                    return true;
+                }
+
+            case var name when name.SequenceEqual("container"u8):
+                {
+                    WriteLayout(block.Body, attributes, "div"u8, writer);
+                    return true;
+                }
+
             default:
                 {
                     return FeatureBlockWriter.TryWrite(block, attributes, writer)
@@ -83,6 +100,23 @@ internal static class ComponentRewriter
                         || TimelineWriter.TryWrite(block, attributes, writer);
                 }
         }
+    }
+
+    /// <summary>Wraps Markdown and nested components without imposing a layout style.</summary>
+    /// <param name="body">Markdown inside the block.</param>
+    /// <param name="attributes">Extra attributes for the wrapper.</param>
+    /// <param name="tag">HTML element name.</param>
+    /// <param name="writer">Destination.</param>
+    private static void WriteLayout(ReadOnlySpan<byte> body, ReadOnlySpan<byte> attributes, ReadOnlySpan<byte> tag, IBufferWriter<byte> writer)
+    {
+        writer.Write("<"u8);
+        writer.Write(tag);
+        ComponentAttributeWriter.Write(writer, default, attributes);
+        writer.Write(">\n\n"u8);
+        Rewrite(body, writer);
+        writer.Write("\n</"u8);
+        writer.Write(tag);
+        writer.Write(">\n\n"u8);
     }
 
     /// <summary>Writes a <c>cards</c> grid; its argument is a column count of <c>2</c>, <c>3</c> or <c>4</c>.</summary>

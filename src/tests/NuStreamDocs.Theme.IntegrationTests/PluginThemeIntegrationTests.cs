@@ -8,6 +8,8 @@ using NuStreamDocs.Components;
 using NuStreamDocs.Emoji;
 using NuStreamDocs.Feedback;
 using NuStreamDocs.Highlight;
+using NuStreamDocs.Images;
+using NuStreamDocs.Lightbox;
 using NuStreamDocs.MarkdownExtensions;
 using NuStreamDocs.Nav;
 using NuStreamDocs.Theme.Material;
@@ -29,6 +31,12 @@ public class PluginThemeIntegrationTests
     /// <summary>Markdown of the page at <see cref="PlainPagePath"/>.</summary>
     private const string PlainPageSource = "# Plain\n";
 
+    /// <summary>A non-square SVG used by the media and badge tests.</summary>
+    private const string WideSvg = """<svg xmlns="http://www.w3.org/2000/svg" width="80" height="32"></svg>""";
+
+    /// <summary>Path of the image written into the test site.</summary>
+    private const string LogoPath = "mark.svg";
+
     /// <summary>Theme variants the parameterized tests run against.</summary>
     public enum ThemeKind
     {
@@ -37,6 +45,132 @@ public class PluginThemeIntegrationTests
 
         /// <summary>Material 3.</summary>
         Material3 = 1,
+    }
+
+    /// <summary>Layout wrappers preserve heading IDs, nested component markup, and hero media.</summary>
+    /// <param name="theme">Theme under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task LayoutWrapsMarkdownAndHeroMedia(ThemeKind theme)
+    {
+        const string Source = """
+                              # Home
+
+                              ///// container
+                                  attributes: .landing
+                              //// section
+                                  attributes: .projects #featured
+                              ## Featured work
+
+                              - [Project](https://example.com)
+
+                              /// hero
+                                  image: mark.svg
+                                  image-alt: Profile mark
+                                  image-size: 80x32
+                                  image-srcset: mark.svg 80w
+                                  image-sizes: 80px
+                                  actions:
+                                    - [Read more](https://example.com)
+                                  media-pills:
+                                    - Melbourne
+                              Nested hero.
+                              ///
+                              ////
+                              /////
+                              """;
+
+        var html = await BuildPageAsync(theme, Source, static b => b.UseComponents().UseImages().UseToc(), [(LogoPath, WideSvg)]);
+        await Assert.That(html).Contains("<div class=\"landing\">");
+        await Assert.That(html).Contains("<section class=\"projects\" id=\"featured\">");
+        await Assert.That(html).Contains("<h2 id=\"featured-work\">");
+        await Assert.That(html).Contains("<li><a href=\"https://example.com\">Project</a></li>");
+        await Assert.That(html).Contains("</div>\n<div class=\"nd-hero__media\">");
+        await Assert.That(html).Contains("alt=\"Profile mark\" width=\"80\" height=\"32\" srcset=\"mark.svg 80w\" sizes=\"80px\"");
+        await Assert.That(html).Contains("<span class=\"nd-pill\">Melbourne</span>");
+    }
+
+    /// <summary>Local badge images work alongside figure captions and do not get zoom links.</summary>
+    /// <param name="theme">Theme under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task ComponentImageBadgesDoNotOpenLightbox(ThemeKind theme)
+    {
+        const string Source = """
+                              # Home
+
+                              ## Badges
+
+                              //// timeline
+                              /// entry | Studio
+                                  logo-image: mark.svg
+                                  logo-size: 42
+                              Entry.
+                              ///
+                              ////
+
+                              /// card | Project
+                                  href: https://example.com
+                                  icon-image: mark.svg
+                                  icon-size: 48
+                                  pills:
+                                    - [![Project mark](mark.svg) Project](https://example.com)
+                                    - ![Pride flag](mark.svg) { .quiet title="Pride" }
+                              Card.
+                              ///
+
+                              ![Named photo](mark.svg "Caption")
+                              """;
+
+        var html = await BuildPageAsync(theme, Source, static b => b.UseComponents().UseImages().UseLightbox(), [(LogoPath, WideSvg)]);
+        await Assert.That(html).Contains("<span class=\"nd-timeline__logo\" data-image><img class=\"nd-badge__image\" src=\"mark.svg\" alt=\"\" width=\"42\" height=\"42\"");
+        await Assert.That(html).Contains("<span class=\"nd-card__icon\" data-image><img class=\"nd-badge__image\" src=\"mark.svg\" alt=\"\" width=\"48\" height=\"48\"");
+        await Assert.That(html).Contains("<a class=\"nd-pill\" href=\"https://example.com\"><img class=\"nd-badge__image\" src=\"mark.svg\" alt=\"\"");
+        await Assert.That(html).Contains("alt=\"Pride flag\" width=\"16\" height=\"16\" data-no-lightbox=\"\"");
+        await Assert.That(html).Contains("<figure class=\"nd-figure\"><a href=\"mark.svg\" class=\"glightbox\"><img alt=\"Named photo\"");
+        await Assert.That(CountOccurrences(html, "class=\"glightbox\"")).IsEqualTo(1);
+    }
+
+    /// <summary>AttrList brackets scope attributes to inline Markdown without consuming Markdown links or code.</summary>
+    /// <param name="theme">Theme under test.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(ThemeKind.Material)]
+    [Arguments(ThemeKind.Material3)]
+    public async Task InlineSpansKeepMarkdownAndReferenceLinks(ThemeKind theme)
+    {
+        const string Source = """
+                              # Home
+
+                              Downloads: **[570 *million*]{ data-stat="nuget-total-words" }**.
+
+                              [Inline](https://example.com){ .featured } and [ref]{ .shortcut } and ![mark](mark.svg).
+
+                              [Link title](https://example.com "[literal]{ .x }").
+
+                              \[escaped]{ .x }, `[code]{ .x }`, and [unterminated]{ data-x="bad }.
+
+                              ```markdown
+                              [example]{ .x }
+                              ```
+
+                              [ref]: https://example.com/reference
+                              """;
+
+        var html = await BuildPageAsync(theme, Source, static b => b.UseAttrList(), [(LogoPath, WideSvg)]);
+        await Assert.That(html).Contains("<strong><span data-stat=\"nuget-total-words\">570 <em>million</em></span></strong>");
+        await Assert.That(html).Contains("<a href=\"https://example.com\" class=\"featured\">Inline</a>");
+        await Assert.That(html).Contains("<a href=\"https://example.com/reference\" class=\"shortcut\">ref</a>");
+        await Assert.That(html).Contains("<img alt=\"mark\" src=\"mark.svg\"");
+        await Assert.That(html).Contains("title=\"[literal]{ .x }\">Link title</a>");
+        await Assert.That(html).Contains("[escaped]{ .x }");
+        await Assert.That(html).Contains("<code>[code]{ .x }</code>");
+        await Assert.That(html).Contains("[example]{ .x }");
+        await Assert.That(html).Contains("[unterminated]{ data-x=");
     }
 
     /// <summary>A fenced csharp code block emits short-form CSS-class token spans plus the highlight wrapper, on both themes.</summary>
