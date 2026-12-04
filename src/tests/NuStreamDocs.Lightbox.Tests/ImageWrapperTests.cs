@@ -32,6 +32,25 @@ public class ImageWrapperTests
         await Assert.That(Encoding.UTF8.GetString(writer.WrittenSpan)).IsEqualTo(html);
     }
 
+    /// <summary>Only a real opt-out attribute suppresses Lightbox on a named image.</summary>
+    /// <param name="attributes">Attributes after the image address.</param>
+    /// <param name="expected">Expected number of generated links.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("alt=\"logo\" data-no-lightbox", 0)]
+    [Arguments("alt=\"logo\" data-no-lightbox=\"\"", 0)]
+    [Arguments("alt=\"logo data-no-lightbox yes\"", 1)]
+    [Arguments("alt=\"logo\" data-no-lightbox-label=\"named\"", 1)]
+    [Arguments("alt=\"logo\" title=\"unfinished", 0)]
+    public async Task SupportsPerImageOptOut(string attributes, int expected)
+    {
+        var html = $"<img src=\"/mark.svg\" {attributes}>";
+        ArrayBufferWriter<byte> output = new();
+        var wrapped = ImageWrapper.Rewrite(Encoding.UTF8.GetBytes(html), LightboxClass, output);
+
+        await Assert.That(wrapped).IsEqualTo(expected);
+    }
+
     /// <summary>Standalone images get wrapped in a glightbox anchor.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

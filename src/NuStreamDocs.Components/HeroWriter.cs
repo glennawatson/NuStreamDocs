@@ -34,17 +34,37 @@ internal static class HeroWriter
         if (hasImage)
         {
             writer.Write("</div>\n"u8);
-            WriteImage(writer, image, options);
+            WriteMedia(writer, image, options);
         }
 
         writer.Write("</div>\n\n"u8);
+    }
+
+    /// <summary>Groups the image and its pills when the hero has media-side pills.</summary>
+    /// <param name="writer">Destination.</param>
+    /// <param name="image">Image address.</param>
+    /// <param name="options">The hero's option lines.</param>
+    private static void WriteMedia(IBufferWriter<byte> writer, ReadOnlySpan<byte> image, ReadOnlySpan<byte> options)
+    {
+        var pills = ComponentOptionReader.GetList(options, "media-pills"u8);
+        if (pills is [])
+        {
+            WriteImage(writer, image, options, eager: false);
+            return;
+        }
+
+        writer.Write("<div class=\"nd-hero__media\">\n"u8);
+        WriteImage(writer, image, options, eager: true);
+        PillWriter.WriteList(writer, pills, default);
+        writer.Write("</div>\n"u8);
     }
 
     /// <summary>Writes the hero image. It loads eagerly at high priority because it is usually the largest element on the page.</summary>
     /// <param name="writer">Destination.</param>
     /// <param name="image">Image address.</param>
     /// <param name="options">The hero's option lines.</param>
-    private static void WriteImage(IBufferWriter<byte> writer, ReadOnlySpan<byte> image, ReadOnlySpan<byte> options)
+    /// <param name="eager">Whether to emit an explicit loading hint for a grouped hero image.</param>
+    private static void WriteImage(IBufferWriter<byte> writer, ReadOnlySpan<byte> image, ReadOnlySpan<byte> options, bool eager)
     {
         writer.Write("<img class=\"nd-hero__image\" src=\""u8);
         XmlEntityEscaper.WriteEscaped(writer, image, XmlEntityEscaper.Mode.HtmlAttribute);
@@ -54,6 +74,11 @@ internal static class HeroWriter
         WriteSize(writer, ComponentOptionReader.GetValue(options, "image-size"u8));
         WriteOptionalAttribute(writer, " srcset=\""u8, ComponentOptionReader.GetValue(options, "image-srcset"u8));
         WriteOptionalAttribute(writer, " sizes=\""u8, ComponentOptionReader.GetValue(options, "image-sizes"u8));
+        if (eager)
+        {
+            writer.Write(" loading=\"eager\""u8);
+        }
+
         writer.Write(" fetchpriority=\"high\" decoding=\"async\">\n"u8);
     }
 

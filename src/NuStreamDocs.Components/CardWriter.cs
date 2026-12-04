@@ -25,7 +25,7 @@ internal static class CardWriter
         ComponentAttributeWriter.Write(writer, "nd-card"u8, attributes);
         writer.Write(">\n"u8);
         WriteImage(writer, ComponentOptionReader.GetValue(options, "image"u8), ComponentOptionReader.GetValue(options, "image-size"u8));
-        WriteIcon(writer, ComponentOptionReader.GetValue(options, "icon"u8), "nd-card__icon"u8);
+        WriteBadge(writer, options);
         WriteTitle(writer, block.Argument, ComponentOptionReader.GetValue(options, "href"u8));
         writer.Write("\n"u8);
         ComponentRewriter.Rewrite(block.Body, writer);
@@ -70,6 +70,21 @@ internal static class CardWriter
         writer.Write(icon is [(byte)':', ..] ? "\">"u8 : "\" data-text>"u8);
         ComponentInlineWriter.Write(writer, icon);
         writer.Write("</span>\n"u8);
+    }
+
+    /// <summary>Writes a local image badge or falls back to the text or shortcode badge.</summary>
+    /// <param name="writer">Destination.</param>
+    /// <param name="options">The card's option lines.</param>
+    private static void WriteBadge(IBufferWriter<byte> writer, ReadOnlySpan<byte> options)
+    {
+        var image = ComponentOptionReader.GetValue(options, "icon-image"u8);
+        if (image is [_, ..])
+        {
+            BadgeImageWriter.WriteBadge(writer, "nd-card__icon"u8, image, ComponentOptionReader.GetValue(options, "icon-size"u8));
+            return;
+        }
+
+        WriteIcon(writer, ComponentOptionReader.GetValue(options, "icon"u8), "nd-card__icon"u8);
     }
 
     /// <summary>Writes the card image.</summary>

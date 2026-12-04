@@ -94,7 +94,7 @@ public static class ImageWrapper
     {
         afterTag = FindTagEnd(source, tagStart);
         var tag = source[tagStart..afterTag];
-        if (!TryGetSrcRange(tag, out var srcStart, out var srcLength) || HasEmptyAltText(tag))
+        if (!TryGetSrcRange(tag, out var srcStart, out var srcLength) || HasEmptyAltText(tag) || IsOptedOutOrIncomplete(tag))
         {
             return false;
         }
@@ -107,6 +107,49 @@ public static class ImageWrapper
         Write(sink, tag);
         Write(sink, "</a>"u8);
         return true;
+    }
+
+    /// <summary>Finds the opt-out attribute without matching text inside a quoted value.</summary>
+    /// <param name="tag">Image tag candidate.</param>
+    /// <returns>True when the image opts out or a quoted value is incomplete.</returns>
+    private static bool IsOptedOutOrIncomplete(ReadOnlySpan<byte> tag)
+    {
+        for (var i = 1; i < tag.Length; i++)
+        {
+            var current = tag[i];
+            if (current is (byte)'"' or (byte)'\'')
+            {
+                var close = tag[(i + 1)..].IndexOf(current);
+                if (close < 0)
+                {
+                    return true;
+                }
+
+                i += close + 1;
+                continue;
+            }
+
+            if (IsOptOutAt(tag, i))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Checks the attribute name and its boundaries at the given offset.</summary>
+    /// <param name="tag">Complete image tag.</param>
+    /// <param name="offset">Candidate attribute start.</param>
+    /// <returns>True when the opt-out name is present.</returns>
+    private static bool IsOptOutAt(ReadOnlySpan<byte> tag, int offset)
+    {
+        var name = "data-no-lightbox"u8;
+        var after = offset + name.Length;
+        return after < tag.Length
+            && AsciiByteHelpers.IsAsciiWhitespace(tag[offset - 1])
+            && AsciiByteHelpers.StartsWithIgnoreAsciiCase(tag, offset, name)
+            && (tag[after] is (byte)'=' or (byte)'>' or (byte)'/' || AsciiByteHelpers.IsAsciiWhitespace(tag[after]));
     }
 
     /// <summary>Checks whether the image is explicitly marked decorative.</summary>

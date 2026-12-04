@@ -10,6 +10,8 @@
     <ProjectReference Include="..\..\NuStreamDocs.Theme.Material3\NuStreamDocs.Theme.Material3.csproj"/>
     <ProjectReference Include="..\..\NuStreamDocs.Highlight\NuStreamDocs.Highlight.csproj"/>
     <ProjectReference Include="..\..\NuStreamDocs.Components\NuStreamDocs.Components.csproj"/>
+    <ProjectReference Include="..\..\NuStreamDocs.Images\NuStreamDocs.Images.csproj"/>
+    <ProjectReference Include="..\..\NuStreamDocs.Lightbox\NuStreamDocs.Lightbox.csproj"/>
     <ProjectReference Include="..\..\NuStreamDocs.Comments\NuStreamDocs.Comments.csproj"/>
     <ProjectReference Include="..\..\NuStreamDocs.Feedback\NuStreamDocs.Feedback.csproj"/>
     <ProjectReference Include="..\..\NuStreamDocs.MarkdownExtensions\NuStreamDocs.MarkdownExtensions.csproj"/>
