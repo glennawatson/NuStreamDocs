@@ -38,6 +38,21 @@ public class TabsRewriterTests
         await Assert.That(output).Contains(CheckedAttribute);
     }
 
+    /// <summary>Each page's groups have stable distinct names, regardless of other pages rewritten between calls.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task UsesIndependentIdentifiersForEachPage()
+    {
+        const string input = "=== \"First\"\n    one\n\nA paragraph.\n\n=== \"Later\"\n    two\n";
+        var first = Rewrite(input);
+        _ = Rewrite("=== \"Independent\"\n    other page\n");
+        var repeated = Rewrite(input);
+
+        await Assert.That(repeated).IsEqualTo(first);
+        await Assert.That(first).Contains("name=\"__tabbed_1\" id=\"__tabbed_1_0\"");
+        await Assert.That(first).Contains("name=\"__tabbed_2\" id=\"__tabbed_2_0\"");
+    }
+
     /// <summary>Subsequent tabs in a set do not get the <c>checked</c> attribute.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -130,6 +145,29 @@ public class TabsRewriterTests
         await Assert.That(output).Contains(">C#</label>");
         await Assert.That(output).Contains(">F#</label>");
     }
+
+    /// <summary>Complete headers can end at EOF or precede a trailing blank line without a terminator.</summary>
+    /// <param name="source">Source with one tab header and optional body.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("=== \"One\"")]
+    [Arguments("=== \"One\"\n    body\n ")]
+    public async Task Rewrite_HeaderAtEndOrTrailingBlank_EmitsTheTab(string source)
+    {
+        var output = Rewrite(source);
+
+        await Assert.That(output).Contains(">One</label>");
+        await Assert.That(output).Contains("id=\"__tabbed_1_0\" checked");
+    }
+
+    /// <summary>Malformed headers do not claim the following Markdown as tab content.</summary>
+    /// <param name="source">Truncated or invalid header.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("=== ")]
+    [Arguments("=== \"One\" junk\n    body")]
+    public async Task Rewrite_InvalidHeader_PreservesSource(string source) =>
+        await Assert.That(Rewrite(source)).IsEqualTo(source);
 
     /// <summary>Helper that runs the rewriter and returns the string result.</summary>
     /// <param name="source">UTF-8 source markdown.</param>

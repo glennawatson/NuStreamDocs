@@ -120,7 +120,7 @@ public sealed class FeedContentLoader : IContentLoader
         for (var i = 0; i < items.Length; i++)
         {
             ref readonly var item = ref items[i];
-            var slugSource = item.Title is [_, ..] ? item.Title : item.Identifier;
+            var slugSource = item.Title.Length is 0 ? item.Identifier : item.Title;
             var route = UniqueRoute(Slug.FromBytes(slugSource), usedRoutes);
             pages[i] = new(new(Encoding.UTF8.GetString(route)), FeedMarkdown.Build(in item, feedUrlBytes));
         }

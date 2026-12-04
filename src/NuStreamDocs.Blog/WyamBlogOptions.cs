@@ -44,7 +44,7 @@ public sealed record WyamBlogOptions(
             throw new ArgumentException("PostsSubdirectory must be non-empty.", nameof(PostsSubdirectory));
         }
 
-        if (IndexTitle is [_, ..])
+        if (!IndexTitle.AsSpan().IsEmpty)
         {
             return;
         }

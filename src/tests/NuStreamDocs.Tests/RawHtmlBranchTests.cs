@@ -59,6 +59,30 @@ public class RawHtmlBranchTests
     public async Task MixedCaseTagName() =>
         await Assert.That(Render("<DiV>x</DiV>")).Contains("<DiV>");
 
+    /// <summary>Only complete inline tag syntax is consumed from an offset within a text run.</summary>
+    /// <param name="tag">Candidate tag.</param>
+    /// <param name="isComplete">Whether it matches the supported inline grammar.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("<A>", true)]
+    [Arguments("<A", false)]
+    [Arguments("<é>", false)]
+    [Arguments("<[>", false)]
+    [Arguments("<a\nfield>", false)]
+    [Arguments("</", false)]
+    [Arguments("</9>", false)]
+    [Arguments("</a", false)]
+    [Arguments("</a ", false)]
+    [Arguments("</a;>", false)]
+    [Arguments("</a\t>", true)]
+    [Arguments("</a9->", true)]
+    public async Task FindsOnlyCompleteTags(string tag, bool isComplete)
+    {
+        const string prefix = "begin ";
+        var source = Encoding.UTF8.GetBytes($"{prefix}{tag}");
+        await Assert.That(RawHtml.FindEnd(source, prefix.Length)).IsEqualTo(isComplete ? source.Length : -1);
+    }
+
     /// <summary>Helper that runs the inline renderer.</summary>
     /// <param name="input">Source.</param>
     /// <returns>Rendered HTML.</returns>

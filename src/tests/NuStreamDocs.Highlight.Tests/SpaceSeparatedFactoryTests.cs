@@ -9,6 +9,49 @@ namespace NuStreamDocs.Highlight.Tests;
 /// <summary>Tests for the space-separated keyword and operator factories.</summary>
 public class SpaceSeparatedFactoryTests
 {
+    /// <summary>Factories can produce empty sets, which never contain a word.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task EmptyKeywordSetsNeverContainAWord()
+    {
+        ByteKeywordSet[] empty =
+        [
+            ByteKeywordSet.Create(),
+            ByteKeywordSet.CreateIgnoreCase(),
+            ByteKeywordSet.CreateFromSpaceSeparated("   "u8, []),
+            ByteKeywordSet.CreateFromSpaceSeparated([], "\t"u8, []),
+            ByteKeywordSet.CreateFromSpaceSeparated([], [], [], "  "u8),
+        ];
+        foreach (var set in empty)
+        {
+            await Assert.That(set.Contains([])).IsFalse();
+            await Assert.That(set.Contains("x"u8)).IsFalse();
+            await Assert.That(set.FirstByteSet.Contains((byte)'x')).IsFalse();
+        }
+    }
+
+    /// <summary>An empty chunk does not discard the keywords supplied in the other chunk.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task OneEmptyChunkPreservesEitherSide()
+    {
+        var first = ByteKeywordSet.CreateFromSpaceSeparated("one two"u8, []);
+        var second = ByteKeywordSet.CreateFromSpaceSeparatedIgnoreCase([], "one two"u8);
+        await Assert.That(first.Contains("one"u8)).IsTrue();
+        await Assert.That(first.Contains("TWO"u8)).IsFalse();
+        await Assert.That(second.Contains("ONE"u8)).IsTrue();
+        await Assert.That(second.Contains("two"u8)).IsTrue();
+    }
+
+    /// <summary>Keyword entries cannot be null or empty.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task RejectsInvalidKeywordEntries()
+    {
+        await Assert.That(static () => ByteKeywordSet.Create([[]])).Throws<ArgumentException>();
+        await Assert.That(static () => ByteKeywordSet.CreateIgnoreCase([null!])).Throws<ArgumentException>();
+    }
+
     /// <summary>Round-trip a known list through CreateFromSpaceSeparated and verify Contains.</summary>
     /// <returns>Async task.</returns>
     [Test]
@@ -79,5 +122,27 @@ public class SpaceSeparatedFactoryTests
         await Assert.That(first.Contains((byte)'=')).IsTrue();
         await Assert.That(first.Contains((byte)'?')).IsTrue();
         await Assert.That(first.Contains((byte)'/')).IsFalse();
+    }
+
+    /// <summary>Splitting two chunks preserves order within equal-length groups and tolerates empty chunks.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task OperatorChunksAreMergedLongestFirst()
+    {
+        var combined = OperatorAlternationFactory.SplitLongestFirst("+ +="u8, "== -"u8);
+        await Assert.That(combined[0].AsSpan().SequenceEqual("+="u8)).IsTrue();
+        await Assert.That(combined[1].AsSpan().SequenceEqual("=="u8)).IsTrue();
+        await Assert.That(OperatorAlternationFactory.SplitLongestFirst([], "+"u8)).HasSingleItem();
+        await Assert.That(OperatorAlternationFactory.SplitLongestFirst("-"u8, [])).HasSingleItem();
+        await Assert.That(OperatorAlternationFactory.SplitLongestFirst([], [])).IsEmpty();
+    }
+
+    /// <summary>Operator first-byte tables reject invalid entries before inspecting their bytes.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task OperatorTablesRejectInvalidEntries()
+    {
+        await Assert.That(static () => OperatorAlternationFactory.FirstBytesOf([[]])).Throws<ArgumentException>();
+        await Assert.That(static () => OperatorAlternationFactory.FirstBytesOf([null!])).Throws<ArgumentException>();
     }
 }

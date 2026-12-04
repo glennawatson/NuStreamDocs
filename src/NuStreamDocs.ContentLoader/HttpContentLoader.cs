@@ -103,6 +103,19 @@ public sealed class HttpContentLoader : IContentLoader
         return JsonContentMapper.Map(fetched, _mapping, Name, _logger);
     }
 
+    /// <summary>Copies the configured extra headers onto the request.</summary>
+    /// <param name="headers">Request headers to populate.</param>
+    /// <param name="values">Extra headers to apply.</param>
+    internal static void ApplyHeaders(HttpRequestHeaders headers, (byte[] Name, byte[] Value)[] values)
+    {
+        for (var i = 0; i < values.Length; i++)
+        {
+            _ = headers.TryAddWithoutValidation(
+                Encoding.UTF8.GetString(values[i].Name),
+                Encoding.UTF8.GetString(values[i].Value));
+        }
+    }
+
     /// <summary>Issues the request and returns the response body bytes.</summary>
     /// <param name="client">HTTP client.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -111,14 +124,15 @@ public sealed class HttpContentLoader : IContentLoader
     private async Task<byte[]> FetchAsync(HttpClient client, CancellationToken cancellationToken)
     {
         Uri endpoint = new(_url.Value, UriKind.Absolute);
-        using HttpRequestMessage request = new(_requestBody is [_, ..] ? HttpMethod.Post : HttpMethod.Get, endpoint);
-        if (_requestBody is [_, ..])
+        var hasBody = _requestBody.Length is not 0;
+        using HttpRequestMessage request = new(hasBody ? HttpMethod.Post : HttpMethod.Get, endpoint);
+        if (hasBody)
         {
             request.Content = new ByteArrayContent(_requestBody);
             request.Content.Headers.ContentType = new("application/json");
         }
 
-        ApplyHeaders(request.Headers);
+        ApplyHeaders(request.Headers, _headers);
 
         try
         {
@@ -132,18 +146,6 @@ public sealed class HttpContentLoader : IContentLoader
             throw new ContentLoaderException(
                 StringCompose.Concat("HTTP request to ", _url.Value, " failed: ", ex.Message),
                 ex);
-        }
-    }
-
-    /// <summary>Copies the configured extra headers onto the request.</summary>
-    /// <param name="headers">Request headers to populate.</param>
-    private void ApplyHeaders(HttpRequestHeaders headers)
-    {
-        for (var i = 0; i < _headers.Length; i++)
-        {
-            _ = headers.TryAddWithoutValidation(
-                Encoding.UTF8.GetString(_headers[i].Name),
-                Encoding.UTF8.GetString(_headers[i].Value));
         }
     }
 }

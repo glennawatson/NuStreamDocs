@@ -14,6 +14,7 @@ internal static class Aglc4Generic
     /// <summary>Writes the citation using the book-shape fallback directly to <paramref name="writer"/>.</summary>
     /// <param name="entry">Resolved entry.</param>
     /// <param name="writer">UTF-8 sink.</param>
+    /// <param name="invertFirstAuthor">Whether to invert a personal name in the first author position.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void Write(CitationEntry entry, IBufferWriter<byte> writer) => Aglc4Books.Write(entry, writer);
+    internal static void Write(CitationEntry entry, IBufferWriter<byte> writer, bool invertFirstAuthor) => Aglc4Books.Write(entry, writer, invertFirstAuthor);
 }

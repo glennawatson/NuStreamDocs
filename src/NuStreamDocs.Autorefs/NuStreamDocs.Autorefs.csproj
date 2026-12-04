@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="NuStreamDocs.Autorefs.Tests"/>
+    <InternalsVisibleTo Include="NuStreamDocs.Xrefs"/>
   </ItemGroup>
 
 </Project>

@@ -2,11 +2,13 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Globalization;
 using System.Net;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Search.Lunr.Refresh;
 
@@ -46,6 +48,9 @@ public static class Program
     /// <summary>Maximum duration of an asset download in minutes.</summary>
     private const int DownloadTimeoutMinutes = 2;
 
+    /// <summary>Maximum bytes held in the transfer buffer at a time.</summary>
+    private const int TransferBufferSize = 32 * 1024;
+
     /// <summary>Upstream asset URL template; <c>{0}</c> = version.</summary>
     private static readonly CompositeFormat AssetUrlTemplate =
         CompositeFormat.Parse("https://cdn.jsdelivr.net/npm/lunr@{0}/lunr.min.js");
@@ -53,76 +58,104 @@ public static class Program
     /// <summary>Entry point.</summary>
     /// <param name="args">CLI args.</param>
     /// <returns>Process exit code.</returns>
-    public static async Task<int> Main(string[] args)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Task<int> Main(string[] args) =>
+        RunAsync(args, AppContext.BaseDirectory, GetDefaultClient, Console.Out, Console.Error, CancellationToken.None);
+
+    /// <summary>Validates the command and refreshes the vendored Lunr asset.</summary>
+    /// <param name="args">Command-line arguments.</param>
+    /// <param name="applicationDirectory">Directory from which to locate the source root.</param>
+    /// <param name="getClient">Supplies the HTTP client for an accepted download request.</param>
+    /// <param name="output">Progress and usage destination.</param>
+    /// <param name="errors">Diagnostic destination.</param>
+    /// <param name="cancellationToken">Cancellation for the download and writes.</param>
+    /// <returns>The command's exit code.</returns>
+    internal static async Task<int> RunAsync(
+        string[] args,
+        DirectoryPath applicationDirectory,
+        Func<HttpClient> getClient,
+        TextWriter output,
+        TextWriter errors,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(args);
 
         if (HasFlag(args, "--help") || HasFlag(args, "-h"))
         {
-            PrintUsage(Console.Out);
+            PrintUsage(output);
             return 0;
         }
 
-        var version = ValueOf(args, "--version") ?? DefaultVersion;
-        if (!IsVersion(version))
+        ApiCompatString version = ValueOf(args, "--version") ?? DefaultVersion;
+        if (!IsVersion(version.Value.AsSpan()))
         {
-            await Console.Error.WriteLineAsync($"  error: --version '{version}' must hold only letters, digits, '.' and '-'.").ConfigureAwait(false);
+            await errors.WriteLineAsync($"  error: --version '{version}' must hold only letters, digits, '.' and '-'.".AsMemory(), cancellationToken).ConfigureAwait(false);
             return 1;
         }
 
-        var srcRoot = FindSrcRoot();
-        var requestedOutput = ValueOf(args, "--output");
-        var outputPath = requestedOutput is null ? DefaultOutputPath(srcRoot) : Path.GetFullPath(requestedOutput);
+        var srcRoot = FindSrcRoot(applicationDirectory);
+        ApiCompatString requestedOutput = ValueOf(args, "--output");
+        FilePath outputPath = requestedOutput.Value is null ? DefaultOutputPath(srcRoot) : Path.GetFullPath(requestedOutput.Value);
         if (!IsAllowedOutput(outputPath, srcRoot))
         {
-            await Console.Error.WriteLineAsync($"  error: --output '{outputPath}' must be a '{RequiredOutputExtension}' file under '{srcRoot}'.").ConfigureAwait(false);
+            await errors.WriteLineAsync($"  error: --output '{outputPath}' must be a '{RequiredOutputExtension}' file under '{srcRoot}'.".AsMemory(), cancellationToken).ConfigureAwait(false);
             return 1;
         }
 
-        var stdout = Console.Out;
-
-        var assetUrl = string.Format(CultureInfo.InvariantCulture, AssetUrlTemplate, version);
+        ApiCompatString assetUrl = string.Format(CultureInfo.InvariantCulture, AssetUrlTemplate, version.Value);
         Uri assetUri = new(assetUrl);
 
-        using HttpClientHandler handler = new();
-        handler.AutomaticDecompression = DecompressionMethods.All;
-        handler.CheckCertificateRevocationList = true;
-        using HttpClient http = new(handler);
-        http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
-        http.Timeout = TimeSpan.FromMinutes(DownloadTimeoutMinutes);
+        var http = getClient();
 
-        await stdout.WriteLineAsync($"Lunr {version} → {outputPath}").ConfigureAwait(false);
+        await output.WriteLineAsync($"Lunr {version} → {outputPath}".AsMemory(), cancellationToken).ConfigureAwait(false);
         try
         {
-            await stdout.WriteLineAsync($"  fetching {assetUrl}").ConfigureAwait(false);
-            var bytes = await http.GetByteArrayAsync(assetUri).ConfigureAwait(false);
-            await stdout.WriteLineAsync($"    {bytes.Length:N0} bytes").ConfigureAwait(false);
+            await output.WriteLineAsync($"  fetching {assetUrl}".AsMemory(), cancellationToken).ConfigureAwait(false);
+            var (length, sha) = await DownloadAssetAsync(http, assetUri, outputPath, cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync($"    {length:N0} bytes".AsMemory(), cancellationToken).ConfigureAwait(false);
+            await output.WriteLineAsync($"    SHA-256: {sha}".AsMemory(), cancellationToken).ConfigureAwait(false);
 
-            var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
-            await stdout.WriteLineAsync($"    SHA-256: {sha}").ConfigureAwait(false);
-
-            var dir = Path.GetDirectoryName(outputPath)!;
-            _ = Directory.CreateDirectory(dir);
-            await File.WriteAllBytesAsync(outputPath, bytes).ConfigureAwait(false);
-            await stdout.WriteLineAsync($"    → {outputPath}").ConfigureAwait(false);
+            await output.WriteLineAsync($"    → {outputPath}".AsMemory(), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
-            await Console.Error.WriteLineAsync($"  error: {ex.Message}").ConfigureAwait(false);
+            await errors.WriteLineAsync($"  error: {ex.Message}".AsMemory(), cancellationToken).ConfigureAwait(false);
             return 1;
         }
 
-        await stdout.WriteLineAsync("\nDone. Remember to bump LunrAssets.PinnedVersion if the version changed.")
+        await output.WriteLineAsync("\nDone. Remember to bump LunrAssets.PinnedVersion if the version changed.".AsMemory(), cancellationToken)
             .ConfigureAwait(false);
         return 0;
     }
 
-    /// <summary>Finds the repository's <c>src/</c> folder by walking up from the tool's output folder.</summary>
-    /// <returns>Absolute path of <c>src/</c>, without a trailing separator.</returns>
-    private static string FindSrcRoot()
+    /// <summary>Gets the shared client used by the executable.</summary>
+    /// <returns>The configured CDN client.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static HttpClient GetDefaultClient() => DefaultTransport.Client;
+
+    /// <summary>Creates a CDN client that owns the supplied transport.</summary>
+    /// <param name="handler">HTTP transport.</param>
+    /// <returns>The configured client.</returns>
+    internal static HttpClient CreateClient(HttpMessageHandler handler)
     {
-        var srcRoot = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
-        for (var hops = 0; hops < SrcRootProbeDepth && Path.GetFileName(srcRoot) != "src"; hops++)
+        HttpClient client = new(handler);
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
+        client.Timeout = TimeSpan.FromMinutes(DownloadTimeoutMinutes);
+        return client;
+    }
+
+    /// <summary>Creates the transport used to download the asset from the package CDN.</summary>
+    /// <returns>A handler configured for the CDN connection.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static HttpClientHandler CreateHandler() => new() { AutomaticDecompression = DecompressionMethods.All, CheckCertificateRevocationList = true };
+
+    /// <summary>Finds the repository's <c>src/</c> folder by walking up from the tool's output folder.</summary>
+    /// <param name="applicationDirectory">Directory from which to start searching.</param>
+    /// <returns>Absolute path of <c>src/</c>, without a trailing separator.</returns>
+    internal static DirectoryPath FindSrcRoot(DirectoryPath applicationDirectory)
+    {
+        var srcRoot = Path.TrimEndingDirectorySeparator(applicationDirectory.Value);
+        for (var hops = 0; hops < SrcRootProbeDepth && !Path.GetFileName(srcRoot.AsSpan()).SequenceEqual("src".AsSpan()); hops++)
         {
             var parent = Path.GetDirectoryName(srcRoot);
             if (parent is null)
@@ -136,27 +169,92 @@ public static class Program
         return Path.GetFullPath(srcRoot);
     }
 
+    /// <summary>Downloads and hashes the asset before replacing the destination.</summary>
+    /// <param name="http">Client configured for the CDN.</param>
+    /// <param name="uri">Asset request URI.</param>
+    /// <param name="destination">Vendored asset path.</param>
+    /// <param name="cancellationToken">Cancellation for the download and replacement.</param>
+    /// <returns>The written byte count and SHA-256 digest.</returns>
+    private static async Task<(long Length, ApiCompatString Digest)> DownloadAssetAsync(
+        HttpClient http,
+        Uri uri,
+        FilePath destination,
+        CancellationToken cancellationToken)
+    {
+        // ResponseHeadersRead applies the client timeout only until the headers arrive.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(http.Timeout);
+        var downloadToken = timeout.Token;
+
+        using var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, downloadToken).ConfigureAwait(false);
+        _ = response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadAsStreamAsync(downloadToken).ConfigureAwait(false);
+        var directory = destination.Directory;
+        _ = directory.Create();
+
+        // Stage beside the destination so replacing it never needs to copy across volumes.
+        var staged = directory.File(Path.GetRandomFileName());
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var handle = File.OpenHandle(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None, FileOptions.Asynchronous);
+        try
+        {
+            long length = 0;
+            using (handle)
+            {
+                var rental = ArrayPool<byte>.Shared.Rent(TransferBufferSize);
+                try
+                {
+                    var buffer = rental.AsMemory(0, TransferBufferSize);
+                    int count;
+                    while ((count = await body.ReadAsync(buffer, downloadToken).ConfigureAwait(false)) > 0)
+                    {
+                        var chunk = buffer[..count];
+                        hash.AppendData(chunk.Span);
+                        await RandomAccess.WriteAsync(handle, chunk, length, cancellationToken).ConfigureAwait(false);
+                        length += count;
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(rental);
+                }
+            }
+
+            Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+            _ = hash.GetHashAndReset(digest);
+            ApiCompatString hex = Convert.ToHexStringLower(digest);
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Move(staged, destination, overwrite: true);
+            return (length, hex);
+        }
+        catch
+        {
+            staged.Delete();
+            throw;
+        }
+    }
+
     /// <summary>Returns the package's <c>Assets/lunr.min.js</c> path.</summary>
     /// <param name="srcRoot">Absolute path of <c>src/</c>.</param>
     /// <returns>Absolute path.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static string DefaultOutputPath(string srcRoot) =>
-        Path.Combine(srcRoot, "NuStreamDocs.Search.Lunr", "Assets", "lunr.min.js");
+    private static FilePath DefaultOutputPath(in DirectoryPath srcRoot) =>
+        (srcRoot / "NuStreamDocs.Search.Lunr" / "Assets").File("lunr.min.js");
 
     /// <summary>Returns true when <paramref name="outputPath"/> is a <c>.js</c> file inside <paramref name="srcRoot"/>.</summary>
     /// <param name="outputPath">Absolute output path.</param>
     /// <param name="srcRoot">Absolute path of <c>src/</c>.</param>
     /// <returns>True when the tool may write there.</returns>
     /// <remarks>The path comes from the command line and decides where a downloaded file is written, so it is kept inside the repository.</remarks>
-    private static bool IsAllowedOutput(string outputPath, string srcRoot) =>
-        outputPath.StartsWith(srcRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-        && outputPath.EndsWith(RequiredOutputExtension, StringComparison.OrdinalIgnoreCase);
+    private static bool IsAllowedOutput(in FilePath outputPath, in DirectoryPath srcRoot) =>
+        outputPath.Value.StartsWith($"{srcRoot.Value}{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+        && outputPath.Value.EndsWith(RequiredOutputExtension, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Returns true when <paramref name="version"/> is a plain npm version such as <c>2.3.9</c> or <c>3.0.0-beta.1</c>.</summary>
     /// <param name="version">Version from the command line.</param>
     /// <returns>True when it holds only letters, digits, dots and hyphens and does not start with a dot.</returns>
     /// <remarks>The version is placed in the download URL, so path characters such as <c>/</c> must not get through.</remarks>
-    private static bool IsVersion(string version)
+    private static bool IsVersion(ReadOnlySpan<char> version)
     {
         if (version.Length is 0 || version[0] is '.')
         {
@@ -226,5 +324,12 @@ public static class Program
             .AppendLine("    [--help] [-h]                  Print this message.")
             .ToString();
         output.Write(help);
+    }
+
+    /// <summary>Holds the default HTTP client, initialized on the first download.</summary>
+    private static class DefaultTransport
+    {
+        /// <summary>Client used by the executable to get the asset from the CDN.</summary>
+        internal static readonly HttpClient Client = CreateClient(CreateHandler());
     }
 }

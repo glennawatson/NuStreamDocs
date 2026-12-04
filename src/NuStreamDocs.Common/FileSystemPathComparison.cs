@@ -20,11 +20,17 @@ public static class FileSystemPathComparison
         using var handle = File.OpenHandle(probe, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
         try
         {
-            return File.Exists(alternative) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            return ComparerForAlternateCase(File.Exists(alternative));
         }
         finally
         {
             File.Delete(probe);
         }
     }
+
+    /// <summary>Chooses the comparer from whether a different casing reaches the same file.</summary>
+    /// <param name="matches">True when the alternate casing resolves.</param>
+    /// <returns>An ordinal comparer matching that behavior.</returns>
+    internal static StringComparer ComparerForAlternateCase(bool matches) =>
+        matches ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 }

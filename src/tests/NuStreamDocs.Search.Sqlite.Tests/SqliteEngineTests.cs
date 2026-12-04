@@ -20,24 +20,37 @@ public class SqliteEngineTests
         await Assert.That(Encoding.UTF8.GetString(e.ManifestFileName)).IsEqualTo("/search.db");
     }
 
-    /// <summary>Excluded-prefix pages are dropped from the written database.</summary>
+    /// <summary>Excluded prefixes match with or without a URL slash and do not reorder the remaining rows.</summary>
     /// <returns>Async test.</returns>
     [Test]
     public async Task ExcludePrefixDropsPages()
     {
         using TempDir dir = new();
-        var e = new SqliteEngine([[.. "api/"u8]], true);
-        var manifest = e.Write(dir.Root, [Doc("/guide/intro.html"), Doc("/api/Foo.html"), Doc("/api/Bar.html")]);
+        var e = new SqliteEngine([[.. "api/"u8], [.. "drafts/"u8]], true);
+        var manifest = e.Write(
+            dir.Root,
+            [Doc("/guide/z.html"), Doc("/api/Foo.html"), Doc("api/Bar.html"), Doc("/drafts/work.html"), Doc(string.Empty), Doc("/guide/a.html")]);
         await Assert.That(File.Exists(manifest.Value)).IsTrue();
 
         Batteries_V2.Init();
         _ = raw.sqlite3_open_v2(manifest.Value, out var db, raw.SQLITE_OPEN_READONLY, null);
         try
         {
-            _ = raw.sqlite3_prepare_v2(db, "SELECT count(*) FROM pages", out var stmt);
-            _ = raw.sqlite3_step(stmt);
-            await Assert.That(raw.sqlite3_column_int(stmt, 0)).IsEqualTo(1);
-            _ = raw.sqlite3_finalize(stmt);
+            _ = raw.sqlite3_prepare_v2(db, "SELECT url FROM pages ORDER BY rowid", out var stmt);
+            try
+            {
+                var urls = new List<string>();
+                while (raw.sqlite3_step(stmt) == raw.SQLITE_ROW)
+                {
+                    urls.Add(raw.sqlite3_column_text(stmt, 0).utf8_to_string());
+                }
+
+                await Assert.That(urls.SequenceEqual(["/guide/z.html", string.Empty, "/guide/a.html"])).IsTrue();
+            }
+            finally
+            {
+                _ = raw.sqlite3_finalize(stmt);
+            }
         }
         finally
         {

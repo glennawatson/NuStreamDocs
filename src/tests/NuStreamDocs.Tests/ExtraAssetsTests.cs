@@ -87,6 +87,26 @@ public class ExtraAssetsTests
         await Assert.That(linkIndex).IsLessThan(scriptIndex);
     }
 
+    /// <summary>Raw URL query separators and filename quotes remain data inside their HTML attributes.</summary>
+    /// <param name="cancellationToken">Cancellation for asset configuration.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task HeadAttributesEscapeRawUrlsAndAssetNames(CancellationToken cancellationToken)
+    {
+        ExtraAssetsPlugin plugin = new();
+        plugin.AddCss(ExtraAssetSource.External("https://cdn.example/theme.css?color=blue&size=large"));
+        const string OutputName = "site&\"日本語\".js";
+        plugin.AddJs(ExtraAssetSource.Inline(OutputName, [.. "export {};"u8]).AsModule());
+        await plugin.ConfigureAsync(default, cancellationToken);
+
+        ArrayBufferWriter<byte> sink = new();
+        plugin.WriteHeadExtra(sink);
+        const string Expected = "<link rel=\"stylesheet\" href=\"https://cdn.example/theme.css?color=blue&amp;size=large\">"
+            + "<script src=\"/assets/extra/site&amp;&quot;日本語&quot;.js\" type=\"module\"></script>";
+        await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).IsEqualTo(Expected);
+        await Assert.That(plugin.StaticAssets[0].Path.Value).IsEqualTo($"assets/extra/{OutputName}");
+    }
+
     /// <summary>External URL sources emit a tag without shipping any asset.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

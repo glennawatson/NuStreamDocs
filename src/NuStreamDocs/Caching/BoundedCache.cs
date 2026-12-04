@@ -110,29 +110,34 @@ public sealed class BoundedCache<TKey, TValue>
             if (_index.TryGetValue(key, out var existing))
             {
                 _order.Remove(existing);
-                existing.Value.Value = value;
-                existing.Value.WriteTime = now;
+                existing.ValueRef.Value = value;
+                existing.ValueRef.WriteTime = now;
                 _order.AddFirst(existing);
                 return;
             }
 
-            LinkedListNode<Entry> node = new(new(key, value, now));
-            _order.AddFirst(node);
-            _index[key] = node;
-
-            var evicted = 0;
-            while (_index.Count > Capacity)
+            var entry = new Entry(key, value, now);
+            var tail = _index.Count == Capacity ? _order.Last : null;
+            if (tail is null)
             {
-                EvictTail();
-                evicted++;
+                LinkedListNode<Entry> node = new(entry);
+                _index.Add(key, node);
+                _order.AddFirst(node);
+                return;
             }
 
-            if (evicted > 0 && _logger is not null)
+            _ = _index.Remove(tail.ValueRef.Key);
+            _order.Remove(tail);
+            _index.Add(key, tail);
+            tail.Value = entry;
+            _order.AddFirst(tail);
+
+            if (_logger is not null)
             {
                 LogInvokerHelper.Invoke(
                     _logger,
                     LogLevel.Debug,
-                    evicted,
+                    1,
                     _index.Count,
                     static (l, removed, remaining) =>
                         CachingLoggingHelper.LogCacheEviction(l, "capacity", removed, remaining));
@@ -155,7 +160,7 @@ public sealed class BoundedCache<TKey, TValue>
                 return false;
             }
 
-            if (now - node.Value.WriteTime > MaxAge)
+            if (now - node.ValueRef.WriteTime > MaxAge)
             {
                 _order.Remove(node);
                 _ = _index.Remove(key);
@@ -165,7 +170,7 @@ public sealed class BoundedCache<TKey, TValue>
 
             _order.Remove(node);
             _order.AddFirst(node);
-            value = node.Value.Value;
+            value = node.ValueRef.Value;
             return true;
         }
     }
@@ -197,14 +202,18 @@ public sealed class BoundedCache<TKey, TValue>
         int remaining;
         lock (_gate)
         {
-            var node = _order.Last;
-            while (node is not null && now - node.Value.WriteTime > MaxAge)
+            // Reads change eviction order without changing when an entry expires.
+            for (var node = _order.Last; node is not null;)
             {
-                var prev = node.Previous;
-                _order.Remove(node);
-                _ = _index.Remove(node.Value.Key);
-                removed++;
-                node = prev;
+                var previous = node.Previous;
+                if (now - node.ValueRef.WriteTime > MaxAge)
+                {
+                    _ = _index.Remove(node.ValueRef.Key);
+                    _order.Remove(node);
+                    removed++;
+                }
+
+                node = previous;
             }
 
             remaining = _index.Count;
@@ -233,27 +242,14 @@ public sealed class BoundedCache<TKey, TValue>
         }
     }
 
-    /// <summary>Removes the LRU tail entry; caller holds <see cref="_gate"/>.</summary>
-    private void EvictTail()
-    {
-        var tail = _order.Last;
-        if (tail is null)
-        {
-            return;
-        }
-
-        _order.RemoveLast();
-        _ = _index.Remove(tail.Value.Key);
-    }
-
     /// <summary>One bucket on the recency list.</summary>
     /// <param name="key">Cache key.</param>
     /// <param name="value">Value to cache.</param>
     /// <param name="writeTime">Time the entry was written.</param>
-    private sealed class Entry(TKey key, TValue value, DateTimeOffset writeTime)
+    private struct Entry(TKey key, TValue value, DateTimeOffset writeTime)
     {
         /// <summary>Gets the key that addresses this entry.</summary>
-        public TKey Key { get; } = key;
+        public readonly TKey Key { get; } = key;
 
         /// <summary>Gets or sets the cached value.</summary>
         public TValue Value { get; set; } = value;

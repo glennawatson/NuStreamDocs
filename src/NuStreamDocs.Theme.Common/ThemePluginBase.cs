@@ -26,9 +26,6 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
     /// <summary>Separator count when composing the repo/edit prefix.</summary>
     private const int EditUrlSeparatorCount = 2;
 
-    /// <summary>Directory separator length.</summary>
-    private const int DirectorySeparatorLength = 1;
-
     /// <summary>Scalar entries per social-section item.</summary>
     private const int SocialItemScalarCount = 3;
 
@@ -123,11 +120,9 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
     private static ReadOnlySpan<byte> AssetUrlPrefix => "/assets/"u8;
 
     /// <inheritdoc/>
-    public ValueTask DiscoverAsync(BuildDiscoverContext context, CancellationToken cancellationToken)
-    {
-        _ = cancellationToken;
-        return EnsureDefault404SourceAsync(context.InputRoot, TryReadThemeAsset);
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask DiscoverAsync(BuildDiscoverContext context, CancellationToken cancellationToken) =>
+        EnsureDefault404SourceAsync(context.InputRoot, TryReadThemeAsset, cancellationToken);
 
     /// <inheritdoc/>
     public ValueTask ConfigureAsync(BuildConfigureContext context, CancellationToken cancellationToken)
@@ -142,7 +137,7 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
         _hasSearch = HasSearchUiProvider(context.Plugins);
         _editUrlPrefix = BuildEditUrlPrefix(_options.RepoUrl, _options.EditUri);
         _canonicalUrlPrefix = BuildCanonicalUrlPrefix(_options.SiteUrl);
-        _repoLabel = BuildRepoLabel(_options.RepoUrl);
+        _repoLabel = ThemeUrlFormatter.BuildRepoLabel(_options.RepoUrl);
         _siteAuthor = context.SiteAuthor;
         _useDirectoryUrls = context.UseDirectoryUrls;
         _assetRoot = [.. options.ResolveAssetRoot()];
@@ -194,7 +189,7 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
             for (var i = 0; i < assets.Length; i++)
             {
                 var (relativePath, bytes) = assets[i];
-                var target = Path.Combine(root, TranslateDirectorySeparators(relativePath));
+                var target = Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar));
                 _ = Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 await File.WriteAllBytesAsync(target, bytes, cancellationToken).ConfigureAwait(false);
             }
@@ -247,7 +242,7 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
     /// <returns>File bytes on success; empty when unset, missing, or unreadable.</returns>
     private static byte[] LoadFooterPartial(in DirectoryPath inputRoot, byte[] path)
     {
-        if (path is { Length: 0 })
+        if (path.AsSpan().IsEmpty)
         {
             return [];
         }
@@ -425,7 +420,7 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
     /// <returns>The normalized prefix bytes ending in <c>/</c>, or an empty array when edit links are disabled.</returns>
     private static byte[] BuildEditUrlPrefix(byte[] repoUrl, byte[] editUri)
     {
-        if (editUri is [])
+        if (editUri.AsSpan().IsEmpty)
         {
             return [];
         }
@@ -441,7 +436,7 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
             return absoluteDst;
         }
 
-        if (repoUrl is [])
+        if (repoUrl.AsSpan().IsEmpty)
         {
             return [];
         }
@@ -509,26 +504,6 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
     private static bool IsAbsoluteUrl(ReadOnlySpan<byte> value) =>
         AsciiByteHelpers.StartsWithIgnoreAsciiCase(value, 0, "http://"u8)
         || AsciiByteHelpers.StartsWithIgnoreAsciiCase(value, 0, "https://"u8);
-
-    /// <summary>Translates forward slashes in <paramref name="relativePath"/> to the active directory separator when needed.</summary>
-    /// <param name="relativePath">Relative output path using forward slashes.</param>
-    /// <returns>OS-native relative path; implicitly converts to <see cref="string"/> for <see cref="Path.Combine(string, string)"/>.</returns>
-    private static FilePath TranslateDirectorySeparators(in FilePath relativePath)
-    {
-        var value = relativePath.Value ?? string.Empty;
-        if (Path.DirectorySeparatorChar is '/')
-        {
-            return relativePath;
-        }
-
-        return new(string.Create(value.Length * DirectorySeparatorLength, value, static (dst, state) =>
-        {
-            for (var i = 0; i < state.Length; i++)
-            {
-                dst[i] = state[i] is '/' ? Path.DirectorySeparatorChar : state[i];
-            }
-        }));
-    }
 
     /// <summary>Counts the depth of the served URL for page-relative asset composition.</summary>
     /// <param name="relativePath">Source-relative page path (e.g. <c>guide/intro.md</c>).</param>
@@ -686,7 +661,7 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
     /// <returns>Rewritten bytes; the original blob when no occurrences match or the page is at depth 0 and only the leading slash needs trimming.</returns>
     private static byte[] RewriteHeadExtraAssetHrefs(byte[] headExtras, in FilePath relativePath, bool useDirectoryUrls)
     {
-        if (headExtras is [])
+        if (headExtras.Length is 0)
         {
             return headExtras;
         }
@@ -736,7 +711,7 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
     /// <returns>Bytes ending in <c>/</c>, or an empty array when no site URL is configured.</returns>
     private static byte[] BuildCanonicalUrlPrefix(byte[] siteUrl)
     {
-        if (siteUrl is [])
+        if (siteUrl.AsSpan().IsEmpty)
         {
             return [];
         }
@@ -746,38 +721,6 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
         trimmed.CopyTo(dst);
         dst[^1] = (byte)'/';
         return dst;
-    }
-
-    /// <summary>Returns the short repo label for display next to the source icon.</summary>
-    /// <param name="repoUrl">Configured UTF-8 repository URL.</param>
-    /// <returns>
-    /// The last two non-empty path segments of <paramref name="repoUrl"/> joined with <c>/</c>; the full URL
-    /// when fewer than two segments are present; an empty array when <paramref name="repoUrl"/> is empty.
-    /// </returns>
-    private static byte[] BuildRepoLabel(byte[] repoUrl)
-    {
-        if (repoUrl is [])
-        {
-            return [];
-        }
-
-        var span = repoUrl.AsSpan().TrimEnd((byte)'/');
-        if (span.IsEmpty)
-        {
-            return [.. repoUrl];
-        }
-
-        var lastSlash = span.LastIndexOf((byte)'/');
-        if (lastSlash < 0)
-        {
-            return [.. repoUrl];
-        }
-
-        var head = span[..lastSlash];
-        var tail = span[(lastSlash + 1)..];
-        var prevSlash = head.LastIndexOf((byte)'/');
-        var owner = prevSlash < 0 ? head : head[(prevSlash + 1)..];
-        return owner.IsEmpty || tail.IsEmpty ? [.. repoUrl] : Utf8Concat.Concat(owner, "/"u8, tail);
     }
 
     /// <summary>Returns the URL slug for the page, matching the build pipeline's emit shape.</summary>
@@ -795,7 +738,7 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
         const string MdExt = ".md";
         const string IndexStem = "index.md";
 
-        if (path.EndsWith(IndexStem, StringComparison.OrdinalIgnoreCase))
+        if (IsIndexPage(path))
         {
             return path[..^IndexStem.Length];
         }
@@ -823,10 +766,12 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
     /// <summary>Writes a default <c>404.md</c> source page from the theme's embedded <c>Templates/404.md</c> when the user hasn't authored one.</summary>
     /// <param name="inputRoot">Absolute docs root.</param>
     /// <param name="readThemeAsset">Per-theme embedded-resource reader.</param>
+    /// <param name="cancellationToken">Cancellation for writing the default page.</param>
     /// <returns>Async task.</returns>
     private static ValueTask EnsureDefault404SourceAsync(
         in DirectoryPath inputRoot,
-        Func<FilePath, byte[]?> readThemeAsset)
+        Func<FilePath, byte[]?> readThemeAsset,
+        CancellationToken cancellationToken)
     {
         if (inputRoot.IsEmpty || !Directory.Exists(inputRoot.Value))
         {
@@ -840,7 +785,7 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
         }
 
         var body = readThemeAsset(NotFoundPage);
-        return body is null ? ValueTask.CompletedTask : new(File.WriteAllBytesAsync(target, body));
+        return body is null ? ValueTask.CompletedTask : new(File.WriteAllBytesAsync(target, body, cancellationToken));
     }
 
     /// <summary>Picks the effective favicon URL: explicit option → docs-tree probe → theme-bundled default → empty.</summary>
@@ -848,13 +793,13 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
     /// <returns>UTF-8 URL bytes the page template renders into the <c>&lt;link rel="icon"&gt;</c> attribute.</returns>
     private byte[] ResolveFavicon(in DirectoryPath inputRoot)
     {
-        if (_options.Favicon is [_, ..])
+        if (!_options.Favicon.AsSpan().IsEmpty)
         {
             return _options.Favicon;
         }
 
         var discovered = DiscoverFavicon(inputRoot);
-        if (discovered is [_, ..])
+        if (discovered.Length is not 0)
         {
             return discovered;
         }
@@ -891,28 +836,13 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
     /// <returns>The canonical URL bytes, or an empty array.</returns>
     private byte[] ResolveCanonicalUrlBytes(in FilePath relativePath)
     {
-        if (_canonicalUrlPrefix is [])
+        if (_canonicalUrlPrefix.Length is 0)
         {
             return [];
         }
 
         var slug = ToCanonicalSlug(relativePath, _useDirectoryUrls);
-        if (slug.Length is 0)
-        {
-            return _canonicalUrlPrefix;
-        }
-
-        var dst = new byte[_canonicalUrlPrefix.Length + slug.Length];
-        _canonicalUrlPrefix.AsSpan().CopyTo(dst);
-        var write = _canonicalUrlPrefix.Length;
-        for (var i = 0; i < slug.Length; i++)
-        {
-            // Source-relative paths from the build pipeline are ASCII-safe; Windows back-slashes fold to '/'.
-            dst[write] = slug[i] is '\\' ? (byte)'/' : (byte)slug[i];
-            write++;
-        }
-
-        return dst;
+        return slug.IsEmpty ? _canonicalUrlPrefix : ThemeUrlFormatter.AppendPath(_canonicalUrlPrefix, slug);
     }
 
     /// <summary>Builds the per-page edit URL from the configured repo URL + edit prefix + the page's relative path.</summary>
@@ -920,24 +850,13 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
     /// <returns>The edit URL bytes, or an empty array when not configured.</returns>
     private byte[] ResolveEditUrlBytes(in FilePath relativePath)
     {
-        if (_editUrlPrefix is [])
+        if (_editUrlPrefix.Length is 0)
         {
             return [];
         }
 
         ReadOnlySpan<char> path = relativePath;
-        var start = path is ['/', ..] ? 1 : 0;
-        var dst = new byte[_editUrlPrefix.Length + path.Length - start];
-        _editUrlPrefix.AsSpan().CopyTo(dst);
-        var write = _editUrlPrefix.Length;
-        for (var i = start; i < path.Length; i++)
-        {
-            // Relative paths from the build pipeline are already ASCII-safe (a-z, 0-9, -, _, /, .) — back-slash on Windows folds to '/'.
-            dst[write] = path[i] is '\\' ? (byte)'/' : (byte)path[i];
-            write++;
-        }
-
-        return dst;
+        return ThemeUrlFormatter.AppendPath(_editUrlPrefix, path is ['/', ..] ? path[1..] : path);
     }
 
     /// <summary>Builds the template values for one rendered page.</summary>

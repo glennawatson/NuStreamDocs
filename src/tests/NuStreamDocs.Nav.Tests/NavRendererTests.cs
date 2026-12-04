@@ -195,6 +195,7 @@ public class NavRendererTests
         await plugin.DiscoverAsync(discoverContext, CancellationToken.None);
 
         var html = RunPostRender(plugin, GuideIndexPath);
+        await Assert.That(plugin.ShouldHidePrimarySidebar(GuideIndexPath)).IsFalse();
         await Assert.That(html).Contains("Home");
         await Assert.That(html).Contains("href=\"/guide/intro/\"");
         await Assert.That(html).DoesNotContain(">Guide<");

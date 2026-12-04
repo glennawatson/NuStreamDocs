@@ -14,7 +14,7 @@ namespace NuStreamDocs.Plugins;
 /// </summary>
 public static class HeadExtraComposer
 {
-    /// <summary>Gets uTF-8 prefix matched against each line to identify preconnect hints subject to dedup.</summary>
+    /// <summary>Gets the prefix identifying preconnect hints.</summary>
     private static ReadOnlySpan<byte> PreconnectPrefix => "<link rel=\"preconnect\""u8;
 
     /// <summary>Composes the head-extras byte array from every provider in <paramref name="plugins"/>.</summary>
@@ -68,7 +68,13 @@ public static class HeadExtraComposer
             if (line.StartsWith(PreconnectPrefix))
             {
                 seenPreconnects ??= [with(ByteArrayComparer.Instance)];
-                if (!seenPreconnects.AsUtf8Lookup().Add(line))
+                var key = newline >= 0 ? line[..newline] : line;
+                if (key[^1] is (byte)'\r')
+                {
+                    key = key[..^1];
+                }
+
+                if (!seenPreconnects.AsUtf8Lookup().Add(key))
                 {
                     cursor = cursor[lineLength..];
                     continue;

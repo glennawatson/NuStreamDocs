@@ -138,7 +138,7 @@ internal static class LayoutRenderer
     {
         parentTarget = [];
         var tokens = template.Tokens;
-        for (var i = 0; i < tokens.Count; i++)
+        for (var i = 0; i < tokens.Length; i++)
         {
             var t = tokens[i];
             switch (t.Kind)
@@ -191,7 +191,7 @@ internal static class LayoutRenderer
     {
         var tokens = template.Tokens;
         var i = 0;
-        while (i < tokens.Count)
+        while (i < tokens.Length)
         {
             var t = tokens[i];
             if (t.Kind is not LayoutTokenKind.BlockOpen)
@@ -220,7 +220,7 @@ internal static class LayoutRenderer
         BlockOverlay? blocks,
         byte[]? currentBlock,
         int depth) =>
-        RenderRange(template, new(0, template.Tokens.Count), state, blocks, currentBlock, depth);
+        RenderRange(template, new(0, template.Tokens.Length), state, blocks, currentBlock, depth);
 
     /// <summary>Renders a token-index range from <paramref name="template"/>.</summary>
     /// <param name="template">Template unit.</param>
@@ -264,13 +264,13 @@ internal static class LayoutRenderer
         var t = template.Tokens[i];
         return t.Kind switch
         {
-            LayoutTokenKind.Literal or LayoutTokenKind.Malformed => EmitLiteral(template, t, state),
-            LayoutTokenKind.Variable => EmitVariable(template, t, state),
+            LayoutTokenKind.Variable => EmitVariable(template, t, state, i),
             LayoutTokenKind.Super => EmitSuper(currentBlock, blocks, state, depth, i),
             LayoutTokenKind.Include => EmitInclude(template, t, state, blocks, depth, i),
             LayoutTokenKind.BlockOpen => RenderBlock(template, i, state, blocks, depth),
             LayoutTokenKind.Unsupported => EmitUnsupported(template, t, state, i),
-            _ => i
+            LayoutTokenKind.Extends or LayoutTokenKind.BlockClose => i,
+            _ => EmitLiteral(template, t, state, i)
         };
     }
 
@@ -278,19 +278,21 @@ internal static class LayoutRenderer
     /// <param name="template">Template unit.</param>
     /// <param name="t">Token.</param>
     /// <param name="state">Render state.</param>
+    /// <param name="index">Current token index.</param>
     /// <returns>The token's own index; the caller advances past it.</returns>
-    private static int EmitLiteral(in TemplateUnit template, in LayoutToken t, in RenderState state)
+    private static int EmitLiteral(in TemplateUnit template, in LayoutToken t, in RenderState state, int index)
     {
         Write(state.Writer, template.Bytes.AsSpan(t.Start, t.End - t.Start));
-        return IndexOf(template, t);
+        return index;
     }
 
     /// <summary>Emits a variable's value (or empty + warning when missing).</summary>
     /// <param name="template">Template unit.</param>
     /// <param name="t">Variable token.</param>
     /// <param name="state">Render state.</param>
+    /// <param name="index">Current token index.</param>
     /// <returns>The token's own index.</returns>
-    private static int EmitVariable(in TemplateUnit template, in LayoutToken t, in RenderState state)
+    private static int EmitVariable(in TemplateUnit template, in LayoutToken t, in RenderState state, int index)
     {
         var bareName = template.Bytes.AsSpan(t.PayloadStart, t.PayloadEnd - t.PayloadStart);
         if (state.Context.TryGetValue(bareName, out var value))
@@ -302,7 +304,7 @@ internal static class LayoutRenderer
             LayoutsLoggingHelper.LogMissingVariable(state.Logger, PagePrefix + Encoding.UTF8.GetString(bareName));
         }
 
-        return IndexOf(template, t);
+        return index;
     }
 
     /// <summary>Emits the parent block's content at the current <c>{{ super() }}</c> position.</summary>
@@ -319,12 +321,14 @@ internal static class LayoutRenderer
         int depth,
         int tokenIndex)
     {
-        if (currentBlock is null || blocks is null || !blocks.TryGetParentRange(currentBlock, out var entry))
+        if (currentBlock is null)
         {
             LayoutsLoggingHelper.LogSuperOutsideBlock(state.Logger);
             return tokenIndex;
         }
 
+        // RenderBlock records the parent before passing a block name into the child.
+        var entry = blocks!.Parents[currentBlock];
         RenderRange(entry.Template, entry.Range, state, blocks, null, depth);
         return tokenIndex;
     }
@@ -394,13 +398,14 @@ internal static class LayoutRenderer
         int depth)
     {
         var open = template.Tokens[openIndex];
-        var blockName = template.Bytes[open.PayloadStart..open.PayloadEnd];
+        var blockName = template.Bytes.AsSpan(open.PayloadStart, open.PayloadEnd - open.PayloadStart);
         var (innerStart, innerEnd, closeIndex) = FindBlockEnd(template.Tokens, openIndex);
 
         if (blocks is not null && blocks.TryGetChildRange(blockName, out var childRange))
         {
-            blocks.RememberParent(blockName, template, new(innerStart, innerEnd));
-            RenderRange(blocks.Child, childRange, state, blocks, blockName, depth);
+            var name = blockName.ToArray();
+            blocks.RememberParent(name, template, new(innerStart, innerEnd));
+            RenderRange(blocks.Child, childRange, state, blocks, name, depth);
             return closeIndex;
         }
 
@@ -412,52 +417,33 @@ internal static class LayoutRenderer
     /// <param name="tokens">Token stream.</param>
     /// <param name="openIndex">Index of the outer block-open token.</param>
     /// <returns>Inner-token range and the index of the matching close.</returns>
-    private static (int InnerStart, int InnerEnd, int CloseIndex) FindBlockEnd(List<LayoutToken> tokens, int openIndex)
+    private static (int InnerStart, int InnerEnd, int CloseIndex) FindBlockEnd(LayoutToken[] tokens, int openIndex)
     {
         var depth = 1;
-        for (var j = openIndex + 1; j < tokens.Count; j++)
+        for (var j = openIndex + 1; j < tokens.Length; j++)
         {
-            var t = tokens[j];
-            switch (t.Kind)
+            var kind = tokens[j].Kind;
+            if (kind is LayoutTokenKind.BlockOpen)
             {
-                case LayoutTokenKind.BlockOpen:
-                    {
-                        depth++;
-                        break;
-                    }
+                depth++;
+                continue;
+            }
 
-                case LayoutTokenKind.BlockClose:
-                    {
-                        depth--;
-                        if (depth is 0)
-                        {
-                            return (openIndex + 1, j, j);
-                        }
+            if (kind is not LayoutTokenKind.BlockClose)
+            {
+                continue;
+            }
 
-                        break;
-                    }
-
-                case LayoutTokenKind.Literal:
-                case LayoutTokenKind.Variable:
-                case LayoutTokenKind.Super:
-                case LayoutTokenKind.Extends:
-                case LayoutTokenKind.Include:
-                case LayoutTokenKind.Unsupported:
-                case LayoutTokenKind.Malformed:
-                    break;
+            depth--;
+            if (depth is 0)
+            {
+                return (openIndex + 1, j, j);
             }
         }
 
         // Unterminated block — render to end.
-        return (openIndex + 1, tokens.Count, tokens.Count - 1);
+        return (openIndex + 1, tokens.Length, tokens.Length - 1);
     }
-
-    /// <summary>Locates a token's index within its template.</summary>
-    /// <param name="template">Template unit.</param>
-    /// <param name="t">Token.</param>
-    /// <returns>Zero-based index of <paramref name="t"/>; -1 when absent.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int IndexOf(in TemplateUnit template, in LayoutToken t) => template.Tokens.IndexOf(t);
 
     /// <summary>Bulk-writes <paramref name="bytes"/> to <paramref name="writer"/>.</summary>
     /// <param name="writer">UTF-8 sink.</param>
@@ -535,13 +521,5 @@ internal static class LayoutRenderer
         /// <param name="range">Inclusive-exclusive parent body range.</param>
         public void RememberParent(byte[] name, in TemplateUnit parent, in BlockRange range) =>
             Parents[name] = new(parent, range);
-
-        /// <summary>Pulls the parent body range previously stashed by <see cref="RememberParent"/>.</summary>
-        /// <param name="name">UTF-8 block name.</param>
-        /// <param name="entry">Parent entry on hit.</param>
-        /// <returns>True when a parent body was recorded.</returns>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool TryGetParentRange(byte[] name, out ParentEntry entry) =>
-            Parents.TryGetValue(name, out entry);
     }
 }

@@ -79,10 +79,20 @@ public class CaretTildeRewriterTests
     public async Task EmptyInputEmptyOutput() => await Assert.That(Rewrite(string.Empty)).IsEqualTo(string.Empty);
 
     /// <summary>Unclosed marker at end of line passes through unchanged.</summary>
+    /// <param name="source">Text with incomplete markup.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task UnclosedMarkerPassesThrough() =>
-        await Assert.That(Rewrite("trailing ^foo")).IsEqualTo("trailing ^foo");
+    [Arguments("trailing ^foo")]
+    [Arguments("end ^")]
+    [Arguments("^one\nother^")]
+    public async Task UnclosedMarkerPassesThrough(string source) =>
+        await Assert.That(Rewrite(source)).IsEqualTo(source);
+
+    /// <summary>A failed doubled opener still allows a single-marker span at the next byte.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task UnclosedDoubleMarker_AllowsSingleMarkerAtNextByte() =>
+        await Assert.That(Rewrite("^^text^")).IsEqualTo("^<sup>text</sup>");
 
     /// <summary>Rewrites <paramref name="input"/> via <c>CaretTildeRewriter</c>.</summary>
     /// <param name="input">Markdown source.</param>

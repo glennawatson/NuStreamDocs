@@ -3,7 +3,9 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text;
+using CsCheck;
 using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
 
@@ -20,6 +22,33 @@ public class MacrosScannerTests
 
     /// <summary>Output space reserved for variable expansion.</summary>
     private const int OutputCapacityMultiplier = 2;
+
+    /// <summary>Generated prose expands known names once without changing code or unresolved names.</summary>
+    /// <param name="cancellationToken">Cancellation for generating macro contexts.</param>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void MacroExpansionMatchesTheMarkdownModel(CancellationToken cancellationToken) =>
+        Gen.Select(Gen.String[Gen.Char.AlphaNumeric, 1, 18], Gen.Int[0, 4], Gen.Int[3, 6], Gen.Bool, Gen.Bool)
+            .Sample(
+                (label, spacing, fenceWidth, tildeFence, escape) =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var key = $"site.{label}-value";
+                    var padding = new string(' ', spacing);
+                    var marker = $"{{{{{padding}{key}{padding}}}}}";
+                    var fence = new string(tildeFence ? '~' : '`', fenceWidth);
+                    var literal = $"`{marker}` {{{{ missing-{label} }}}}\n{fence}\n{marker}\n{fence}\n";
+                    var value = $"Café {label} < & > \" ' {{{{ next }}}}";
+                    var expanded = escape ? $"Café {label} &lt; &amp; &gt; &quot; &#39; {{{{ next }}}}" : value;
+                    var source = $"{marker} {literal}{marker}";
+                    Dictionary<ApiCompatString, ApiCompatString> variables = new() { [key] = value, ["next"] = "unexpected" };
+                    var actual = escape ? RewriteEscaped(source, variables) : Rewrite(source, variables);
+
+                    return actual == $"{expanded} {literal}{expanded}";
+                },
+                seed: "0000007mYRGG",
+                iter: 256,
+                threads: 1);
 
     /// <summary>Simple <c>{{ name }}</c> resolves to the dictionary value.</summary>
     /// <returns>Async test.</returns>
@@ -82,6 +111,20 @@ public class MacrosScannerTests
         await Assert.That(output).IsEqualTo("Use `{{ name }}` to interpolate world.");
     }
 
+    /// <summary>A multi-backtick code span is preserved, but an unmatched run is ordinary text.</summary>
+    /// <param name="source">Text with a multi-backtick run.</param>
+    /// <param name="expected">Text after expanding macros outside code.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("Literal ``a ` {{ name }}`` then {{ name }}", "Literal ``a ` {{ name }}`` then world")]
+    [Arguments("Unmatched `` then {{ name }}", "Unmatched `` then world")]
+    [Arguments("~~~\n{{ name }}\n~~~\n{{ name }}", "~~~\n{{ name }}\n~~~\nworld")]
+    public async Task CodeDelimitersDecideWhetherMacrosExpand(string source, string expected)
+    {
+        var output = Rewrite(source, new() { ["name"] = WorldValue });
+        await Assert.That(output).IsEqualTo(expected);
+    }
+
     /// <summary>Truncated <c>{{</c> with no closing <c>}}</c> passes through verbatim.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -89,6 +132,27 @@ public class MacrosScannerTests
     {
         var output = Rewrite("Hello {{ name", new() { ["name"] = "x" });
         await Assert.That(output).IsEqualTo("Hello {{ name");
+    }
+
+    /// <summary>A marker with only horizontal padding is copied both with and without closing braces.</summary>
+    /// <param name="source">Markdown containing an empty marker.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("before {{ \t")]
+    [Arguments("before {{ \t }} after")]
+    public async Task EmptyMarkerPassesThrough(string source)
+    {
+        var output = Rewrite(source, new() { ["name"] = WorldValue });
+        await Assert.That(output).IsEqualTo(source);
+    }
+
+    /// <summary>A mapped empty value removes the marker without consuming surrounding text.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyVariableRemovesOnlyTheMarker()
+    {
+        var output = Rewrite("left{{ separator }}right", new() { ["separator"] = string.Empty });
+        await Assert.That(output).IsEqualTo("leftright");
     }
 
     /// <summary>Names with non-identifier characters (spaces inside, dollar signs, etc.) are not substituted.</summary>
@@ -115,8 +179,8 @@ public class MacrosScannerTests
     [Test]
     public async Task EscapeHtmlEscapesEntities()
     {
-        var output = RewriteEscaped("Value: {{ x }}", new() { ["x"] = "<a&b>" });
-        await Assert.That(output).IsEqualTo("Value: &lt;a&amp;b&gt;");
+        var output = RewriteEscaped("Value: {{ x }}", new() { ["x"] = "<a&b>\"' tail" });
+        await Assert.That(output).IsEqualTo("Value: &lt;a&amp;b&gt;&quot;&#39; tail");
     }
 
     /// <summary>Multiple substitutions in one pass.</summary>

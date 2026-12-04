@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Toc;
@@ -40,9 +41,21 @@ internal static class HeadingRewriter
     /// <param name="headings">Headings the scanner returned, with slugs assigned.</param>
     /// <param name="permalinkSymbolBytes">UTF-8 bytes of the glyph rendered inside the permalink anchor.</param>
     /// <param name="writer">Target buffer writer.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void Rewrite(
         ReadOnlySpan<byte> snapshot,
         Heading[] headings,
+        ReadOnlySpan<byte> permalinkSymbolBytes,
+        IBufferWriter<byte> writer) => RewriteHeadings(snapshot, headings, permalinkSymbolBytes, writer);
+
+    /// <summary>Writes the HTML with heading IDs and permalinks.</summary>
+    /// <param name="snapshot">Original HTML bytes.</param>
+    /// <param name="headings">Headings with slugs assigned.</param>
+    /// <param name="permalinkSymbolBytes">UTF-8 glyph inside each permalink.</param>
+    /// <param name="writer">Destination writer.</param>
+    internal static void RewriteHeadings(
+        ReadOnlySpan<byte> snapshot,
+        ReadOnlySpan<Heading> headings,
         ReadOnlySpan<byte> permalinkSymbolBytes,
         IBufferWriter<byte> writer)
     {
@@ -59,11 +72,30 @@ internal static class HeadingRewriter
             return;
         }
 
-        // Pre-grow for the rewrite path: output is roughly snapshot.Length plus a per-heading
-        // permalink + id-attribute overhead. Bound to one allocation so the inner Utf8StringWriter
-        // calls don't fan out into an Array.Resize doubling chain (the dominant Toc hot stack).
-        const int PerHeadingPermalinkOverhead = 64;
-        _ = writer.GetSpan(snapshot.Length + (headings.Length * PerHeadingPermalinkOverhead));
+        // The inserted markup is known before writing. Include the variable-length
+        // slug and glyph so the final anchor cannot force a second growth.
+        var capacity = snapshot.Length;
+        var permalinkBytes = PermalinkPrefix.Length + PermalinkMid.Length + PermalinkSuffix.Length + permalinkSymbolBytes.Length;
+        var idWrapperBytes = IdAttrPrefix.Length + IdAttrSuffix.Length;
+        for (var i = 0; i < headings.Length; i++)
+        {
+            ref readonly var heading = ref headings[i];
+            var slugLength = heading.Slug.AsSpan().Length;
+            capacity = checked(capacity + permalinkBytes + slugLength);
+            if (!heading.HasExistingId)
+            {
+                capacity = checked(capacity + idWrapperBytes + slugLength);
+            }
+        }
+
+        if (writer is ArrayBufferWriter<byte> contiguous)
+        {
+            Utf8StringWriter.ReserveContiguousAppend(contiguous, capacity);
+        }
+        else
+        {
+            _ = writer.GetSpan(capacity);
+        }
 
         var cursor = 0;
         for (var i = 0; i < headings.Length; i++)

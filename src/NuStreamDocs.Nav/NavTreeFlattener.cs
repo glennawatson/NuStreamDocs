@@ -2,48 +2,31 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
+
 namespace NuStreamDocs.Nav;
 
 /// <summary>Converts a build-time <see cref="NavNode"/> graph into the flat BFS-ordered <see cref="NavTree"/> consumed by the renderer.</summary>
 internal static class NavTreeFlattener
 {
-    /// <summary>Default capacity hint for the working list.</summary>
-    private const int DefaultCapacity = 256;
-
     /// <summary>Flattens the build-time tree rooted at <paramref name="root"/> into a <see cref="NavTree"/>.</summary>
     /// <param name="root">Build-time root node.</param>
     /// <returns>Flat nav tree; root sits at index <c>0</c>.</returns>
     internal static NavTree Flatten(NavNode root)
     {
-        var capacity = EstimateCount(root);
-        List<NavTreeNode> nodes = [with(capacity)];
-        Queue<(int OwnIndex, NavNode Node)> queue = new(capacity);
-
-        nodes.Add(BuildSlot(root, -1));
-        queue.Enqueue((0, root));
-
-        while (queue.TryDequeue(out var entry))
+        var count = 0;
+        CountVisit(root, ref count);
+        var nodes = new NavTreeNode[count];
+        var pending = ArrayPool<NavNode>.Shared.Rent(count);
+        try
         {
-            var children = entry.Node.Children;
-            if (children.Length is 0)
-            {
-                continue;
-            }
-
-            var firstChild = nodes.Count;
-            for (var i = 0; i < children.Length; i++)
-            {
-                var childIdx = nodes.Count;
-                nodes.Add(BuildSlot(children[i], entry.OwnIndex));
-                queue.Enqueue((childIdx, children[i]));
-            }
-
-            // Patch parent's child range now that all direct children are appended contiguously.
-            var slot = nodes[entry.OwnIndex];
-            nodes[entry.OwnIndex] = slot with { FirstChildIndex = firstChild, ChildCount = children.Length };
+            FillNodes(root, nodes, pending);
+            return new(nodes);
         }
-
-        return new([.. nodes]);
+        finally
+        {
+            ArrayPool<NavNode>.Shared.Return(pending, clearArray: true);
+        }
     }
 
     /// <summary>Flattens <paramref name="root"/> and resolves <paramref name="active"/>'s position in the flat tree in one pass.</summary>
@@ -86,17 +69,7 @@ internal static class NavTreeFlattener
             0,
             node.IsSection);
 
-    /// <summary>Counts the build-time tree's total node count for a one-shot list capacity.</summary>
-    /// <param name="root">Build-time root node.</param>
-    /// <returns>Total node count, with a small floor to absorb tiny trees.</returns>
-    private static int EstimateCount(NavNode root)
-    {
-        var count = 0;
-        CountVisit(root, ref count);
-        return count > DefaultCapacity ? count : DefaultCapacity;
-    }
-
-    /// <summary>Pre-order count helper for <see cref="EstimateCount"/>.</summary>
+    /// <summary>Counts the nodes needed for the flat tree.</summary>
     /// <param name="node">Current build-time node.</param>
     /// <param name="count">Accumulator.</param>
     private static void CountVisit(NavNode node, ref int count)
@@ -106,6 +79,34 @@ internal static class NavTreeFlattener
         for (var i = 0; i < children.Length; i++)
         {
             CountVisit(children[i], ref count);
+        }
+    }
+
+    /// <summary>Fills the slots in breadth-first order, with each parent's children contiguous.</summary>
+    /// <param name="root">Root of the build-time tree.</param>
+    /// <param name="nodes">Exactly sized destination slots.</param>
+    /// <param name="pending">Source nodes at the same indexes as their destination slots.</param>
+    private static void FillNodes(NavNode root, NavTreeNode[] nodes, NavNode[] pending)
+    {
+        pending[0] = root;
+        nodes[0] = BuildSlot(root, -1);
+        var next = 1;
+        for (var index = 0; index < nodes.Length; index++)
+        {
+            var children = pending[index].Children;
+            if (children.Length is 0)
+            {
+                continue;
+            }
+
+            nodes[index] = nodes[index] with { FirstChildIndex = next, ChildCount = children.Length };
+            for (var i = 0; i < children.Length; i++)
+            {
+                var child = children[i];
+                nodes[next] = BuildSlot(child, index);
+                pending[next] = child;
+                next++;
+            }
         }
     }
 }

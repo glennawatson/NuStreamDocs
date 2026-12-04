@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 
@@ -45,6 +46,12 @@ public class TomlToJsonTests
     public async Task CommentsAndBlanksSkipped() =>
         await Assert.That(Convert("# comment\n\na = 1\n")).Contains(IntegerProperty);
 
+    /// <summary>Skips indented blank and unsupported lines without losing the final value.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task IndentedAndUnsupportedLinesDoNotAffectConfig() =>
+        await Assert.That(Convert(" \t \n\t  unsupported line\n\ta = 1")).IsEqualTo("{\"a\":1}");
+
     /// <summary>Trailing comment on a value is stripped.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -62,6 +69,12 @@ public class TomlToJsonTests
     [Test]
     public async Task DottedTable() =>
         await Assert.That(Convert("[a.b]\nk = 1\n")).Contains("\"a\":{\"b\":{\"k\":1}}");
+
+    /// <summary>Empty segments in the tolerant table parser do not create JSON properties.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyTableSegmentIsSkipped() =>
+        await Assert.That(Convert("[a..b]\nk = 1\n")).IsEqualTo("{\"a\":{\"b\":{\"k\":1}}}");
 
     /// <summary>Sequential table headers close the previous before opening the next.</summary>
     /// <returns>Async test.</returns>
@@ -104,6 +117,26 @@ public class TomlToJsonTests
         var json = Encoding.UTF8.GetString(sink.WrittenSpan);
         await Assert.That(json).Contains(IntegerProperty);
         await Assert.That(json).Contains("\"t\":{\"k\":2}");
+    }
+
+    /// <summary>A table still merges with its child after a streaming buffer refill.</summary>
+    /// <param name="cancellationToken">Test cancellation.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task ReadAsyncRetainsTablePathAcrossBufferRefills(CancellationToken cancellationToken)
+    {
+        const int commentLength = 32 * 1024;
+        var toml = $"[theme]\nname = 'custom'\n#{new string('x', commentLength)}\n[theme.features]\nsearch = true";
+        await using MemoryStream compressed = new();
+        await using (GZipStream gzip = new(compressed, CompressionLevel.Fastest, true))
+        {
+            await gzip.WriteAsync(Encoding.UTF8.GetBytes(toml), cancellationToken);
+        }
+
+        compressed.Position = 0;
+        await using GZipStream input = new(compressed, CompressionMode.Decompress);
+        var config = await new ZensicalConfigReader().ReadAsync(input, cancellationToken);
+        await Assert.That(config.ThemeName).IsEqualTo("custom");
     }
 
     /// <summary>Helper that converts <paramref name="toml"/> via the synchronous API and returns the JSON string.</summary>

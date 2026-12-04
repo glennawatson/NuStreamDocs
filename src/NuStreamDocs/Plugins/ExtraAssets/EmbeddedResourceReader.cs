@@ -14,22 +14,13 @@ internal static class EmbeddedResourceReader
     /// <param name="source">Embedded-resource source.</param>
     /// <returns>Resource bytes.</returns>
     /// <exception cref="InvalidOperationException">When the resource cannot be located on the assembly.</exception>
+    /// <exception cref="EndOfStreamException">The resource ends before its declared length.</exception>
     internal static byte[] Read(ExtraAssetSource source)
     {
         using var stream = source.Assembly!.GetManifestResourceStream(source.ResourceName!)
                            ?? throw new InvalidOperationException(BuildResourceNotFoundMessage(source));
         var buffer = new byte[stream.Length];
-        for (var read = 0; read < buffer.Length;)
-        {
-            var n = stream.Read(buffer, read, buffer.Length - read);
-            if (n is 0)
-            {
-                break;
-            }
-
-            read += n;
-        }
-
+        stream.ReadExactly(buffer);
         return buffer;
     }
 

@@ -23,38 +23,37 @@ internal static class MetadataCollector
     /// <summary>Builds a registry for <paramref name="inputRoot"/> using <paramref name="options"/>.</summary>
     /// <param name="inputRoot">Absolute docs root.</param>
     /// <param name="options">Metadata options.</param>
+    /// <param name="cancellationToken">Cancellation for the directory walk.</param>
     /// <returns>A populated registry; <see cref="MetadataRegistry.Empty"/> when no metadata files were found.</returns>
-    internal static MetadataRegistry Build(in DirectoryPath inputRoot, in MetadataOptions options)
+    internal static MetadataRegistry Build(in DirectoryPath inputRoot, in MetadataOptions options, CancellationToken cancellationToken)
     {
-        if (!Directory.Exists(inputRoot))
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!inputRoot.Exists())
         {
             return MetadataRegistry.Empty;
         }
 
         var (directoryFile, sidecarSuffix) = options;
-        var directoryStack = ReadDirectoryFiles(inputRoot, directoryFile);
+        var directoryStack = ReadDirectoryFiles(inputRoot, directoryFile, cancellationToken);
 
         Dictionary<string, byte[]> byPath = [with(StringComparer.OrdinalIgnoreCase)];
-        Walk(inputRoot, inputRoot, directoryStack, sidecarSuffix, byPath);
+        Walk(inputRoot, inputRoot, directoryStack, sidecarSuffix, byPath, cancellationToken);
         return byPath.Count is 0 ? MetadataRegistry.Empty : new(byPath);
     }
 
     /// <summary>Reads every <paramref name="directoryFile"/> beneath <paramref name="inputRoot"/> into a directory-path keyed dictionary.</summary>
     /// <param name="inputRoot">Absolute docs root.</param>
     /// <param name="directoryFile">Directory-metadata filename.</param>
+    /// <param name="cancellationToken">Cancellation for directory metadata reads.</param>
     /// <returns>Absolute directory path to file bytes.</returns>
-    private static Dictionary<string, byte[]> ReadDirectoryFiles(string inputRoot, string directoryFile)
+    private static Dictionary<string, byte[]> ReadDirectoryFiles(in DirectoryPath inputRoot, in PathSegment directoryFile, CancellationToken cancellationToken)
     {
         Dictionary<string, byte[]> result = [with(StringComparer.OrdinalIgnoreCase)];
-        foreach (var path in Directory.EnumerateFiles(inputRoot, directoryFile, SearchOption.AllDirectories))
+        foreach (var absolutePath in Directory.EnumerateFiles(inputRoot.Value, directoryFile.Value, SearchOption.AllDirectories))
         {
-            var dir = Path.GetDirectoryName(path);
-            if (string.IsNullOrEmpty(dir))
-            {
-                continue;
-            }
-
-            result[dir] = File.ReadAllBytes(path);
+            cancellationToken.ThrowIfCancellationRequested();
+            FilePath path = absolutePath;
+            result[path.Directory.Value] = File.ReadAllBytes(path.Value);
         }
 
         return result;
@@ -66,35 +65,39 @@ internal static class MetadataCollector
     /// <param name="directoryStack">Directory-metadata files keyed by absolute directory.</param>
     /// <param name="sidecarSuffix">Per-page sidecar suffix.</param>
     /// <param name="byPath">Accumulator keyed by forward-slash relative path.</param>
+    /// <param name="cancellationToken">Cancellation for directory traversal and sidecar reads.</param>
     private static void Walk(
-        string root,
-        string directory,
+        in DirectoryPath root,
+        in DirectoryPath directory,
         Dictionary<string, byte[]> directoryStack,
-        string sidecarSuffix,
-        Dictionary<string, byte[]> byPath)
+        ApiCompatString sidecarSuffix,
+        Dictionary<string, byte[]> byPath,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var inheritedChain = CollectInheritedChain(root, directory, directoryStack);
-        var files = Directory.GetFiles(directory, $"*{MarkdownExtension}", SearchOption.TopDirectoryOnly);
+        var files = Directory.GetFiles(directory.Value, $"*{MarkdownExtension}", SearchOption.TopDirectoryOnly);
         for (var i = 0; i < files.Length; i++)
         {
-            var file = files[i];
-            var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
-            var sidecarPath = file + sidecarSuffix;
-            var sidecarBytes = File.Exists(sidecarPath) ? File.ReadAllBytes(sidecarPath) : [];
+            cancellationToken.ThrowIfCancellationRequested();
+            FilePath file = files[i];
+            FilePath relative = Path.GetRelativePath(root.Value, file.Value).Replace('\\', '/');
+            FilePath sidecarPath = file.Value + sidecarSuffix.Value;
+            var sidecarBytes = sidecarPath.Exists() ? File.ReadAllBytes(sidecarPath.Value) : [];
 
-            var merged = MergeChain(inheritedChain, sidecarBytes);
+            var merged = MergeChain(inheritedChain, sidecarBytes, cancellationToken);
             if (merged.Length is 0)
             {
                 continue;
             }
 
-            byPath[relative] = merged;
+            byPath[relative.Value] = merged;
         }
 
-        var subdirectories = Directory.GetDirectories(directory);
+        var subdirectories = Directory.GetDirectories(directory.Value);
         for (var i = 0; i < subdirectories.Length; i++)
         {
-            Walk(root, subdirectories[i], directoryStack, sidecarSuffix, byPath);
+            Walk(root, subdirectories[i], directoryStack, sidecarSuffix, byPath, cancellationToken);
         }
     }
 
@@ -104,26 +107,26 @@ internal static class MetadataCollector
     /// <param name="directoryStack">All directory-metadata files.</param>
     /// <returns>Bytes per ancestor in inheritance order; closer ancestors win.</returns>
     private static byte[][] CollectInheritedChain(
-        string root,
-        string directory,
+        in DirectoryPath root,
+        in DirectoryPath directory,
         Dictionary<string, byte[]> directoryStack)
     {
         List<byte[]> chain = [with(InitialAncestorCapacity)];
         var cursor = directory;
         while (true)
         {
-            if (directoryStack.TryGetValue(cursor, out var bytes))
+            if (directoryStack.TryGetValue(cursor.Value, out var bytes))
             {
                 chain.Add(bytes);
             }
 
-            if (string.Equals(cursor, root, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(cursor.Value, root.Value, StringComparison.OrdinalIgnoreCase))
             {
                 break;
             }
 
-            var parent = Path.GetDirectoryName(cursor);
-            if (string.IsNullOrEmpty(parent))
+            var parent = cursor.Parent;
+            if (parent.IsEmpty)
             {
                 break;
             }
@@ -138,8 +141,9 @@ internal static class MetadataCollector
     /// <summary>Merges <paramref name="chain"/> and <paramref name="sidecar"/> into a deduplicated YAML body; closer-to-page sources win.</summary>
     /// <param name="chain">Ancestor-first chain of directory-metadata bytes.</param>
     /// <param name="sidecar">Sidecar bytes; may be empty.</param>
+    /// <param name="cancellationToken">Cancellation for merging inheritance sources.</param>
     /// <returns>Merged YAML body bytes without surrounding <c>---</c>; empty when nothing to inject.</returns>
-    private static byte[] MergeChain(byte[][] chain, byte[] sidecar)
+    private static byte[] MergeChain(byte[][] chain, byte[] sidecar, CancellationToken cancellationToken)
     {
         if (chain.Length is 0 && sidecar.Length is 0)
         {
@@ -155,12 +159,12 @@ internal static class MetadataCollector
         // lowest. First-write-wins keeps the highest-priority value.
         if (sidecar.Length > 0)
         {
-            AppendFreshKeys(sidecar, seen, seenLookup, sink);
+            AppendFreshKeys(sidecar, seen, seenLookup, sink, cancellationToken);
         }
 
         for (var i = chain.Length - 1; i >= 0; i--)
         {
-            AppendFreshKeys(chain[i], seen, seenLookup, sink);
+            AppendFreshKeys(chain[i], seen, seenLookup, sink, cancellationToken);
         }
 
         return sink.WrittenCount is 0 ? [] : [.. sink.WrittenSpan];
@@ -171,15 +175,18 @@ internal static class MetadataCollector
     /// <param name="seen">Set of keys already written; updated in place.</param>
     /// <param name="seenLookup">Span-keyed alternate lookup over <paramref name="seen"/>.</param>
     /// <param name="sink">Output sink.</param>
+    /// <param name="cancellationToken">Cancellation for reading the source YAML.</param>
     private static void AppendFreshKeys(
         ReadOnlySpan<byte> source,
         HashSet<byte[]> seen,
         in HashSet<byte[]>.AlternateLookup<ReadOnlySpan<byte>> seenLookup,
-        ArrayBufferWriter<byte> sink)
+        ArrayBufferWriter<byte> sink,
+        CancellationToken cancellationToken)
     {
         var cursor = 0;
         while (cursor < source.Length)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var lineStart = cursor;
             var lineEnd = Utf8LineSpan.LfLineEnd(source, cursor);
             var line = source[lineStart..lineEnd];
@@ -200,6 +207,12 @@ internal static class MetadataCollector
             _ = seen.Add(key.ToArray());
             var valueEnd = YamlByteScanner.AdvancePastValue(source, lineEnd);
             var block = source[lineStart..valueEnd];
+            if (sink.WrittenSpan is [.., not (byte)'\n'])
+            {
+                // Separate keys when the preceding metadata file ends without a newline.
+                sink.Write("\n"u8);
+            }
+
             sink.Write(block);
             cursor = valueEnd;
         }

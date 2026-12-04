@@ -6,6 +6,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Images;
 
@@ -491,10 +492,10 @@ public static class ImageHeaderReader
 
     /// <summary>Checks whether <paramref name="b"/> separates SVG <c>viewBox</c> numbers.</summary>
     /// <param name="b">Candidate byte.</param>
-    /// <returns><c>true</c> for space, tab, or comma.</returns>
+    /// <returns><c>true</c> for XML whitespace or a comma.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool IsViewBoxSeparator(byte b) =>
-        b is (byte)' ' or (byte)'\t' or (byte)',';
+        b == (byte)',' || AsciiByteHelpers.IsAsciiWhitespace(b);
 
     /// <summary>Finds a standalone <c>name="value"</c> or <c>name='value'</c> attribute on an SVG tag (skipping hyphenated prefixes like <c>stroke-width</c>).</summary>
     /// <param name="attrs">Tag bytes.</param>
@@ -526,7 +527,7 @@ public static class ImageHeaderReader
         return false;
     }
 
-    /// <summary>Reads <c>="value"</c> or <c>='value'</c> starting immediately past an attribute name.</summary>
+    /// <summary>Reads a quoted attribute value, allowing XML whitespace around <c>=</c>.</summary>
     /// <param name="attrs">Tag bytes.</param>
     /// <param name="afterName">Offset past attribute name.</param>
     /// <param name="value">Quoted value slice.</param>
@@ -534,18 +535,25 @@ public static class ImageHeaderReader
     private static bool TryReadAfterAttrName(ReadOnlySpan<byte> attrs, int afterName, out ReadOnlySpan<byte> value)
     {
         value = default;
-        if (afterName + Int16ByteWidth >= attrs.Length || attrs[afterName] != (byte)'=')
+        var equals = AsciiByteHelpers.SkipWhitespace(attrs, afterName);
+        if (equals + 1 >= attrs.Length || attrs[equals] != (byte)'=')
         {
             return false;
         }
 
-        var quote = attrs[afterName + 1];
+        var quoteAt = AsciiByteHelpers.SkipWhitespace(attrs, equals + 1);
+        if (quoteAt >= attrs.Length)
+        {
+            return false;
+        }
+
+        var quote = attrs[quoteAt];
         if (quote is not ((byte)'"' or (byte)'\''))
         {
             return false;
         }
 
-        var valStart = afterName + Int16ByteWidth;
+        var valStart = quoteAt + 1;
         var closeRel = attrs[valStart..].IndexOf(quote);
         if (closeRel < 0)
         {

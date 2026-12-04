@@ -5,12 +5,34 @@
 using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text;
+using CsCheck;
 
 namespace NuStreamDocs.Optimize.Tests;
 
 /// <summary>Behavior tests for <c>HtmlMinifier</c>.</summary>
 public class HtmlMinifierTests
 {
+    /// <summary>Quoted attributes and retained comments are preserved byte-for-byte despite internal angle brackets.</summary>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task GeneratedMarkup_PreservesQuotedAttributesAndOptionalComments()
+    {
+        const int Samples = 72;
+        var words = Gen.String[Gen.Char['a', 'z'], 1, 16];
+        await Gen.Select(words, Gen.Bool, Gen.Bool).SampleAsync(
+            static async (word, useSingleQuotes, keepComment) =>
+            {
+                var quote = useSingleQuotes ? '\'' : '"';
+                var attributes = $" title={quote}{word}>  café  <guide>{quote}";
+                var comment = $"<!-- {word}>  do not rewrite  -->";
+                var input = $"<p><span{attributes}>A   B</span>{comment}<strong>C</strong></p>";
+                var expected = $"<p><span{attributes}>A B</span>{(keepComment ? comment : string.Empty)}<strong>C</strong></p>";
+                var options = new HtmlMinifyOptions(!keepComment, true);
+                await Assert.That(Minify(input, options)).IsEqualTo(expected);
+            },
+            iter: Samples);
+    }
+
     /// <summary>Inter-tag whitespace runs collapse to a single space (or vanish entirely between tags).</summary>
     /// <returns>Async test.</returns>
     [Test]

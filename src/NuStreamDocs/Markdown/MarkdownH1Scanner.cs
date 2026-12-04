@@ -26,7 +26,7 @@ public static class MarkdownH1Scanner
     {
         var cursor = YamlByteScanner.TryFindFrontmatter(source, out _, out var afterCloser)
             ? afterCloser
-            : 0;
+            : Utf8Bom.LengthOf(source);
 
         ReadOnlySpan<byte> fenceMarker = default;
         ReadOnlySpan<byte> previousLine = default;
@@ -173,26 +173,8 @@ public static class MarkdownH1Scanner
     /// <summary>Returns true when <paramref name="line"/> is a Setext H1 underline (<c>=</c> bytes only, optional trailing whitespace).</summary>
     /// <param name="line">Line bytes with leading indent already stripped.</param>
     /// <returns>True for a Setext H1 underline.</returns>
-    private static bool IsSetextH1Underline(ReadOnlySpan<byte> line)
-    {
-        if (line.IsEmpty || line[0] is not (byte)'=')
-        {
-            return false;
-        }
-
-        for (var i = 0; i < line.Length; i++)
-        {
-            switch (line[i])
-            {
-                case (byte)'=' or (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n':
-                    continue;
-                default:
-                    return false;
-            }
-        }
-
-        return true;
-    }
+    private static bool IsSetextH1Underline(ReadOnlySpan<byte> line) =>
+        line is [(byte)'=', ..] && YamlByteScanner.TrimWhitespace(line).IndexOfAnyExcept((byte)'=') < 0;
 
     /// <summary>Returns true when <paramref name="line"/> opens a fenced code block, emitting the marker run for matching the closer.</summary>
     /// <param name="line">Line bytes with leading indent already stripped.</param>
@@ -212,13 +194,8 @@ public static class MarkdownH1Scanner
             return false;
         }
 
-        var run = 0;
-        while (run < line.Length && line[run] == ch)
-        {
-            run++;
-        }
-
-        if (run < MinFenceRun)
+        var run = AsciiByteHelpers.RunLength(line, 0, ch);
+        if (run < MinFenceRun || (ch is (byte)'`' && line[run..].Contains(ch)))
         {
             return false;
         }
@@ -229,22 +206,16 @@ public static class MarkdownH1Scanner
 
     /// <summary>Returns true when <paramref name="line"/> closes the active fence — same character and length ≥ the opener.</summary>
     /// <param name="line">Line bytes with leading indent already stripped.</param>
-    /// <param name="opener">Marker bytes from the matching open fence.</param>
+    /// <param name="opener">Nonempty marker bytes from the matching open fence.</param>
     /// <returns>True when this line is a closing fence.</returns>
     private static bool IsFenceLine(ReadOnlySpan<byte> line, ReadOnlySpan<byte> opener)
     {
-        if (opener.IsEmpty || line.Length < opener.Length)
+        if (line.Length < opener.Length)
         {
             return false;
         }
 
-        var ch = opener[0];
-        var run = 0;
-        while (run < line.Length && line[run] == ch)
-        {
-            run++;
-        }
-
+        var run = AsciiByteHelpers.RunLength(line, 0, opener[0]);
         if (run < opener.Length)
         {
             return false;

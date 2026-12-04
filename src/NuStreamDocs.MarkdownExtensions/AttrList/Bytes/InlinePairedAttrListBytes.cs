@@ -2,7 +2,6 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Buffers;
 using System.Runtime.CompilerServices;
 
 namespace NuStreamDocs.MarkdownExtensions.AttrList.Bytes;
@@ -15,8 +14,8 @@ internal static class InlinePairedAttrListBytes
     /// <param name="sink">UTF-8 sink.</param>
     /// <returns>True when at least one element was rewritten.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool RewriteInto(ReadOnlySpan<byte> html, IBufferWriter<byte> sink) =>
-        AttrListRewriteLoop.RewriteInto<Strategy>(html, sink);
+    internal static bool RewriteInto(scoped ReadOnlySpan<byte> html, ref AttrListStageOutput sink) =>
+        AttrListRewriteLoop.RewriteInto<Strategy>(html, ref sink);
 
     /// <summary>Static dispatch strategy for the shared scan loop.</summary>
     private readonly record struct Strategy : IAttrListRewriteStrategy<Strategy>
@@ -24,11 +23,11 @@ internal static class InlinePairedAttrListBytes
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool TryRewriteAt(
-            ReadOnlySpan<byte> html,
+            scoped ReadOnlySpan<byte> html,
             int lt,
-            IBufferWriter<byte> sink,
+            ref AttrListStageOutput sink,
             ref int lastEmit,
             out int advanceTo) =>
-            AttrListElementRewriter.TryRewriteInlinePaired(html, lt, sink, ref lastEmit, out advanceTo);
+            AttrListElementRewriter.TryRewriteInlinePaired(html, lt, ref sink, ref lastEmit, out advanceTo);
     }
 }

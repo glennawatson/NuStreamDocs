@@ -49,6 +49,52 @@ public class BlogIndexEmitterCoverageTests
         await Assert.That(page).DoesNotContain("<h3");
     }
 
+    /// <summary>Empty listings show the index placeholder but do not fabricate archive cards.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyListings()
+    {
+        var writer = BlogIndexEmitter.CreateIndexWriter();
+        BlogIndexEmitter.WriteIndex(writer, "Journal"u8, [], []);
+        await Assert.That(Encoding.UTF8.GetString(writer.WrittenSpan)).Contains("_No posts yet._");
+
+        writer.ResetWrittenCount();
+        BlogIndexEmitter.WriteTagArchive(writer, [.. "release"u8], [], []);
+        var archive = Encoding.UTF8.GetString(writer.WrittenSpan);
+        await Assert.That(archive).Contains("Posts tagged \"release\"");
+        await Assert.That(archive).DoesNotContain("<article");
+    }
+
+    /// <summary>Titles and tag names are required before an emitter starts writing.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task RejectsEmptyTitleAndTag()
+    {
+        var writer = BlogIndexEmitter.CreateIndexWriter();
+        var titleError = await Assert.That(() => BlogIndexEmitter.WriteIndex(writer, [], [], [])).Throws<ArgumentException>();
+        var tagError = await Assert.That(() => BlogIndexEmitter.WriteTagArchive(writer, [], [], [])).Throws<ArgumentException>();
+        await Assert.That(titleError!.ParamName).IsEqualTo("title");
+        await Assert.That(tagError!.ParamName).IsEqualTo("tag");
+        await Assert.That(writer.WrittenCount).IsEqualTo(0);
+    }
+
+    /// <summary>Renders text safely, leaves absent optional values out, and formats the full supported date range.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task RendersOptionalFieldsAndExtremeDates()
+    {
+        var writer = BlogIndexEmitter.CreateIndexWriter();
+        var oldest = CreatePost() with { Published = DateOnly.MinValue, Lead = [.. "<notes>"u8] };
+        var newest = CreatePost() with { Published = DateOnly.MaxValue, Lead = null!, Author = null!, Description = null!, Tags = null! };
+        BlogIndexEmitter.WriteIndex(writer, "Entries"u8, [oldest, newest], []);
+        var output = Encoding.UTF8.GetString(writer.WrittenSpan);
+
+        await Assert.That(output).Contains("datetime=\"0001-01-01\"");
+        await Assert.That(output).Contains("datetime=\"9999-12-31\"");
+        await Assert.That(output).Contains("&lt;notes&gt;");
+        await Assert.That(output).DoesNotContain("md-post__description");
+    }
+
     /// <summary>Creates a minimal post for the listing tests.</summary>
     /// <returns>The post.</returns>
     private static BlogPost CreatePost() => new(

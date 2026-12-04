@@ -19,6 +19,9 @@ namespace NuStreamDocs.Blog;
 [System.Diagnostics.DebuggerDisplay("WyamBlogPlugin: {Name}")]
 public sealed class WyamBlogPlugin(WyamBlogOptions options, ILogger logger) : IBuildDiscoverPlugin, ISyntheticNavProvider
 {
+    /// <summary>File stem for a tag archive whose label contains no slug characters.</summary>
+    private static readonly byte[] ArchiveFallbackSlug = [.. "tag"u8];
+
     /// <summary>Configured options.</summary>
     private readonly WyamBlogOptions _options = ValidateOptions(options);
 
@@ -56,10 +59,11 @@ public sealed class WyamBlogPlugin(WyamBlogOptions options, ILogger logger) : IB
                 _options.IndexTitle,
                 _options.NavOrder,
                 false);
-        _navEntries = [indexEntry];
+        SyntheticNavEntry[] sectionEntries = [indexEntry];
+        _navEntries = sectionEntries;
 
         var postsRoot = context.InputRoot / _options.PostsSubdirectory;
-        var postEntries = await BlogContentGenerator.GenerateAsync(
+        _navEntries = await BlogContentGenerator.GenerateAsync(
             _logger,
             new(
                 postsRoot,
@@ -68,11 +72,10 @@ public sealed class WyamBlogPlugin(WyamBlogOptions options, ILogger logger) : IB
                 _options.IndexTitle,
                 _options.EmitTagArchives,
                 postsRoot / "tags",
-                [.. "tag"u8]),
+                ArchiveFallbackSlug),
             context.SyntheticPages,
+            sectionEntries,
             cancellationToken).ConfigureAwait(false);
-
-        _navEntries = [indexEntry, .. postEntries];
     }
 
     /// <summary>Validates and returns <paramref name="opts"/>.</summary>

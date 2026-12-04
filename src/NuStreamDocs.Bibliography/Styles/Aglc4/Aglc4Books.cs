@@ -14,11 +14,12 @@ internal static class Aglc4Books
     /// <summary>Writes the citation per AGLC4 book rules directly to <paramref name="writer"/>.</summary>
     /// <param name="entry">Resolved entry.</param>
     /// <param name="writer">UTF-8 sink.</param>
-    internal static void Write(CitationEntry entry, IBufferWriter<byte> writer)
+    /// <param name="invertFirstAuthor">Whether to invert a personal name in the first author position.</param>
+    internal static void Write(CitationEntry entry, IBufferWriter<byte> writer, bool invertFirstAuthor)
     {
         if (entry.Authors.Length > 0)
         {
-            Aglc4Writer.WriteAuthors(entry.Authors, writer);
+            Aglc4Writer.WriteAuthors(entry.Authors, writer, invertFirstAuthor);
             Aglc4Writer.WriteBytes(", "u8, writer);
         }
 

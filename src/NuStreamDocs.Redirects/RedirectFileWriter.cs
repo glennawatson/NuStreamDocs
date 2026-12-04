@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Redirects;
 
@@ -39,13 +40,13 @@ public static class RedirectFileWriter
     {
         writer.Write(
             "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"robots\" content=\"noindex\">\n<meta http-equiv=\"refresh\" content=\"0; url="u8);
-        writer.Write(to);
+        XmlEntityEscaper.WriteEscaped(writer, to, XmlEntityEscaper.Mode.HtmlAttribute);
         writer.Write("\">\n<link rel=\"canonical\" href=\""u8);
-        writer.Write(to);
+        XmlEntityEscaper.WriteEscaped(writer, to, XmlEntityEscaper.Mode.HtmlAttribute);
         writer.Write("\">\n<title>Redirecting…</title>\n</head>\n<body>\n<p>This page has moved to <a href=\""u8);
-        writer.Write(to);
+        XmlEntityEscaper.WriteEscaped(writer, to, XmlEntityEscaper.Mode.HtmlAttribute);
         writer.Write("\">"u8);
-        writer.Write(to);
+        XmlEntityEscaper.WriteEscaped(writer, to, XmlEntityEscaper.Mode.Xml);
         writer.Write("</a>.</p>\n</body>\n</html>\n"u8);
     }
 }

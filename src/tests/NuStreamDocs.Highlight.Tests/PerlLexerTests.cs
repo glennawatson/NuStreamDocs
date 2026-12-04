@@ -96,6 +96,25 @@ public class PerlLexerTests
         await Assert.That(html.Contains("<span class=\"s2\">&lt;&lt;EOF</span>", StringComparison.Ordinal)).IsTrue();
     }
 
+    /// <summary>Complete paired delimiters, escapes, and indented heredocs stay within one token.</summary>
+    /// <param name="source">Perl expression to tokenize.</param>
+    /// <param name="text">Expected first token.</param>
+    /// <param name="tokenClass">Expected classification.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("s{a{b}}{c}gr;", "s{a{b}}{c}gr", TokenClass.StringDouble)]
+    [Arguments("q<left\\>right>;", "q<left\\>right>", TokenClass.StringDouble)]
+    [Arguments("y[abc][xyz];", "y[abc][xyz]", TokenClass.StringDouble)]
+    [Arguments("<<~'TAG';", "<<~'TAG'", TokenClass.StringDouble)]
+    [Arguments("<<\"TAG\";", "<<\"TAG\"", TokenClass.StringDouble)]
+    [Arguments("${name};", "${name}", TokenClass.Name)]
+    [Arguments("=pod\nDocumentation\n=cut", "=pod\nDocumentation\n=cut", TokenClass.CommentMulti)]
+    [Arguments("s{from}", "s", TokenClass.Name)]
+    [Arguments("s{from}/to/", "s", TokenClass.Name)]
+    [Arguments("q{unfinished", "q", TokenClass.Name)]
+    public async Task ClassifiesCompleteAndTruncatedQuoteForms(string source, string text, TokenClass tokenClass) =>
+        await Assert.That(PerlLexer.Instance.FirstToken(source)).IsEqualTo((text, tokenClass));
+
     /// <summary>Perl classifies <c>#</c> line comments and word operators (<c>eq</c>, <c>ne</c>).</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

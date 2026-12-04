@@ -2,6 +2,8 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Text;
+
 namespace NuStreamDocs.Fonts.Tests;
 
 /// <summary>Coverage for <see cref="UnicodeRangeMatcher"/>.</summary>
@@ -59,5 +61,36 @@ public class UnicodeRangeMatcherTests
         await Assert.That(UnicodeRangeMatcher.Overlaps("not a range"u8, ascii)).IsFalse();
         await Assert.That(UnicodeRangeMatcher.Overlaps([], ascii)).IsFalse();
         await Assert.That(UnicodeRangeMatcher.Overlaps("U+04ZZ"u8, ascii)).IsFalse();
+    }
+
+    /// <summary>Malformed bytes and supplemental Unicode characters do not hide later BMP characters.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task MarksBmpTextAfterMalformedUtf8AndEmoji()
+    {
+        var withoutBmp = UnicodeRangeMatcher.NewSeenBlocks();
+        UnicodeRangeMatcher.MarkSeen([0xFF, .. "😀"u8, 0xC2], withoutBmp);
+        await Assert.That(UnicodeRangeMatcher.Overlaps("U+1F600,U+0400"u8, withoutBmp)).IsFalse();
+
+        UnicodeRangeMatcher.MarkSeen([0xFF, .. "😀Ж"u8, 0xC2], withoutBmp);
+        await Assert.That(UnicodeRangeMatcher.Overlaps("u+0400-04ff"u8, withoutBmp)).IsTrue();
+    }
+
+    /// <summary>Invalid list parts are skipped and do not interfere with later entries.</summary>
+    /// <param name="range">A CSS range list.</param>
+    /// <param name="overlaps">Whether the expected entry covers ASCII.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("U+-0123", false)]
+    [Arguments("U+0200-", false)]
+    [Arguments("U+10000-10FFFE", false)]
+    [Arguments("U+0080-0040", false)]
+    [Arguments("U-0041, u+ab,", true)]
+    [Arguments("U+_0,U+000a,U+4321", true)]
+    [Arguments("U+0/3,U+00@,U+00G,U+00g", false)]
+    public async Task AppliesUnicodeRangeBoundaries(string range, bool overlaps)
+    {
+        var actual = UnicodeRangeMatcher.Overlaps(Encoding.UTF8.GetBytes(range), UnicodeRangeMatcher.NewSeenBlocks());
+        await Assert.That(actual).IsEqualTo(overlaps);
     }
 }

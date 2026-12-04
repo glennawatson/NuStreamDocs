@@ -29,6 +29,16 @@ public class BlogPagesFileEmitterTests
         await Assert.That(rendered).IsEqualTo(Expected);
     }
 
+    /// <summary>The list preserves Unicode file names, handles either separator, and skips absent names.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task MatchesUnicodeFileNamesAcrossPathSeparators()
+    {
+        BlogPost post = new("folder/桜.md", [], [], [], [], [], [], default, [], []);
+        var bytes = BlogPagesFileEmitter.Render([post, post with { RelativePath = "folder\\次.md" }, post with { RelativePath = default }]);
+        await Assert.That(Encoding.UTF8.GetString(bytes)).IsEqualTo("nav:\n  - index.md\n  - 桜.md\n  - 次.md\n");
+    }
+
     /// <summary>Disposable scratch directory.</summary>
     private sealed class ScratchDir : IDisposable
     {

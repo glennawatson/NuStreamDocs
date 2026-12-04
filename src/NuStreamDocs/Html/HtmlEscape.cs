@@ -25,6 +25,15 @@ public static class HtmlEscape
     private static readonly SearchValues<char> EscapeChars =
         SearchValues.Create("&<>\"");
 
+    /// <summary>Gets the escaped ampersand bytes.</summary>
+    private static ReadOnlySpan<byte> AmpersandEntity => "&amp;"u8;
+
+    /// <summary>Gets the escaped quotation mark bytes.</summary>
+    private static ReadOnlySpan<byte> QuoteEntity => "&quot;"u8;
+
+    /// <summary>Gets the escaped opening angle bracket bytes.</summary>
+    private static ReadOnlySpan<byte> LessThanEntity => "&lt;"u8;
+
     /// <summary>
     /// Writes <paramref name="source"/> to <paramref name="writer"/>, replacing <c>&amp;</c>,
     /// <c>&lt;</c>, <c>&gt;</c>, and <c>&quot;</c> with their named HTML entities. Pre-formed entity
@@ -39,45 +48,15 @@ public static class HtmlEscape
             return;
         }
 
-        // Hint the writer to fit at least the source bytes verbatim — the
-        // common case (no escapable bytes) writes exactly source.Length and
-        // a writer pre-sized by the caller skips the grow entirely. The
-        // previous worst-case 6× hint forced a multi-hundred-KB upfront
-        // allocation on every clean page. The per-byte WriteEntity loop
-        // grows the buffer further on the heavy path naturally.
-        _ = writer.GetSpan(source.Length);
-
-        var cursor = source;
-        while (!cursor.IsEmpty)
+        // When this run is larger than the whole buffer, reserving only
+        // the input size can force several copies while expanding entities.
+        if (writer is ArrayBufferWriter<byte> buffer && source.Length > buffer.Capacity)
         {
-            var idx = cursor.IndexOfAny(EscapeBytes);
-            switch (idx)
-            {
-                case < 0:
-                    {
-                        CopyTo(cursor, writer);
-                        return;
-                    }
-
-                case > 0:
-                    {
-                        CopyTo(cursor[..idx], writer);
-                        break;
-                    }
-            }
-
-            // Pass through pre-formed HTML entity references (`&#dddd;`, `&#xhhhh;`, `&name;`)
-            // verbatim — re-escaping them would emit literal `&amp;#x2714;` in output.
-            if (cursor[idx] is (byte)'&' && IsEntityReference(cursor[idx..], out var entityLen))
-            {
-                CopyTo(cursor.Slice(idx, entityLen), writer);
-                cursor = cursor[(idx + entityLen)..];
-                continue;
-            }
-
-            WriteEntity(cursor[idx], writer);
-            cursor = cursor[(idx + 1)..];
+            EscapeLargeText(source, buffer, Array.MaxLength - buffer.WrittenCount);
+            return;
         }
+
+        EscapeTextStreaming(source, writer);
     }
 
     /// <summary>
@@ -148,7 +127,7 @@ public static class HtmlEscape
                     }
             }
 
-            CopyTo(cursor[idx] is (byte)'&' ? "&amp;"u8 : "&quot;"u8, writer);
+            CopyTo(cursor[idx] is (byte)'&' ? AmpersandEntity : QuoteEntity, writer);
             cursor = cursor[(idx + 1)..];
         }
     }
@@ -160,7 +139,7 @@ public static class HtmlEscape
     /// </summary>
     /// <param name="source">UTF-8 input span.</param>
     /// <param name="writer">UTF-8 sink.</param>
-    internal static void EscapeCode(ReadOnlySpan<byte> source, IBufferWriter<byte> writer)
+    public static void EscapeCode(ReadOnlySpan<byte> source, IBufferWriter<byte> writer)
     {
         var cursor = source;
         while (!cursor.IsEmpty)
@@ -180,6 +159,146 @@ public static class HtmlEscape
             WriteEntity(cursor[idx], writer);
             cursor = cursor[(idx + 1)..];
         }
+    }
+
+    /// <summary>Writes escaped text in a single reservation when it fits the capacity limit.</summary>
+    /// <param name="source">UTF-8 input span.</param>
+    /// <param name="writer">Contiguous UTF-8 sink.</param>
+    /// <param name="capacityLimit">Maximum number of additional bytes that can fit in the sink.</param>
+    internal static void EscapeLargeText(ReadOnlySpan<byte> source, ArrayBufferWriter<byte> writer, int capacityLimit)
+    {
+        var length = GetEscapedTextLength(source);
+        if (length > capacityLimit)
+        {
+            EscapeTextStreaming(source, writer);
+            return;
+        }
+
+        if (length == source.Length)
+        {
+            CopyTo(source, writer);
+            return;
+        }
+
+        var destination = writer.GetSpan((int)length);
+        var cursor = source;
+        while (!cursor.IsEmpty)
+        {
+            var candidate = cursor.IndexOfAny(EscapeBytes);
+            if (candidate < 0)
+            {
+                cursor.CopyTo(destination);
+                break;
+            }
+
+            cursor[..candidate].CopyTo(destination);
+            cursor = cursor[candidate..];
+            var entity = GetEscapedTextEntity(cursor, out var consumed);
+            entity.CopyTo(destination[candidate..]);
+            destination = destination[(candidate + entity.Length)..];
+            cursor = cursor[consumed..];
+        }
+
+        writer.Advance((int)length);
+    }
+
+    /// <summary>Escapes text without requiring a contiguous reservation for the whole result.</summary>
+    /// <param name="source">UTF-8 input span.</param>
+    /// <param name="writer">UTF-8 sink.</param>
+    private static void EscapeTextStreaming(ReadOnlySpan<byte> source, IBufferWriter<byte> writer)
+    {
+        _ = writer.GetSpan(source.Length);
+        var cursor = source;
+        while (!cursor.IsEmpty)
+        {
+            var idx = cursor.IndexOfAny(EscapeBytes);
+            switch (idx)
+            {
+                case < 0:
+                    {
+                        CopyTo(cursor, writer);
+                        return;
+                    }
+
+                case > 0:
+                    {
+                        CopyTo(cursor[..idx], writer);
+                        break;
+                    }
+            }
+
+            CopyTo(GetEscapedTextEntity(cursor[idx..], out var consumed), writer);
+            cursor = cursor[(idx + consumed)..];
+        }
+    }
+
+    /// <summary>Counts the output bytes after preserving existing HTML entities.</summary>
+    /// <param name="source">UTF-8 input span.</param>
+    /// <returns>Escaped byte count.</returns>
+    private static long GetEscapedTextLength(ReadOnlySpan<byte> source)
+    {
+        var first = source.IndexOfAny(EscapeBytes);
+        if (first < 0)
+        {
+            return source.Length;
+        }
+
+        var cursor = source[first..];
+        var angleCount = (long)cursor.Count((byte)'<') + cursor.Count((byte)'>');
+        var angleBytes = angleCount * (LessThanEntity.Length - 1);
+        var quoteBytes = (long)cursor.Count((byte)'"') * (QuoteEntity.Length - 1);
+        var byteCount = source.Length + angleBytes + quoteBytes;
+        while (!cursor.IsEmpty)
+        {
+            var ampersand = cursor.IndexOf((byte)'&');
+            if (ampersand < 0)
+            {
+                break;
+            }
+
+            cursor = cursor[ampersand..];
+
+            // Only the last ampersand in a run can start an existing entity.
+            if (cursor.StartsWith("&&"u8))
+            {
+                var runLength = cursor.IndexOfAnyExcept((byte)'&');
+                if (runLength < 0)
+                {
+                    return byteCount + ((long)cursor.Length * (AmpersandEntity.Length - 1));
+                }
+
+                var unpaired = runLength - 1;
+                byteCount += (long)unpaired * (AmpersandEntity.Length - 1);
+                cursor = cursor[unpaired..];
+            }
+
+            if (IsEntityReference(cursor, out var entityLength))
+            {
+                cursor = cursor[entityLength..];
+                continue;
+            }
+
+            byteCount += AmpersandEntity.Length - 1;
+            cursor = cursor[1..];
+        }
+
+        return byteCount;
+    }
+
+    /// <summary>Returns a recognized entity unchanged or the escaped form of its first byte.</summary>
+    /// <param name="cursor">Source beginning at a byte in the escape set.</param>
+    /// <param name="consumed">Number of input bytes used.</param>
+    /// <returns>Entity bytes to write.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ReadOnlySpan<byte> GetEscapedTextEntity(ReadOnlySpan<byte> cursor, out int consumed)
+    {
+        if (cursor[0] is (byte)'&' && IsEntityReference(cursor, out consumed))
+        {
+            return cursor[..consumed];
+        }
+
+        consumed = 1;
+        return GetEntity(cursor[0]);
     }
 
     /// <summary>Encodes a non-empty run of UTF-16 chars into <paramref name="writer"/> as UTF-8 with no intermediate buffer.</summary>
@@ -209,27 +328,20 @@ public static class HtmlEscape
     /// <param name="ch">One of <c>&amp;</c>, <c>&lt;</c>, <c>&gt;</c>, <c>&quot;</c>.</param>
     /// <param name="writer">UTF-8 sink.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void WriteEntity(byte ch, IBufferWriter<byte> writer)
-    {
-        var entity = ch switch
+    private static void WriteEntity(byte ch, IBufferWriter<byte> writer) => CopyTo(GetEntity(ch), writer);
+
+    /// <summary>Returns the replacement for a byte found in an escape set.</summary>
+    /// <param name="ch">One of <c>&amp;</c>, <c>&lt;</c>, <c>&gt;</c>, <c>&quot;</c>.</param>
+    /// <returns>The HTML entity bytes.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ReadOnlySpan<byte> GetEntity(byte ch) =>
+        ch switch
         {
-            (byte)'&' => "&amp;"u8,
-            (byte)'<' => "&lt;"u8,
+            (byte)'&' => AmpersandEntity,
+            (byte)'<' => LessThanEntity,
             (byte)'>' => "&gt;"u8,
-            (byte)'"' => "&quot;"u8,
-            _ => default
+            _ => QuoteEntity,
         };
-
-        if (entity.IsEmpty)
-        {
-            var dst = writer.GetSpan(1);
-            dst[0] = ch;
-            writer.Advance(1);
-            return;
-        }
-
-        CopyTo(entity, writer);
-    }
 
     /// <summary>Returns true when <paramref name="cursor"/> begins with a well-formed HTML entity reference.</summary>
     /// <param name="cursor">UTF-8 span starting at the candidate <c>&amp;</c>.</param>
@@ -238,7 +350,7 @@ public static class HtmlEscape
     private static bool IsEntityReference(ReadOnlySpan<byte> cursor, out int length)
     {
         length = 0;
-        if (cursor.Length < 3 || cursor[0] is not (byte)'&')
+        if (cursor.Length < 3)
         {
             return false;
         }
@@ -256,12 +368,12 @@ public static class HtmlEscape
     }
 
     /// <summary>Scans the body of <c>&amp;#dddd</c> / <c>&amp;#xhhhh</c> and returns the end offset (position of the expected <c>;</c>) or -1 on no match.</summary>
-    /// <param name="cursor">Span starting at <c>&amp;</c>; <c>cursor[1]</c> is already <c>#</c>.</param>
+    /// <param name="cursor">Candidate starting with <c>&amp;#</c> and at least one more byte.</param>
     /// <returns>End offset, or -1.</returns>
     private static int ScanNumericEntityBody(ReadOnlySpan<byte> cursor)
     {
         var i = 2;
-        var hex = i < cursor.Length && cursor[i] is (byte)'x' or (byte)'X';
+        var hex = cursor[i] is (byte)'x' or (byte)'X';
         if (hex)
         {
             i++;

@@ -44,19 +44,24 @@ public static class MarkdownCodeScanner
             return false;
         }
 
-        var p = Utf8LineSpan.LfLineEnd(source, offset);
+        var markerByte = marker[0];
+        var openLength = marker.Length + AsciiByteHelpers.RunLength(source, offset + marker.Length, markerByte);
+        var p = Utf8LineSpan.LfLineEnd(source, offset + openLength);
+        if (markerByte is (byte)'`' && source[(offset + openLength)..p].Contains(markerByte))
+        {
+            return false;
+        }
+
         while (p < source.Length)
         {
-            if (AtLineStart(source, p)
-                && p + marker.Length <= source.Length
-                && source[p..].StartsWith(marker))
+            var lineEnd = Utf8LineSpan.LfLineEnd(source, p);
+            if (IsClosingFence(source[p..lineEnd], marker, openLength))
             {
-                p = Utf8LineSpan.LfLineEnd(source, p);
-                fenceEnd = p;
+                fenceEnd = lineEnd;
                 return true;
             }
 
-            p = Utf8LineSpan.LfLineEnd(source, p);
+            p = lineEnd;
         }
 
         fenceEnd = source.Length;
@@ -99,5 +104,21 @@ public static class MarkdownCodeScanner
         }
 
         return offset + run;
+    }
+
+    /// <summary>Tests whether a line ends a fence with the supplied marker and opening width.</summary>
+    /// <param name="line">Candidate closing line, including any line terminator.</param>
+    /// <param name="marker">The fence's three-byte marker.</param>
+    /// <param name="openLength">The opening fence width.</param>
+    /// <returns>True when the line closes the fence.</returns>
+    private static bool IsClosingFence(ReadOnlySpan<byte> line, ReadOnlySpan<byte> marker, int openLength)
+    {
+        if (!line.StartsWith(marker))
+        {
+            return false;
+        }
+
+        var closeLength = marker.Length + AsciiByteHelpers.RunLength(line, marker.Length, marker[0]);
+        return closeLength >= openLength && AsciiByteHelpers.TrimAsciiWhitespace(line[closeLength..]).IsEmpty;
     }
 }

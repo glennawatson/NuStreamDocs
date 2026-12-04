@@ -2,7 +2,6 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Common;
 using NuStreamDocs.ContentLoader.Logging;
@@ -75,7 +74,7 @@ public sealed class RawDocumentContentLoader : IContentLoader
     public async ValueTask<SyntheticPage[]> LoadAsync(ContentLoaderContext context, CancellationToken cancellationToken)
     {
         _ = context;
-        return _entries is []
+        return _entries.Length is 0
             ? []
             : await FetchAllAsync(_httpClientFactory is null ? SharedClient : _httpClientFactory(), cancellationToken).ConfigureAwait(false);
     }
@@ -107,12 +106,7 @@ public sealed class RawDocumentContentLoader : IContentLoader
     {
         Uri endpoint = new(url.Value, UriKind.Absolute);
         using HttpRequestMessage request = new(HttpMethod.Get, endpoint);
-        for (var i = 0; i < _headers.Length; i++)
-        {
-            _ = request.Headers.TryAddWithoutValidation(
-                Encoding.UTF8.GetString(_headers[i].Name),
-                Encoding.UTF8.GetString(_headers[i].Value));
-        }
+        HttpContentLoader.ApplyHeaders(request.Headers, _headers);
 
         try
         {

@@ -3,7 +3,11 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
+using System.Xml.Linq;
+using CsCheck;
 
 namespace NuStreamDocs.Transitions.Tests;
 
@@ -12,6 +16,57 @@ public class TransitionsPluginTests
 {
     /// <summary>Minimum script length.</summary>
     private const int MinimumScriptLength = 2000;
+
+    /// <summary>Generated browser configuration round-trips enabled selectors, strategy, animation, and delay.</summary>
+    /// <param name="cancellationToken">Cancellation for generating router options.</param>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void RouterConfigMatchesTheOptionsModel(CancellationToken cancellationToken) =>
+        Gen.Select(Gen.String[Gen.Char.AlphaNumeric, 1, 12], Gen.Int, Gen.Int[0, 2], Gen.Bool, Gen.Bool)
+            .Sample(
+                (label, delay, strategy, animate, enable) =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var contentSelector = $"[data-id=\"{label}; Café & 50%%3B\"]";
+                    var navSelector = $"#nav-{label}";
+                    var ignoreSelector = $"[data-skip=\"{label};other\"]";
+                    var options = TransitionsOptions.Default
+                        .WithContentSelector(Encoding.UTF8.GetBytes(contentSelector))
+                        .WithNavSelector(Encoding.UTF8.GetBytes(navSelector))
+                        .WithIgnoreSelector(Encoding.UTF8.GetBytes(ignoreSelector))
+                        .WithPrefetch((PrefetchStrategy)strategy)
+                        .WithPrefetchDelay(delay)
+                        .WithAnimation(animate ? TransitionAnimation.Fade : TransitionAnimation.None);
+                    var plugin = new TransitionsPlugin(enable ? options : options.Disable());
+                    ArrayBufferWriter<byte> sink = new();
+                    plugin.WriteHeadExtra(sink);
+                    if (!enable)
+                    {
+                        return plugin.StaticAssets.Length == 0 && sink.WrittenCount == 0;
+                    }
+
+                    var html = Encoding.UTF8.GetString(sink.WrittenSpan);
+                    var end = html.IndexOf('>', StringComparison.Ordinal);
+                    var meta = XElement.Parse($"{html[..end]}/>");
+                    var assignments = meta.Attribute("content")!.Value.Split(';');
+                    Dictionary<string, string> values = [with(assignments.Length, StringComparer.Ordinal)];
+                    for (var i = 0; i < assignments.Length; i++)
+                    {
+                        var pair = assignments[i];
+                        var equals = pair.IndexOf('=', StringComparison.Ordinal);
+                        values.Add(pair[..equals], Uri.UnescapeDataString(pair[(equals + 1)..]));
+                    }
+
+                    var prefetch = strategy switch { 0 => "off", 1 => "hover", _ => "viewport" };
+
+                    return plugin.StaticAssets.Length == 1 && values.Count == 6
+                        && values["content"] == contentSelector && values["nav"] == navSelector && values["ignore"] == ignoreSelector
+                        && values["prefetch"] == prefetch && values["animation"] == (animate ? "fade" : "none")
+                        && int.Parse(values["delay"], CultureInfo.InvariantCulture) == delay;
+                },
+                seed: "0000007mYRGG",
+                iter: 256,
+                threads: 1);
 
     /// <summary>The default plugin ships the router script asset and emits the config meta + script tag.</summary>
     /// <returns>Async test.</returns>

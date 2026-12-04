@@ -58,7 +58,8 @@ public static class LinkReferenceRewriter
             return source.ToArray();
         }
 
-        ArrayBufferWriter<byte> writer = new(source.Length);
+        using var rental = PageBuilderPool.Rent(source.Length);
+        var writer = rental.Writer;
         return TryRewrite(source, writer) ? writer.WrittenSpan.ToArray() : source.ToArray();
     }
 
@@ -183,11 +184,6 @@ public static class LinkReferenceRewriter
         }
 
         var inlineEnd = MarkdownCodeScanner.ConsumeInlineCode(source, pos);
-        if (inlineEnd <= pos)
-        {
-            return false;
-        }
-
         Write(writer, source[pos..inlineEnd]);
         afterCode = inlineEnd;
         return true;
@@ -417,8 +413,8 @@ public static class LinkReferenceRewriter
         var pos = 0;
         while (pos < source.Length)
         {
-            if (MarkdownCodeScanner.AtLineStart(source, pos)
-                && MarkdownCodeScanner.TryConsumeFence(source, pos, out var fenceEnd))
+            // Every cursor advance in this pass consumes through the end of a line.
+            if (MarkdownCodeScanner.TryConsumeFence(source, pos, out var fenceEnd))
             {
                 pos = fenceEnd;
                 continue;

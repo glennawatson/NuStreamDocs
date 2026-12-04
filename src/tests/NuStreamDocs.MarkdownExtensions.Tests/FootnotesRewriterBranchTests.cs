@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Globalization;
 using System.Text;
 using NuStreamDocs.MarkdownExtensions.Footnotes;
 
@@ -50,6 +51,78 @@ public class FootnotesRewriterBranchTests
         var output = Rewrite("a[^1] b[^2].\n\n[^1]: one\n[^2]: two\n");
         await Assert.That(output).Contains("fn-1");
         await Assert.That(output).Contains("fn-2");
+    }
+
+    /// <summary>Retains the first body whether the definition precedes or follows the first reference.</summary>
+    /// <param name="earlyDefinition">Whether the body precedes its first reference.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Rewrite_RepeatedDefinition_RendersFirstBodyOnce(bool earlyDefinition)
+    {
+        var html = Rewrite(earlyDefinition
+            ? "[^a]:first\n\ntext[^a]\n\n[^a]: ignored\n"
+            : "text[^a]\n\n[^a]:first\n[^a]: ignored\n");
+
+        await Assert.That(html).Contains("<li id=\"fn-a\">first ");
+        await Assert.That(html).DoesNotContain("ignored");
+        await Assert.That(html.Split("<li id=\"fn-a\">").Length - 1).IsEqualTo(1);
+    }
+
+    /// <summary>Preserves definition order and content beyond the inline definition capacity.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Rewrite_ManyDistinctNotes_PreservesEveryDefinition()
+    {
+        const int Count = 35;
+        StringBuilder markdown = new();
+        for (var i = 1; i <= Count; i++)
+        {
+            _ = markdown.Append(CultureInfo.InvariantCulture, $"note [^id{i}]\n");
+        }
+
+        _ = markdown.Append('\n');
+        for (var i = 1; i <= Count; i++)
+        {
+            _ = markdown.Append(CultureInfo.InvariantCulture, $"[^id{i}]: definition {i}\n");
+        }
+
+        var html = Rewrite(markdown.ToString());
+        await Assert.That(html.Split("<li id=").Length - 1).IsEqualTo(Count);
+        await Assert.That(html).Contains("<a href=\"#fn-id35\">35</a>");
+        await Assert.That(html).Contains("<li id=\"fn-id35\">definition 35 ");
+    }
+
+    /// <summary>An empty definition at end of input does not create a broken backlink.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Rewrite_UnreferencedEmptyDefinition_UsesEmptyListItem()
+    {
+        var html = Rewrite("[^unused]:");
+
+        await Assert.That(html).Contains("<li id=\"fn-unused\"></li>");
+        await Assert.That(html).DoesNotContain("#fnref-unused");
+    }
+
+    /// <summary>Truncated and empty reference labels remain literal Markdown.</summary>
+    /// <param name="source">Incomplete reference syntax.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("[^a]")]
+    [Arguments("[^x")]
+    [Arguments("text[^x\n")]
+    [Arguments("text[^]")]
+    public async Task Rewrite_InvalidOrIncompleteLabel_PreservesSourceWhenNoReference(string source)
+    {
+        // A closed, standalone reference is valid even when its definition is absent.
+        if (source is "[^a]")
+        {
+            await Assert.That(Rewrite(source)).Contains("<a href=\"#fn-a\">1</a>");
+            return;
+        }
+
+        await Assert.That(Rewrite(source)).IsEqualTo(source);
     }
 
     /// <summary>Helper that runs the rewriter and decodes UTF-8 output.</summary>

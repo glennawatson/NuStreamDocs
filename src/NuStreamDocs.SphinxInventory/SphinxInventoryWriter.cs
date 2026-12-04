@@ -12,8 +12,8 @@ namespace NuStreamDocs.SphinxInventory;
 /// <summary>Emits a Sphinx v2 <c>objects.inv</c> inventory for an autorefs snapshot — plain UTF-8 header, zlib-compressed body of <c>NAME std:label -1 URI -</c> lines.</summary>
 internal static class SphinxInventoryWriter
 {
-    /// <summary>Initial space for inventory entries before compression.</summary>
-    private const int InitialBodyCapacity = 1024;
+    /// <summary>Maximum staging space for small inventory entries.</summary>
+    private const int CompressionBufferSize = 4096;
 
     /// <summary>Gets header line 1 — Sphinx version marker (must be byte-exact).</summary>
     private static ReadOnlySpan<byte> HeaderLine1 => "# Sphinx inventory version 2\n"u8;
@@ -62,15 +62,15 @@ internal static class SphinxInventoryWriter
     /// <summary>Encodes <paramref name="value"/> as UTF-8 and appends a single newline.</summary>
     /// <param name="stream">Output stream.</param>
     /// <param name="value">Source string.</param>
-    private static void WriteUtf8Line(Stream stream, string value)
+    private static void WriteUtf8Line(Stream stream, ApiCompatString value)
     {
-        if (!string.IsNullOrEmpty(value))
+        if (value.Value is { Length: > 0 } headerText)
         {
-            var max = Encoding.UTF8.GetMaxByteCount(value.Length);
+            var max = Encoding.UTF8.GetMaxByteCount(headerText.Length);
             var buffer = ArrayPool<byte>.Shared.Rent(max);
             try
             {
-                var written = Encoding.UTF8.GetBytes(value, buffer);
+                var written = Encoding.UTF8.GetBytes(headerText, buffer);
                 stream.Write(buffer.AsSpan(0, written));
             }
             finally
@@ -88,24 +88,52 @@ internal static class SphinxInventoryWriter
     private static void WriteCompressedBody(Stream stream, (byte[] Id, byte[] Url)[] entries)
     {
         using ZLibStream zlib = new(stream, CompressionLevel.Optimal, true);
-        ArrayBufferWriter<byte> sink = new(InitialBodyCapacity);
+        Span<byte> buffer = stackalloc byte[CompressionBufferSize];
+        var bufferedBytes = 0;
+        var middle = EntryMiddle;
+        var trailer = EntryTrailer;
         for (var i = 0; i < entries.Length; i++)
         {
-            WriteEntry(sink, entries[i].Id, entries[i].Url);
+            var (name, url) = entries[i];
+            var entrySize = (long)name.Length + middle.Length + url.Length + trailer.Length;
+            if (entrySize > buffer.Length - bufferedBytes)
+            {
+                zlib.Write(buffer[..bufferedBytes]);
+                bufferedBytes = 0;
+            }
+
+            if (entrySize > buffer.Length)
+            {
+                zlib.Write(name);
+                zlib.Write(middle);
+                zlib.Write(url);
+                zlib.Write(trailer);
+                continue;
+            }
+
+            WriteEntry(buffer[bufferedBytes..], name, middle, url, trailer);
+            bufferedBytes += (int)entrySize;
         }
 
-        zlib.Write(sink.WrittenSpan);
+        zlib.Write(buffer[..bufferedBytes]);
     }
 
-    /// <summary>Appends one <c>NAME std:label -1 URI -</c> line to <paramref name="sink"/>.</summary>
-    /// <param name="sink">Body sink.</param>
+    /// <summary>Copies an inventory line to the remaining space in the compression buffer.</summary>
+    /// <param name="destination">Remaining space.</param>
     /// <param name="name">UID.</param>
+    /// <param name="middle">Delimiter, role, and priority.</param>
     /// <param name="url">Resolved URL.</param>
-    private static void WriteEntry(IBufferWriter<byte> sink, byte[] name, byte[] url)
+    /// <param name="trailer">Display name field and line ending.</param>
+    private static void WriteEntry(
+        Span<byte> destination,
+        ReadOnlySpan<byte> name,
+        ReadOnlySpan<byte> middle,
+        ReadOnlySpan<byte> url,
+        ReadOnlySpan<byte> trailer)
     {
-        sink.Write(name);
-        sink.Write(EntryMiddle);
-        sink.Write(url);
-        sink.Write(EntryTrailer);
+        name.CopyTo(destination);
+        middle.CopyTo(destination[name.Length..]);
+        url.CopyTo(destination[(name.Length + middle.Length)..]);
+        trailer.CopyTo(destination[(name.Length + middle.Length + url.Length)..]);
     }
 }

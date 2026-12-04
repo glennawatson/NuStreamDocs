@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Text;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.I18n.Tests;
 
@@ -138,8 +139,8 @@ public sealed class I18nUnitTests
         [
             new(FrCode, "FR"u8.ToArray(), "https://a.test/fr/"u8.ToArray()),
         ];
-        Dictionary<string, LocaleAlternateLink[]> map = [with(StringComparer.Ordinal)];
-        map[Encoding.UTF8.GetString(alts[0].Href)] = alts;
+        Dictionary<byte[], LocaleAlternateLink[]> map = [with(ByteArrayComparer.Instance)];
+        map[alts[0].Href] = alts;
 
         var alreadyNamespaced = "<urlset xmlns:xhtml=\"http://www.w3.org/1999/xhtml\"><url><loc>https://a.test/fr/</loc></url><url><loc>https://a.test/other/</loc></url></urlset>"u8;
         var enriched = Encoding.UTF8.GetString(I18nSitemapEnricher.Enrich(alreadyNamespaced, map, EnCode));

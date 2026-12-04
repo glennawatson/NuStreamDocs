@@ -40,8 +40,8 @@ public readonly record struct PluginPriority(PluginBand Band, int Tiebreak = 0) 
     /// <inheritdoc/>
     public int CompareTo(PluginPriority other)
     {
-        var bandDelta = (int)Band - (int)other.Band;
-        return bandDelta is not 0 ? bandDelta : Tiebreak - other.Tiebreak;
+        var bandOrder = ((int)Band).CompareTo((int)other.Band);
+        return bandOrder is not 0 ? bandOrder : Tiebreak.CompareTo(other.Tiebreak);
     }
 
     /// <inheritdoc/>

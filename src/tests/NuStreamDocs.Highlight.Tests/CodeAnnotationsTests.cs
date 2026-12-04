@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Text;
+using CsCheck;
 using NuStreamDocs.Building;
 using NuStreamDocs.Plugins;
 
@@ -27,6 +28,57 @@ public sealed class CodeAnnotationsTests
     /// <summary>Maximum clamped start line number.</summary>
     private const int ClampedMaxStartLine = 10_000;
 
+    /// <summary>Number of generated pairs of code fences.</summary>
+    private const int FencePairs = 64;
+
+    /// <summary>Maximum number of generated characters in a code title.</summary>
+    private const int MaximumTitleLength = 12;
+
+    /// <summary>Empty bodies have no annotations and need no replacement text.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task EmptyBodyHasNoAnnotations()
+    {
+        var clean = new ArrayBufferWriter<byte>();
+        var annotations = new LineAnnotationBuffer([]);
+        var found = CodeAnnotationPreprocessor.TryExtract([], clean, ref annotations, out var focus, out var callouts);
+        var annotationCount = annotations.Written.Length;
+        annotations.Dispose();
+        await Assert.That(found).IsFalse();
+        await Assert.That(clean.WrittenCount).IsEqualTo(0);
+        await Assert.That(annotationCount).IsEqualTo(0);
+        await Assert.That(focus || callouts).IsFalse();
+    }
+
+    /// <summary>Adjacent fences preserve each title, body, and directive when all need scratch space.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>The asynchronous property test.</returns>
+    [Test]
+    public async Task AdjacentEscapedFencesKeepTheirOwnTitlesAndCode(CancellationToken cancellationToken)
+    {
+        var labels = Gen.String[Gen.Char.AlphaNumeric, 1, MaximumTitleLength];
+        await Gen.Select(labels, labels, Gen.Bool).SampleAsync(
+            async (first, second, crlf) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var left = $"<pre><code class=\"language-csharp\" data-info=\"title=&quot;first {first} &amp; code&quot; linenums=2\">"
+                    + $"var x = &quot;&amp;lt;&quot;; // [!code focus]{(crlf ? "\r\n" : "\n")}</code></pre>";
+                var right = $"""<pre><code class="language-unknown" data-info="title=&quot;second {second}&quot;">&quot;unchanged &amp;lt;&quot;</code></pre>""";
+                var plugin = new HighlightPlugin();
+                var both = Render(plugin, Encoding.UTF8.GetBytes(left + right));
+                var separate = Render(plugin, Encoding.UTF8.GetBytes(left)) + Render(plugin, Encoding.UTF8.GetBytes(right));
+
+                await Assert.That(both).IsEqualTo(separate);
+                await Assert.That(both).Contains($"<span class=\"filename\">first {first} &amp; code</span>");
+                await Assert.That(both).Contains($"<span class=\"filename\">second {second}</span>");
+                await Assert.That(both).Contains("data-line=\"2\"");
+                await Assert.That(both).Contains("&quot;unchanged &amp;lt;&quot;");
+                await Assert.That(both).DoesNotContain("[!code focus]");
+            },
+            iter: FencePairs,
+            threads: 1);
+    }
+
     /// <summary>Verifies <c>linenums</c>, <c>hl_lines</c>, and <c>{...}</c> brace highlight ranges render expected line spans.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -40,6 +92,16 @@ public sealed class CodeAnnotationsTests
         await Assert.That(rendered).Contains("<span class=\"nd-line hll\"><span class=\"linenos\" data-line=\"12\"></span>");
         await Assert.That(rendered).Contains("<span class=\"nd-line hll\"><span class=\"linenos\" data-line=\"13\"></span>");
         await Assert.That(rendered).DoesNotContain("data-line=\"14\"");
+    }
+
+    /// <summary>A valid range enables line layout even when no highlighted line is present in the code.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task ValidRangePastFenceEnablesLayoutWithoutHighlighting()
+    {
+        var rendered = Render(new(), "<pre><code class=\"language-csharp\" data-info=\"{10000}\">int x;</code></pre>"u8);
+        await Assert.That(rendered).Contains("<span class=\"nd-line\">");
+        await Assert.That(rendered).DoesNotContain(" hll");
     }
 
     /// <summary>Verifies global <see cref="HighlightOptions.LineNumbers"/> applies to both known, unknown, and auto-detected blocks.</summary>
@@ -163,22 +225,18 @@ public sealed class CodeAnnotationsTests
 
         var found = FenceAttrParser.TryGetBraceHighlightLines("title=\"{skip}\" {2, 4-5}"u8, out var rangeVal);
         var rangeText = Encoding.UTF8.GetString(rangeVal);
+        var flags = new ulong[LineHighlightSet.GetRequiredWordCount("\n\n\n\n"u8, rangeVal, [])];
+        var invalid = LineHighlightSet.ParseInto(" , \t bad 0 20000 5-3 1-bad bad-2"u8, flags);
+        var valid = LineHighlightSet.ParseInto(rangeVal, flags);
         await Assert.That(found).IsTrue();
         await Assert.That(rangeText).IsEqualTo("2, 4-5");
+        await Assert.That(invalid).IsFalse();
+        await Assert.That(valid).IsTrue();
+        await Assert.That(LineHighlightSet.Contains(flags, SecondLine)).IsTrue();
+        await Assert.That(LineHighlightSet.Contains(flags, FourthLine)).IsTrue();
 
-        HashSet<int>? set = null;
-        LineHighlightSet.ParseInto(" , \t bad 0 20000 5-3 1-bad bad-2"u8, ref set);
-        await Assert.That(set).IsNull();
-
-        LineHighlightSet.ParseInto("2, 4-5"u8, ref set);
-        await Assert.That(set).IsNotNull();
-        await Assert.That(set!.Contains(SecondLine)).IsTrue();
-        await Assert.That(set.Contains(FourthLine)).IsTrue();
-
-        HashSet<int>? rangeFirstSet = null;
-        LineHighlightSet.ParseInto("1-2, 4"u8, ref rangeFirstSet);
-        await Assert.That(rangeFirstSet).IsNotNull();
-        await Assert.That(rangeFirstSet!.Contains(1)).IsTrue();
+        await Assert.That(LineHighlightSet.ParseInto("1-2, 4"u8, flags)).IsTrue();
+        await Assert.That(LineHighlightSet.Contains(flags, 1)).IsTrue();
 
         await Assert.That(LineHighlightSet.ParseStartLine("0"u8)).IsEqualTo(1);
         await Assert.That(LineHighlightSet.ParseStartLine("abc"u8)).IsEqualTo(1);

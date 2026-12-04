@@ -96,7 +96,7 @@ internal static class CssUrlBytes
         var urlBytes = source[urlStart..urlEnd];
         if (audit.Filter.ShouldLocalize(urlBytes))
         {
-            _ = audit.Set.TryAdd([.. urlBytes], 0);
+            _ = audit.Set.TryAdd(urlBytes, 0);
         }
 
         advanceTo = tokenEnd;

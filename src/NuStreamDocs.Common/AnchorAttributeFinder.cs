@@ -15,6 +15,19 @@ public static class AnchorAttributeFinder
     {
         for (var p = 0; p < attrs.Length; p++)
         {
+            var current = attrs[p];
+            if (current is (byte)'"' or (byte)'\'')
+            {
+                var end = attrs[(p + 1)..].IndexOf(current);
+                if (end < 0)
+                {
+                    return NamedAttribute.None;
+                }
+
+                p += end + 1;
+                continue;
+            }
+
             var match = TryMatchAt(attrs, p, name);
             if (match.Found)
             {
@@ -32,18 +45,19 @@ public static class AnchorAttributeFinder
     /// <returns>The match, or <see cref="NamedAttribute.None"/>.</returns>
     private static NamedAttribute TryMatchAt(ReadOnlySpan<byte> attrs, int p, ReadOnlySpan<byte> name)
     {
-        if (!AsciiByteHelpers.IsWordBoundary(attrs, p) || !AsciiByteHelpers.StartsWithIgnoreAsciiCase(attrs, p, name))
+        var startsAttribute = p is 0 || IsAttributeWhitespace(attrs[p - 1]);
+        if (!startsAttribute || !AsciiByteHelpers.StartsWithIgnoreAsciiCase(attrs, p, name))
         {
             return NamedAttribute.None;
         }
 
-        var afterWs = AsciiByteHelpers.SkipWhitespace(attrs, p + name.Length);
+        var afterWs = SkipAttributeWhitespace(attrs, p + name.Length);
         if (afterWs >= attrs.Length || attrs[afterWs] is not (byte)'=')
         {
             return NamedAttribute.None;
         }
 
-        var afterEq = AsciiByteHelpers.SkipWhitespace(attrs, afterWs + 1);
+        var afterEq = SkipAttributeWhitespace(attrs, afterWs + 1);
         if (afterEq >= attrs.Length || attrs[afterEq] is not ((byte)'"' or (byte)'\''))
         {
             return NamedAttribute.None;
@@ -54,4 +68,24 @@ public static class AnchorAttributeFinder
         var endQuoteRel = attrs[valStart..].IndexOf(quote);
         return endQuoteRel < 0 ? NamedAttribute.None : new(p, valStart, valStart + endQuoteRel);
     }
+
+    /// <summary>Finds the next non-whitespace byte in an HTML tag.</summary>
+    /// <param name="attrs">Tag body.</param>
+    /// <param name="position">First byte to check.</param>
+    /// <returns>The next content position or the end of the tag body.</returns>
+    private static int SkipAttributeWhitespace(ReadOnlySpan<byte> attrs, int position)
+    {
+        while (position < attrs.Length && IsAttributeWhitespace(attrs[position]))
+        {
+            position++;
+        }
+
+        return position;
+    }
+
+    /// <summary>Checks for HTML attribute whitespace, including form feed.</summary>
+    /// <param name="value">Byte to check.</param>
+    /// <returns>True when the byte separates attributes or pads an equals sign.</returns>
+    private static bool IsAttributeWhitespace(byte value) =>
+        value is (byte)'\f' || AsciiByteHelpers.IsAsciiWhitespace(value);
 }

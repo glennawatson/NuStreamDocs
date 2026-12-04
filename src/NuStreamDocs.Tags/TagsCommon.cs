@@ -45,9 +45,11 @@ internal static class TagsCommon
     /// <returns>The slug followed by the extension as a URL-shaped path component (no separators, ASCII-only by construction).</returns>
     internal static UrlPath BuildSlugFileName(ReadOnlySpan<byte> slug, ReadOnlySpan<byte> extensionWithDot)
     {
-        var fileName = string.Create(slug.Length + extensionWithDot.Length, (slug.ToArray(), extensionWithDot.ToArray()), static (dst, src) =>
+        var parts = new SlugFileNameParts(slug, extensionWithDot);
+        var fileName = string.Create(slug.Length + extensionWithDot.Length, parts, static (dst, src) =>
         {
-            var (slugBytes, extBytes) = src;
+            var slugBytes = src.Slug;
+            var extBytes = src.Extension;
             for (var i = 0; i < slugBytes.Length; i++)
             {
                 dst[i] = (char)slugBytes[i];
@@ -117,5 +119,17 @@ internal static class TagsCommon
 
         dst[count] = (byte)'-';
         return count + 1;
+    }
+
+    /// <summary>The ASCII slug and extension that form a generated filename.</summary>
+    /// <param name="slug">Normalized tag slug.</param>
+    /// <param name="extension">Extension including its dot.</param>
+    private readonly ref struct SlugFileNameParts(ReadOnlySpan<byte> slug, ReadOnlySpan<byte> extension)
+    {
+        /// <summary>Gets the normalized tag slug.</summary>
+        public ReadOnlySpan<byte> Slug { get; } = slug;
+
+        /// <summary>Gets the filename extension including its dot.</summary>
+        public ReadOnlySpan<byte> Extension { get; } = extension;
     }
 }

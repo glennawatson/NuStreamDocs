@@ -82,6 +82,27 @@ public class TagsIndexWriterTests
         await Assert.That(File.Exists(Path.Combine(temp.Root, "tags", "tag.html"))).IsTrue();
     }
 
+    /// <summary>Preserves ASCII letters and digits while coalescing surrounding punctuation.</summary>
+    /// <param name="tag">Tag to turn into a slug.</param>
+    /// <param name="slug">Expected file stem.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("", "tag")]
+    [Arguments("/0:9@A[Z`a{z~", "0-9-a-z-a-z")]
+    [Arguments("First 12-Part", "first-12-part")]
+    public async Task SlugifyTag_AsciiBoundariesAndSeparators_WritesExpectedStem(string tag, string slug) =>
+        await Assert.That(Encoding.UTF8.GetString(TagsCommon.SlugifyTag(Bytes(tag)))).IsEqualTo(slug);
+
+    /// <summary>Preserves the complete slug when the tag exceeds the small scratch length.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task SlugifyTag_LongTag_WritesEveryCharacter()
+    {
+        const int TagLength = 257;
+        var slug = TagsCommon.SlugifyTag(Bytes(new('X', TagLength)));
+        await Assert.That(Encoding.UTF8.GetString(slug)).IsEqualTo(new('x', TagLength));
+    }
+
     /// <summary>UTF-8 encodes <paramref name="value"/> for the byte-shaped <see cref="TagEntry"/> ctor.</summary>
     /// <param name="value">Source text.</param>
     /// <returns>UTF-8 byte array.</returns>

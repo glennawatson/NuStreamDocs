@@ -80,6 +80,28 @@ public class NavOptionsMkDocsExtensionsTests
         await Assert.That(result.CuratedEntries.Length).IsEqualTo(0);
     }
 
+    /// <summary>Unsupported JSON shapes are skipped without changing the order of recognized entries.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task FromJsonSkipsUnrecognizedNavigationEntries()
+    {
+        var entries = MkDocsNavParser.FromJson(
+            """{"nav":["",null,{},{"Unsupported":1},"intro.md",{"Empty section":[]},{"Empty link":""}]}"""u8);
+
+        await Assert.That(entries.Length).IsEqualTo(EntryCount);
+        await Assert.That(entries[0].Path.AsSpan().SequenceEqual("intro.md"u8)).IsTrue();
+        await Assert.That(entries[1].Title.AsSpan().SequenceEqual("Empty section"u8)).IsTrue();
+        await Assert.That(entries[1].Children).IsEmpty();
+        await Assert.That(entries[^1].Title.AsSpan().SequenceEqual("Empty link"u8)).IsTrue();
+        await Assert.That(entries[^1].Path).IsEmpty();
+    }
+
+    /// <summary>A non-array navigation value is ignored.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task FromJsonIgnoresNonArrayNav() =>
+        await Assert.That(MkDocsNavParser.FromJson("""{"nav":{}}"""u8)).IsEmpty();
+
     /// <summary>Disposable scratch file the test cleans up.</summary>
     private sealed class ScratchFile : IDisposable
     {

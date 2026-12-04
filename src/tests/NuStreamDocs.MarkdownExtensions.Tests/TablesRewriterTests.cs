@@ -47,6 +47,52 @@ public class TablesRewriterTests
         await Assert.That(output).DoesNotContain("<table>");
     }
 
+    /// <summary>A candidate separator that contains non-table text does not consume the surrounding lines.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Rewrite_SeparatorContainsProse_PreservesMarkdown()
+    {
+        const string Markdown = "| alpha | beta |\n| --- | not a dash |\n";
+        await Assert.That(Rewrite(Markdown)).IsEqualTo(Markdown);
+    }
+
+    /// <summary>Leading and trailing horizontal whitespace does not change cell values.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Rewrite_WhitespaceAndEmptyCells_PreserveAlignmentAndSpacing()
+    {
+        var html = Rewrite(" \t| left || right | \t\r\n \t| :--- | | ---: | \t\r\n \t| body || value | \t\r\n");
+        await Assert.That(html).Contains("<th style=\"text-align:left\">left</th><th></th><th style=\"text-align:right\">right</th>");
+        await Assert.That(html).Contains("<td style=\"text-align:left\">body</td><td></td><td style=\"text-align:right\">value</td>");
+    }
+
+    /// <summary>Outer pipes are optional and a lone pipe produces an empty body cell.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Rewrite_UnframedHeaderAndLonePipe_RetainsEmptyRow()
+    {
+        var output = Rewrite("left | right\n--- | ---\n|\n");
+
+        await Assert.That(output).Contains("<th>left</th><th>right</th>");
+        await Assert.That(output).Contains("<tr><td></td></tr>");
+    }
+
+    /// <summary>Overflowing columns are included in the final supported cell instead of being dropped.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Rewrite_WideRow_PreservesOverflowInLastCell()
+    {
+        const int SupportedColumns = 32;
+        StringBuilder header = new();
+        StringBuilder separator = new();
+        _ = header.Insert(0, "| title ", SupportedColumns);
+        _ = separator.Insert(0, "| --- ", SupportedColumns);
+        var output = Rewrite($"{header}| overflow |\n{separator}| --- |\n");
+
+        await Assert.That(output.Split("<th>").Length - 1).IsEqualTo(SupportedColumns);
+        await Assert.That(output).Contains("<th>title | overflow</th>");
+    }
+
     /// <summary>
     /// Inline markdown inside body cells renders to HTML — `[label](href)` becomes an anchor,
     /// `*emphasis*` becomes &lt;em&gt;, and `` `code` `` becomes &lt;code&gt;. Without this, the API

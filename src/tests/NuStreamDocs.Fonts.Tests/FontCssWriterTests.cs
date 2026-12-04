@@ -91,4 +91,70 @@ public class FontCssWriterTests
         await Assert.That(css).DoesNotContain("@font-face{font-family:\"X fallback\"");
         await Assert.That(css).Contains("--nstd-font-x:\"X\",\"X fallback\",sans-serif;");
     }
+
+    /// <summary>CSS uses the requested display keyword and the matching serif fallback font.</summary>
+    /// <param name="display">Display option to render.</param>
+    /// <param name="keyword">Expected CSS value.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments(FontDisplay.Auto, "auto")]
+    [Arguments(FontDisplay.Block, "block")]
+    [Arguments(FontDisplay.Fallback, "fallback")]
+    [Arguments(FontDisplay.Optional, "optional")]
+    public async Task WritesDisplayAndSerifFallback(FontDisplay display, string keyword)
+    {
+        FontCssWriter.FaceCss face = new(
+            "book"u8.ToArray(),
+            "Book"u8.ToArray(),
+            display,
+            GenericFontFamily.Serif,
+            [],
+            new FontMetrics(UnitsPerEm, Ascender, Descender, 0, XHeight, CapHeight),
+            [new(NormalWeight, FontStyle.Normal, [], "assets/fonts/book.woff2"u8.ToArray())]);
+        ArrayBufferWriter<byte> css = new();
+        FontCssWriter.Write([face], css);
+        var contents = Encoding.UTF8.GetString(css.WrittenSpan);
+
+        await Assert.That(contents).Contains($"font-display:{keyword};");
+        await Assert.That(contents).Contains("local(\"Times New Roman\")");
+        await Assert.That(contents).Contains("\"Book fallback\",serif;");
+    }
+
+    /// <summary>A resource lacking a Unicode range emits no unicode-range declaration.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task NullRangeIsOmitted()
+    {
+        FontCssWriter.FaceCss face = new(
+            "book"u8.ToArray(),
+            "Book"u8.ToArray(),
+            FontDisplay.Auto,
+            GenericFontFamily.SansSerif,
+            [],
+            null,
+            [new(NormalWeight, FontStyle.Normal, null!, "fonts/book.woff2"u8.ToArray())]);
+        ArrayBufferWriter<byte> css = new();
+        FontCssWriter.Write([face], css);
+        var contents = Encoding.UTF8.GetString(css.WrittenSpan);
+        await Assert.That(contents).DoesNotContain("unicode-range:");
+        await Assert.That(contents).Contains("font-weight:400;");
+    }
+
+    /// <summary>A malformed weight does not consume the following descriptors.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task OversizedWeightDoesNotCorruptTheResourcePath()
+    {
+        FontCssWriter.FaceCss face = new(
+            "test"u8.ToArray(),
+            "Test"u8.ToArray(),
+            FontDisplay.Swap,
+            GenericFontFamily.SansSerif,
+            [],
+            null,
+            [new(int.MaxValue, FontStyle.Normal, [], "fonts/test.woff2"u8.ToArray())]);
+        ArrayBufferWriter<byte> css = new();
+        FontCssWriter.Write([face], css);
+        await Assert.That(Encoding.UTF8.GetString(css.WrittenSpan)).Contains("font-display:swap;src:url(\"/fonts/test.woff2\")");
+    }
 }

@@ -27,6 +27,9 @@ public sealed class TableSortPlugin : IPagePostRenderPlugin, IStaticAssetProvide
     /// <summary>Markup that marks a page body as using the script.</summary>
     private readonly byte[] _bodyMarker;
 
+    /// <summary>Range of the escaped body marker within the head fragment.</summary>
+    private readonly Range _escapedBodyMarker;
+
     /// <summary>Initializes a new instance of the <see cref="TableSortPlugin"/> class with default options.</summary>
     public TableSortPlugin()
         : this(TableSortOptions.Default)
@@ -38,8 +41,11 @@ public sealed class TableSortPlugin : IPagePostRenderPlugin, IStaticAssetProvide
     public TableSortPlugin(TableSortOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _headExtra = BuildHeadExtra(options);
+        _headExtra = BuildHeadExtra(options, out var escapedClass);
         _bodyMarker = options.AllTables ? AnyTableMarker : options.SortableClass;
+        _escapedBodyMarker = options.AllTables || _headExtra.AsSpan(escapedClass).Length == _bodyMarker.AsSpan().Length
+            ? default
+            : escapedClass;
         StaticAssets =
         [
             (ScriptFilePath, [.. TableSortAssets.Script]),
@@ -72,7 +78,7 @@ public sealed class TableSortPlugin : IPagePostRenderPlugin, IStaticAssetProvide
         var bodyStart = html.IndexOf(BodyOpen);
         return bodyStart >= 0
                && html[..bodyStart].IndexOf(_headExtra) >= 0
-               && html[bodyStart..].IndexOf(_bodyMarker) < 0;
+               && !HasBodyMarker(html[bodyStart..]);
     }
 
     /// <inheritdoc/>
@@ -95,8 +101,9 @@ public sealed class TableSortPlugin : IPagePostRenderPlugin, IStaticAssetProvide
 
     /// <summary>Builds the stylesheet link and script tag written into the page head.</summary>
     /// <param name="options">Plugin options.</param>
+    /// <param name="escapedClass">Range of the escaped opt-in class within the fragment.</param>
     /// <returns>The head fragment bytes.</returns>
-    private static byte[] BuildHeadExtra(TableSortOptions options)
+    private static byte[] BuildHeadExtra(TableSortOptions options, out Range escapedClass)
     {
         ArrayBufferWriter<byte> sink = new();
         sink.Write("<link rel=\"stylesheet\" href=\"/"u8);
@@ -106,10 +113,26 @@ public sealed class TableSortPlugin : IPagePostRenderPlugin, IStaticAssetProvide
         sink.Write("\" data-all=\""u8);
         sink.Write(options.AllTables ? "true"u8 : "false"u8);
         sink.Write("\" data-sortable-class=\""u8);
+        var classStart = sink.WrittenCount;
         XmlEntityEscaper.WriteEscaped(sink, options.SortableClass, XmlEntityEscaper.Mode.HtmlAttribute);
+        escapedClass = classStart..sink.WrittenCount;
         sink.Write("\" data-no-sort-class=\""u8);
         XmlEntityEscaper.WriteEscaped(sink, options.OptOutClass, XmlEntityEscaper.Mode.HtmlAttribute);
         sink.Write("\"></script>\n"u8);
         return sink.WrittenSpan.ToArray();
+    }
+
+    /// <summary>Checks whether the body contains the table marker or the class's escaped HTML form.</summary>
+    /// <param name="body">Rendered page body.</param>
+    /// <returns>True when the sorting assets may be needed.</returns>
+    private bool HasBodyMarker(ReadOnlySpan<byte> body)
+    {
+        if (body.IndexOf(_bodyMarker) >= 0)
+        {
+            return true;
+        }
+
+        var escaped = _headExtra.AsSpan(_escapedBodyMarker);
+        return !escaped.IsEmpty && body.IndexOf(escaped) >= 0;
     }
 }

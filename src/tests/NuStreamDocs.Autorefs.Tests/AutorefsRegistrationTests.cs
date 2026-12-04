@@ -22,6 +22,18 @@ public class AutorefsRegistrationTests
     public async Task UseAutorefsRegisters() =>
         await Assert.That(new DocBuilder().UseAutorefs()).IsTypeOf<DocBuilder>();
 
+    /// <summary>A capacity hint registers on the same builder, and negative capacity is rejected.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task UseAutorefsCapacity_RequiresNonnegativeCapacity()
+    {
+        const int InitialCapacity = 2;
+        var builder = new DocBuilder();
+
+        await Assert.That(builder.UseAutorefs(InitialCapacity)).IsSameReferenceAs(builder);
+        await Assert.That(static () => new DocBuilder().UseAutorefs(-1)).Throws<ArgumentOutOfRangeException>();
+    }
+
     /// <summary>UseAutorefs(registry) registers.</summary>
     /// <returns>Async test.</returns>
     [Test]

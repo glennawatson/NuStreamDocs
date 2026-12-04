@@ -22,6 +22,24 @@ public class MarkdownLinkRewriterPluginTests
     public async Task NameIsStable() =>
         await Assert.That(new MarkdownLinkRewriterPlugin().Name.SequenceEqual("markdown-link-rewriter"u8)).IsTrue();
 
+    /// <summary>The link plugin uses default phase priorities and handles a page without a source path.</summary>
+    /// <param name="cancellationToken">Cancellation for the configure phase.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task RewritesLinksWithoutASourcePath(CancellationToken cancellationToken)
+    {
+        MarkdownLinkRewriterPlugin plugin = new(true);
+        await plugin.ConfigureAsync(new("/in", "/out", [], new()), cancellationToken);
+        await Assert.That(plugin.ConfigurePriority).IsEqualTo(PluginPriority.Normal);
+        await Assert.That(plugin.PostRenderPriority).IsEqualTo(PluginPriority.Normal);
+
+        ArrayBufferWriter<byte> output = new(OutputCapacity);
+        PagePostRenderContext page = new(default, default, "<a href=\"manual.md\">manual</a>"u8, output);
+        plugin.PostRender(page);
+
+        await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).IsEqualTo("<a href=\"manual/\">manual</a>");
+    }
+
     /// <summary>PostRender rewrites a <c>.md</c> href to <c>.html</c>.</summary>
     /// <returns>Async test.</returns>
     [Test]

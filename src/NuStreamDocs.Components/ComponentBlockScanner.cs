@@ -119,11 +119,11 @@ internal static class ComponentBlockScanner
     }
 
     /// <summary>Returns true when <paramref name="line"/> starts with a tab or at least four spaces.</summary>
-    /// <param name="line">One line.</param>
+    /// <param name="line">One nonempty line.</param>
     /// <returns>True for an option line.</returns>
     private static bool IsIndented(ReadOnlySpan<byte> line)
     {
-        if (line is [(byte)'\t', ..])
+        if (line[0] is (byte)'\t')
         {
             return true;
         }

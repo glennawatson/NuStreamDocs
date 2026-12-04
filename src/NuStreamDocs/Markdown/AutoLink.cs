@@ -8,7 +8,7 @@ using NuStreamDocs.Html;
 
 namespace NuStreamDocs.Markdown;
 
-/// <summary>Autolink handler. Recognizes <c>&lt;https://...&gt;</c> / <c>&lt;mailto:...&gt;</c> / any scheme followed by <c>://</c>.</summary>
+/// <summary>Recognizes CommonMark URI and email autolinks.</summary>
 internal static class AutoLink
 {
     /// <summary>Less-than byte.</summary>
@@ -23,8 +23,17 @@ internal static class AutoLink
     /// <summary>At-sign byte separating an email local part from its domain.</summary>
     private const byte At = (byte)'@';
 
+    /// <summary>ASCII delete control byte.</summary>
+    private const byte AsciiDelete = 0x7F;
+
     /// <summary>Minimum scheme name length per CommonMark §6.5.</summary>
     private const int MinSchemeLength = 2;
+
+    /// <summary>Maximum scheme name length per CommonMark §6.5.</summary>
+    private const int MaxSchemeLength = 32;
+
+    /// <summary>Maximum email domain label length per CommonMark §6.5.</summary>
+    private const int MaxDomainLabelLength = 63;
 
     /// <summary>Bytes allowed in the local part of an email autolink.</summary>
     private static readonly SearchValues<byte> EmailLocalBytes =
@@ -87,7 +96,7 @@ internal static class AutoLink
         return IsAutolink(content) || IsEmailAddress(content) ? closeIndex + 1 : -1;
     }
 
-    /// <summary>Locates the closing <c>&gt;</c> on the same line.</summary>
+    /// <summary>Locates the closing <c>&gt;</c> before any forbidden autolink byte.</summary>
     /// <param name="source">UTF-8 source.</param>
     /// <param name="from">First byte to consider.</param>
     /// <returns>Index of the close, or -1.</returns>
@@ -99,7 +108,7 @@ internal static class AutoLink
             {
                 case Gt:
                     return i;
-                case (byte)'\n' or (byte)'\r' or (byte)' ' or Lt:
+                case <= (byte)' ' or AsciiDelete or Lt:
                     return -1;
             }
         }
@@ -139,12 +148,12 @@ internal static class AutoLink
     }
 
     /// <summary>True when <paramref name="content"/> is a CommonMark URI autolink.</summary>
-    /// <param name="content">Slice between the angle brackets.</param>
+    /// <param name="content">Slice between the angle brackets, after checking for forbidden bytes.</param>
     /// <returns>True when the slice has the form <c>scheme:rest</c>.</returns>
     internal static bool IsAutolink(ReadOnlySpan<byte> content)
     {
         var colon = content.IndexOf(Colon);
-        if (colon < MinSchemeLength)
+        if (colon is < MinSchemeLength or > MaxSchemeLength)
         {
             return false;
         }
@@ -171,7 +180,7 @@ internal static class AutoLink
     /// <param name="label">One dot-separated domain label.</param>
     /// <returns>True for a valid label.</returns>
     private static bool IsDomainLabel(ReadOnlySpan<byte> label) =>
-        !label.IsEmpty
+        label.Length is > 0 and <= MaxDomainLabelLength
         && label[0] is not (byte)'-'
         && label[^1] is not (byte)'-'
         && label.IndexOfAnyExcept(DomainLabelBytes) < 0;

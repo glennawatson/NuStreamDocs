@@ -6,6 +6,7 @@ using System.Buffers;
 using System.Runtime.CompilerServices;
 using NuStreamDocs.Common;
 using NuStreamDocs.Html;
+using NuStreamDocs.Markdown.Common;
 
 namespace NuStreamDocs.GitInfo;
 
@@ -84,7 +85,8 @@ internal static class GitInfoHtmlRewriter
         ReadOnlySpan<byte> baseUrl,
         Dictionary<byte[], byte[]> urlDates)
     {
-        ArrayBufferWriter<byte> sink = new(sitemapXml.Length + InitialSitemapHeadroom);
+        using var outputRental = PageBuilderPool.Rent(sitemapXml.Length + InitialSitemapHeadroom);
+        var sink = outputRental.Writer;
         var lookup = urlDates.GetAlternateLookup<ReadOnlySpan<byte>>();
         var cursor = 0;
 
@@ -109,11 +111,15 @@ internal static class GitInfoHtmlRewriter
             sink.Write(sitemapXml[cursor..afterLocClose]);
 
             var fullLoc = sitemapXml.Slice(locValueStart, closeRel);
-            if (TryMatchUrlDate(fullLoc, baseUrl, lookup, out var isoDate))
+            if (fullLoc.Contains((byte)'&'))
             {
-                sink.Write("<lastmod>"u8);
-                XmlEntityEscaper.WriteEscaped(sink, isoDate, XmlEntityEscaper.Mode.Xml);
-                sink.Write("</lastmod>"u8);
+                using var rental = PageBuilderPool.Rent(fullLoc.Length);
+                HtmlEntityDecoder.DecodeInto(rental.Writer, fullLoc);
+                AppendLastmod(rental.Writer.WrittenSpan, baseUrl, lookup, sink);
+            }
+            else
+            {
+                AppendLastmod(fullLoc, baseUrl, lookup, sink);
             }
 
             cursor = afterLocClose;
@@ -141,6 +147,27 @@ internal static class GitInfoHtmlRewriter
 
         var body = html.LastIndexOf(BodyClose);
         return body >= 0 ? body : html.Length;
+    }
+
+    /// <summary>Appends the revision date for a decoded sitemap location when the page is known.</summary>
+    /// <param name="location">Decoded sitemap location.</param>
+    /// <param name="baseUrl">Normalized site URL.</param>
+    /// <param name="lookup">Page dates keyed by relative URL.</param>
+    /// <param name="sink">Sitemap output.</param>
+    private static void AppendLastmod(
+        ReadOnlySpan<byte> location,
+        ReadOnlySpan<byte> baseUrl,
+        Dictionary<byte[], byte[]>.AlternateLookup<ReadOnlySpan<byte>> lookup,
+        IBufferWriter<byte> sink)
+    {
+        if (!TryMatchUrlDate(location, baseUrl, lookup, out var isoDate))
+        {
+            return;
+        }
+
+        sink.Write("<lastmod>"u8);
+        XmlEntityEscaper.WriteEscaped(sink, isoDate, XmlEntityEscaper.Mode.Xml);
+        sink.Write("</lastmod>"u8);
     }
 
     /// <summary>Matches a <c>&lt;loc&gt;</c> value against <paramref name="baseUrl"/> and looks up its <c>&lt;lastmod&gt;</c> date.</summary>

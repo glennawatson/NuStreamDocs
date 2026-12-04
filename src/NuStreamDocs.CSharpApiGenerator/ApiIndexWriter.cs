@@ -3,7 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
-using System.Buffers.Text;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.CSharpApiGenerator;
 
@@ -12,9 +12,6 @@ internal static class ApiIndexWriter
 {
     /// <summary>Initial buffer capacity.</summary>
     private const int InitialBufferCapacity = 1024;
-
-    /// <summary>Maximum digit count for an <see cref="int"/> rendered in base 10 (including the optional minus sign), used to size the <c>Order:</c> stack buffer.</summary>
-    private const int MaxInt32DecimalDigits = 11;
 
     /// <summary>Subdirectory names that should not appear in the namespace index — the SourceDocParser emitter writes them as siblings of the package folders.</summary>
     private static readonly byte[][] InfraDirectoryNamesUtf8 =
@@ -76,19 +73,11 @@ internal static class ApiIndexWriter
     /// <summary>Writes a minimal YAML frontmatter block carrying just <c>Order: N</c>.</summary>
     /// <param name="sink">UTF-8 sink.</param>
     /// <param name="order">Order integer.</param>
-    /// <exception cref="InvalidOperationException">The order value cannot be formatted.</exception>
     private static void WriteOrderFrontmatter(IBufferWriter<byte> sink, int order)
     {
-        WriteSpan(sink, "---\nOrder: "u8);
-        Span<byte> digits = stackalloc byte[MaxInt32DecimalDigits];
-        if (!Utf8Formatter.TryFormat(order, digits, out var written))
-        {
-            // Defensive: stack span is sized for the widest int32 representation.
-            throw new InvalidOperationException("Failed to format Order frontmatter value.");
-        }
-
-        WriteSpan(sink, digits[..written]);
-        WriteSpan(sink, "\n---\n\n"u8);
+        sink.Write("---\nOrder: "u8);
+        Utf8StringWriter.WriteInt32(sink, order);
+        sink.Write("\n---\n\n"u8);
     }
 
     /// <summary>Writes the <c># title</c> heading followed by a blank line.</summary>
@@ -96,9 +85,9 @@ internal static class ApiIndexWriter
     /// <param name="title">Caller-supplied UTF-8 title bytes; falls back to <see cref="DefaultTitleBytes"/> when empty.</param>
     private static void WriteTitle(IBufferWriter<byte> sink, ReadOnlySpan<byte> title)
     {
-        WriteSpan(sink, "# "u8);
-        WriteSpan(sink, title.IsEmpty ? DefaultTitleBytes : title);
-        WriteSpan(sink, "\n\n"u8);
+        sink.Write("# "u8);
+        sink.Write(title.IsEmpty ? DefaultTitleBytes : title);
+        sink.Write("\n\n"u8);
     }
 
     /// <summary>Writes the intro paragraph (if any) followed by a blank line.</summary>
@@ -111,8 +100,8 @@ internal static class ApiIndexWriter
             return;
         }
 
-        WriteSpan(sink, introduction);
-        WriteSpan(sink, "\n\n"u8);
+        sink.Write(introduction);
+        sink.Write("\n\n"u8);
     }
 
     /// <summary>Writes the <c>## Namespaces</c> section followed by one bullet per namespace.</summary>
@@ -120,29 +109,14 @@ internal static class ApiIndexWriter
     /// <param name="namespaces">Sorted namespace directory names as UTF-8 byte arrays.</param>
     private static void WriteNamespaceList(IBufferWriter<byte> sink, byte[][] namespaces)
     {
-        WriteSpan(sink, "## Namespaces\n\n"u8);
+        sink.Write("## Namespaces\n\n"u8);
         for (var i = 0; i < namespaces.Length; i++)
         {
-            WriteSpan(sink, "- [`"u8);
-            WriteSpan(sink, namespaces[i]);
-            WriteSpan(sink, "`]("u8);
-            WriteSpan(sink, namespaces[i]);
-            WriteSpan(sink, "/)\n"u8);
+            sink.Write("- [`"u8);
+            sink.Write(namespaces[i]);
+            sink.Write("`]("u8);
+            sink.Write(namespaces[i]);
+            sink.Write("/)\n"u8);
         }
-    }
-
-    /// <summary>Bulk-writes a UTF-8 byte span into <paramref name="sink"/>.</summary>
-    /// <param name="sink">UTF-8 sink.</param>
-    /// <param name="bytes">Bytes to write.</param>
-    private static void WriteSpan(IBufferWriter<byte> sink, ReadOnlySpan<byte> bytes)
-    {
-        if (bytes.IsEmpty)
-        {
-            return;
-        }
-
-        var dest = sink.GetSpan(bytes.Length);
-        bytes.CopyTo(dest);
-        sink.Advance(bytes.Length);
     }
 }

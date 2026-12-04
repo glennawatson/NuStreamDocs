@@ -44,6 +44,18 @@ public class OptimizeRegistrationTests
     public async Task UseHtmlMinifyOptionsRegisters() =>
         await Assert.That(new DocBuilder().UseHtmlMinify(HtmlMinifyOptions.Default)).IsTypeOf<DocBuilder>();
 
+    /// <summary>Both asset minifier overloads register on and return the same builder.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task UseAssetMinify_ReturnsSameBuilder()
+    {
+        var defaults = new DocBuilder();
+        var withLogger = new DocBuilder();
+
+        await Assert.That(defaults.UseAssetMinify()).IsSameReferenceAs(defaults);
+        await Assert.That(withLogger.UseAssetMinify(NullLogger.Instance)).IsSameReferenceAs(withLogger);
+    }
+
     /// <summary>HtmlMinifyPlugin name is stable.</summary>
     /// <returns>Async test.</returns>
     [Test]

@@ -8,6 +8,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using SourceDocParser;
 using SourceDocParser.Model;
+using SourceDocParser.NuGet.Infrastructure;
 
 namespace NuStreamDocs.CSharpApiGenerator.Tests;
 
@@ -22,6 +23,9 @@ public class CSharpApiGeneratorHelperTests
 
     /// <summary>Package Count used by the test cases.</summary>
     private const int PackageCount = 2;
+
+    /// <summary>Package name used by offline fixtures.</summary>
+    private const string FixturePackage = "Fixture";
 
     /// <summary>DescribeInput renders each shape with its diagnostic shape.</summary>
     /// <returns>Async test.</returns>
@@ -60,6 +64,12 @@ public class CSharpApiGeneratorHelperTests
         await Assert.That(label).IsEqualTo("manifest:/r,assemblies:1@net10.0");
     }
 
+    /// <summary>An unset target framework produces an empty framework label.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DescribeInput_MissingFramework_UsesEmptySuffix() =>
+        await Assert.That(CSharpApiGenerator.DescribeInput(new LocalAssembliesInput(default, []))).IsEqualTo("assemblies:0@");
+
     /// <summary>BuildManifestJson emits the expected nuget-packages.json shape.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -84,11 +94,11 @@ public class CSharpApiGeneratorHelperTests
     public async Task InlinePackageInputsKeepIndependentManifests()
     {
         var cache = Path.Combine(Path.GetTempPath(), $"smkd-manifests-{Guid.NewGuid():N}");
-        var first = new NuGetPackagesInput([new("Fixture", "1.0.0")], cache, [TargetFramework]);
+        var first = new NuGetPackagesInput([new(FixturePackage, "1.0.0")], cache, [TargetFramework]);
         NuGetPackagesInput[] inputs =
         [
             first,
-            first with { Packages = [new("Fixture", "2.0.0")] },
+            first with { Packages = [new(FixturePackage, "2.0.0")] },
             first with { TfmPreference = ["netstandard2.0"] }
         ];
         try
@@ -148,6 +158,45 @@ public class CSharpApiGeneratorHelperTests
         }
     }
 
+    /// <summary>Builds both NuGet-backed source shapes without fetching packages.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task CreateOne_ManifestAndPackages_ConstructsSourcesOffline()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var manifestInput = new NuGetManifestInput(directory.FullName, directory.FullName);
+            var packagesInput = new NuGetPackagesInput([new(FixturePackage, "1.0.0")], directory.FullName);
+
+            var manifestSource = AssemblySourceFactory.CreateOne(manifestInput, NullLogger.Instance);
+            using var manifestLifetime = (NuGetAssemblySource)manifestSource;
+            var packagesSource = AssemblySourceFactory.CreateOne(packagesInput, NullLogger.Instance);
+            using var packagesLifetime = (NuGetAssemblySource)packagesSource;
+
+            await Assert.That(manifestSource).IsTypeOf<NuGetAssemblySource>();
+            await Assert.That(packagesSource).IsTypeOf<NuGetAssemblySource>();
+            await Assert.That(Directory.GetFiles(directory.FullName, "nuget-packages.json", SearchOption.AllDirectories)).HasSingleItem();
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    /// <summary>Rejects extensions of the input record that are not one of the supported shapes.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task UnrecognizedInput_ReportsItsShapeAndRejectsDiscovery()
+    {
+        var input = new UnrecognizedInput(new LocalAssembliesInput(TargetFramework, []));
+        var options = CSharpApiGeneratorOptions.From(input);
+
+        await Assert.That(CSharpApiGenerator.DescribeInput(input)).IsEqualTo(nameof(UnrecognizedInput));
+        await Assert.That(options.Validate).Throws<ArgumentException>();
+        await Assert.That(() => AssemblySourceFactory.CreateOne(input, NullLogger.Instance)).Throws<ArgumentException>();
+    }
+
     /// <summary>Stub IAssemblySource that yields no groups.</summary>
     private sealed class EmptySource : IAssemblySource
     {
@@ -163,4 +212,8 @@ public class CSharpApiGeneratorHelperTests
             yield break;
         }
     }
+
+    /// <summary>An unsupported extension through the record's protected copy constructor.</summary>
+    /// <param name="Original">Input providing the base record to copy.</param>
+    private sealed record UnrecognizedInput(CSharpApiGeneratorInput Original) : CSharpApiGeneratorInput(Original);
 }

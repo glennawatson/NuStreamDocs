@@ -253,7 +253,7 @@ public sealed class ByteKeywordSet
     {
         if (keywords.Length is 0)
         {
-            return new(new byte[1][][], ignoreCase, SearchValues.Create(ReadOnlySpan<byte>.Empty));
+            return new([], ignoreCase, SearchValues.Create(ReadOnlySpan<byte>.Empty));
         }
 
         var maxLen = 0;
@@ -318,12 +318,8 @@ public sealed class ByteKeywordSet
     /// <summary>Returns the case-flipped variant for ASCII letters; non-letters pass through unchanged.</summary>
     /// <param name="b">Byte to flip.</param>
     /// <returns>Flipped byte (or original).</returns>
-    private static byte CaseFlip(byte b) => b switch
-    {
-        >= (byte)'a' and <= (byte)'z' => (byte)(b & ~AsciiByteHelpers.AsciiCaseBit),
-        >= (byte)'A' and <= (byte)'Z' => (byte)(b | AsciiByteHelpers.AsciiCaseBit),
-        _ => b
-    };
+    private static byte CaseFlip(byte b) =>
+        AsciiByteHelpers.IsAsciiLetter(b) ? (byte)(b ^ AsciiByteHelpers.AsciiCaseBit) : b;
 
     /// <summary>Builds a <see cref="SearchValues{T}"/> from a 256-slot bool flag table.</summary>
     /// <param name="seen">Per-byte flag array.</param>

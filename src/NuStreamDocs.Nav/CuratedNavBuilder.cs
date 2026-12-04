@@ -106,8 +106,11 @@ internal static class CuratedNavBuilder
     private static NavNode BuildLeafEntry(in DirectoryPath inputRoot, in NavEntry entry, bool useDirectoryUrls)
     {
         FilePath path = Encoding.UTF8.GetString(entry.Path);
-        var title = ResolveTitle(inputRoot, entry, path);
-        return new(title, path, false, [], useDirectoryUrls);
+        var isExternal = NavPathHelper.IsExternalHttpUrl(entry.Path);
+        var title = ResolveTitle(inputRoot, entry, path, isExternal);
+        return isExternal
+            ? NavNode.CreateExternalLeaf(title, path, entry.Path)
+            : new(title, path, false, [], useDirectoryUrls);
     }
 
     /// <summary>Builds a section node and its children.</summary>
@@ -152,25 +155,20 @@ internal static class CuratedNavBuilder
     /// <param name="inputRoot">Docs root.</param>
     /// <param name="entry">Leaf entry.</param>
     /// <param name="path">Decoded path.</param>
+    /// <param name="isExternal">Whether the entry is an external URL.</param>
     /// <returns>Title bytes.</returns>
-    private static byte[] ResolveTitle(in DirectoryPath inputRoot, in NavEntry entry, in FilePath path)
+    private static byte[] ResolveTitle(in DirectoryPath inputRoot, in NavEntry entry, in FilePath path, bool isExternal)
     {
         if (entry.Title.Length > 0)
         {
             return [.. entry.Title];
         }
 
-        return IsAbsoluteUrl(entry.Path) || !PathLooksLikeMarkdown(entry.Path)
+        return isExternal || !PathLooksLikeMarkdown(entry.Path)
             ? Encoding.UTF8.GetBytes(path.FileNameWithoutExtension)
             : FrontmatterTitleReader.ReadBytes(inputRoot.File(path.Value))
                ?? Encoding.UTF8.GetBytes(path.FileNameWithoutExtension);
     }
-
-    /// <summary>Returns true when the UTF-8 path begins with <c>http://</c> or <c>https://</c>.</summary>
-    /// <param name="path">UTF-8 path bytes.</param>
-    /// <returns>True for absolute http(s) URLs.</returns>
-    private static bool IsAbsoluteUrl(ReadOnlySpan<byte> path) =>
-        path.StartsWith("http://"u8) || path.StartsWith("https://"u8);
 
     /// <summary>Returns true when the UTF-8 path ends with <c>.md</c> (case-insensitive ASCII).</summary>
     /// <param name="path">UTF-8 path bytes.</param>

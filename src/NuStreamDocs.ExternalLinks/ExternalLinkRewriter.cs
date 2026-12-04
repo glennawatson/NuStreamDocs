@@ -306,7 +306,7 @@ internal static class ExternalLinkRewriter
         ref ScanState state)
     {
         var attrsStart = lt + AnchorOpenLength;
-        var tagEndRel = html[attrsStart..].IndexOf((byte)'>');
+        var tagEndRel = FindAnchorBoundary(html[attrsStart..]);
         if (tagEndRel < 0)
         {
             return;
@@ -340,6 +340,25 @@ internal static class ExternalLinkRewriter
         WriteLabel(options.HiddenLabel, sink);
         state.LastEmit = close;
         state.Cursor = close;
+    }
+
+    /// <summary>Finds the closing angle of an anchor opener without stopping inside an attribute value.</summary>
+    /// <param name="tail">The input immediately after the anchor name.</param>
+    /// <returns>The closing angle's relative offset, or -1 when the opener is incomplete.</returns>
+    private static int FindAnchorBoundary(ReadOnlySpan<byte> tail)
+    {
+        var firstAngle = tail.IndexOf((byte)'>');
+        if (firstAngle < 0)
+        {
+            return firstAngle;
+        }
+
+        // Typical rendered attributes use double quotes throughout. Mixed quotes can nest, so
+        // their counts alone cannot tell whether the angle is inside an attribute.
+        var prefix = tail[..firstAngle];
+        return !prefix.Contains((byte)'\'') && (prefix.Count((byte)'"') & 1) == 0
+            ? firstAngle
+            : Utf8HtmlScanner.FindClosingAngle(tail);
     }
 
     /// <summary>Decides whether an anchor's attributes describe an external link this plugin should process.</summary>

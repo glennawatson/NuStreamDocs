@@ -2,8 +2,11 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Blog.Common;
@@ -11,8 +14,8 @@ namespace NuStreamDocs.Blog.Common;
 /// <summary>Walks a flat directory of <c>YYYY-MM-DD-slug.md</c> blog posts and returns the parsed metadata.</summary>
 public static class BlogPostScanner
 {
-    /// <summary>Initial post capacity.</summary>
-    private const int InitialPostCapacity = 64;
+    /// <summary>First pool capacity for a scan that exceeds its inline storage.</summary>
+    private const int InitialRentedPosts = 64;
 
     /// <summary>The expected filename date prefix length: <c>YYYY-MM-DD-</c>.</summary>
     private const int DatePrefixLength = 11;
@@ -29,11 +32,11 @@ public static class BlogPostScanner
     /// <summary>Length of the <c>YYYY-MM-DD</c> date itself, excluding the trailing hyphen.</summary>
     private const int DateLength = 10;
 
-    /// <summary>Length of the frontmatter fence (<c>---</c>).</summary>
-    private const int FrontmatterFenceLength = 3;
+    /// <summary>Space for a typical post header and excerpt, before renting a larger window.</summary>
+    private const int InitialReadSize = 2 * 1024;
 
-    /// <summary>Index of the third dash in the frontmatter fence.</summary>
-    private const int FrontmatterFenceLastIndex = 2;
+    /// <summary>Geometric growth for a full scan buffer.</summary>
+    private const long BufferGrowthFactor = 2;
 
     /// <summary>Scans <paramref name="postsRoot"/> for Wyam-style blog posts.</summary>
     /// <param name="postsRoot">Absolute path to the directory holding the post files.</param>
@@ -48,19 +51,67 @@ public static class BlogPostScanner
             return [];
         }
 
-        List<BlogPost> posts = [with(InitialPostCapacity)];
-        foreach (var path in postsRoot.EnumerateFiles("*.md", SearchOption.TopDirectoryOnly))
+        InlineArray16<BlogPost> initial = default;
+        Span<BlogPost> posts = initial;
+        BlogPost[]? rented = null;
+        var count = 0;
+        try
         {
-            var post = TryReadPost(path, docsRoot);
-            if (post is not null)
+            foreach (var path in postsRoot.EnumerateFiles("*.md", SearchOption.TopDirectoryOnly))
             {
-                posts.Add(post);
+                var post = TryReadPost(path, docsRoot);
+                if (post is null)
+                {
+                    continue;
+                }
+
+                if (count == posts.Length)
+                {
+                    var expanded = ArrayPool<BlogPost>.Shared.Rent(Math.Max(InitialRentedPosts, GetExpandedCapacity(count)));
+                    posts.CopyTo(expanded);
+                    if (rented is not null)
+                    {
+                        ArrayPool<BlogPost>.Shared.Return(rented, clearArray: true);
+                    }
+
+                    rented = expanded;
+                    posts = rented;
+                }
+
+                posts[count] = post;
+                count++;
+            }
+
+            var result = posts[..count].ToArray();
+            Array.Sort(result, static (left, right) => right.Published.CompareTo(left.Published));
+            return result;
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<BlogPost>.Shared.Return(rented, clearArray: true);
             }
         }
+    }
 
-        BlogPost[] array = [.. posts];
-        Array.Sort(array, BlogPostByPublishedDescending.Instance);
-        return array;
+    /// <summary>Reads the header and excerpt from the start of an open post and closes its handle.</summary>
+    /// <param name="handle">Readable handle owned by the scanner.</param>
+    /// <returns>Parsed fields and the owned excerpt bytes.</returns>
+    internal static (WyamFrontmatterReader.FrontmatterResult Fields, byte[] Excerpt) ReadPostContents(SafeFileHandle handle)
+    {
+        var reader = new PostReader(handle);
+        try
+        {
+            Span<byte> prefix = stackalloc byte[InitialReadSize];
+            var read = reader.Fill(prefix);
+            var available = prefix[..read];
+            return TryReadContents(available, read < prefix.Length, out var result) ? result : ReadMoreContents(ref reader, available);
+        }
+        finally
+        {
+            reader.Dispose();
+        }
     }
 
     /// <summary>Reads one post file and returns its <see cref="BlogPost"/>; returns null when the file is not a recognizable post.</summary>
@@ -69,7 +120,7 @@ public static class BlogPostScanner
     /// <returns>The parsed post, or null when the file isn't a Wyam-style post.</returns>
     private static BlogPost? TryReadPost(in FilePath absolutePath, in DirectoryPath docsRoot)
     {
-        var fileName = absolutePath.FileNameWithoutExtension;
+        var fileName = Path.GetFileNameWithoutExtension(absolutePath.AsSpan());
         if (fileName.Length <= DatePrefixLength
             || fileName[YearMonthSeparatorIndex] != '-'
             || fileName[MonthDaySeparatorIndex] != '-'
@@ -78,7 +129,7 @@ public static class BlogPostScanner
             return null;
         }
 
-        var datePart = fileName.AsSpan(0, DateLength);
+        var datePart = fileName[..DateLength];
         if (!DateOnly.TryParseExact(
             datePart,
             "yyyy-MM-dd",
@@ -89,19 +140,18 @@ public static class BlogPostScanner
             return null;
         }
 
-        var slugChars = fileName.AsSpan(DatePrefixLength);
-        var slugBytes = EncodeAscii(slugChars);
-        var bytes = absolutePath.ReadAllBytes();
-        var fm = WyamFrontmatterReader.Parse(bytes);
+        var slugChars = fileName[DatePrefixLength..];
+        var slugBytes = new byte[Encoding.UTF8.GetByteCount(slugChars)];
+        _ = Encoding.UTF8.GetBytes(slugChars, slugBytes);
+        var (fm, excerpt) = ReadPostContents(File.OpenHandle(absolutePath.Value));
 
         var published = fm.Published == default ? fileDate : fm.Published;
         var titleBytes = fm.Title is [_, ..] ? fm.Title : HumanizeAsciiSlug(slugBytes);
-        var excerptBytes = ExtractExcerpt(bytes, fm.BodyStartOffset);
 
         // BCL boundary: Path.GetRelativePath operates on string paths.
-        var relativePathString = Path.GetRelativePath(docsRoot.Value, absolutePath.Value);
-        var relativePath = NormalizeRelativeFilePath(relativePathString);
-        var relativeUrlBytes = NormalizeRelativePathBytes(relativePathString);
+        FilePath relativePath = Path.GetRelativePath(docsRoot.Value, absolutePath.Value);
+        relativePath = relativePath.Replace('\\', '/');
+        var relativeUrlBytes = Utf8Encoder.Encode(relativePath.Value);
 
         return new(
             relativePath,
@@ -113,83 +163,111 @@ public static class BlogPostScanner
             fm.Author,
             published,
             fm.Tags,
-            excerptBytes);
+            excerpt);
     }
 
-    /// <summary>Encodes ASCII <paramref name="slug"/> chars (filename stem after the date prefix) as a fresh UTF-8 byte array.</summary>
-    /// <param name="slug">Slug chars; assumed ASCII.</param>
-    /// <returns>UTF-8 bytes.</returns>
-    private static byte[] EncodeAscii(in ReadOnlySpan<char> slug)
+    /// <summary>Extends a full read window until the requested post data is complete.</summary>
+    /// <param name="reader">Reader positioned immediately after the prefix.</param>
+    /// <param name="prefix">Bytes already read from the start of the post.</param>
+    /// <returns>Parsed fields and the owned excerpt bytes.</returns>
+    private static (WyamFrontmatterReader.FrontmatterResult Fields, byte[] Excerpt) ReadMoreContents(scoped ref PostReader reader, scoped ReadOnlySpan<byte> prefix)
     {
-        if (slug.IsEmpty)
+        byte[]? rented = null;
+        try
         {
-            return [];
-        }
-
-        var dst = new byte[slug.Length];
-        for (var i = 0; i < slug.Length; i++)
-        {
-            dst[i] = (byte)slug[i];
-        }
-
-        return dst;
-    }
-
-    /// <summary>Normalizes a source-relative path to a forward-slashed <see cref="FilePath"/>.</summary>
-    /// <param name="relativePath">Source path returned from <see cref="Path.GetRelativePath(string, string)"/>.</param>
-    /// <returns>Forward-slashed file path.</returns>
-    private static FilePath NormalizeRelativeFilePath(string relativePath) =>
-        string.IsNullOrEmpty(relativePath) || !relativePath.AsSpan().Contains('\\')
-            ? (FilePath)relativePath
-            : (FilePath)relativePath.Replace('\\', '/');
-
-    /// <summary>Normalizes a source-relative path to forward-slashed UTF-8 bytes.</summary>
-    /// <param name="relativePath">Source path returned from <see cref="Path.GetRelativePath(string, string)"/>.</param>
-    /// <returns>Forward-slashed UTF-8 bytes.</returns>
-    private static byte[] NormalizeRelativePathBytes(string relativePath)
-    {
-        if (string.IsNullOrEmpty(relativePath))
-        {
-            return [];
-        }
-
-        var dst = new byte[Encoding.UTF8.GetByteCount(relativePath)];
-        var written = Encoding.UTF8.GetBytes(relativePath, dst);
-        for (var i = 0; i < written; i++)
-        {
-            if (dst[i] is (byte)'\\')
+            var buffered = prefix;
+            Span<byte> probe = stackalloc byte[1];
+            while (true)
             {
-                dst[i] = (byte)'/';
+                if (reader.Fill(probe) is 0)
+                {
+                    _ = TryReadContents(buffered, true, out var complete);
+                    return complete;
+                }
+
+                var requested = GetExpandedCapacity(buffered.Length);
+                var expanded = ArrayPool<byte>.Shared.Rent(requested);
+                buffered.CopyTo(expanded);
+                if (rented is not null)
+                {
+                    ArrayPool<byte>.Shared.Return(rented);
+                }
+
+                rented = expanded;
+                rented[buffered.Length] = probe[0];
+                var used = buffered.Length + 1;
+                var remainder = rented.AsSpan(used);
+                var read = reader.Fill(remainder);
+                buffered = rented.AsSpan(0, used + read);
+                if (TryReadContents(buffered, read < remainder.Length, out var result))
+                {
+                    return result;
+                }
             }
         }
-
-        return dst;
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
     }
 
-    /// <summary>Pulls the first non-empty paragraph from the body as a plain-text excerpt.</summary>
-    /// <param name="bytes">UTF-8 bytes of the full markdown source.</param>
-    /// <param name="bodyOffset">Byte offset where the body begins.</param>
-    /// <returns>Excerpt with trailing newlines trimmed; empty when no paragraph is found.</returns>
-    private static byte[] ExtractExcerpt(byte[] bytes, int bodyOffset)
+    /// <summary>Returns the room required for at least one more element in a full buffer.</summary>
+    /// <param name="capacity">Current buffer capacity.</param>
+    /// <returns>The next capacity to request from the pool.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int GetExpandedCapacity(int capacity) =>
+        Math.Max(capacity + 1, (int)Math.Min(capacity * BufferGrowthFactor, Array.MaxLength));
+
+    /// <summary>Parses the post data once both the header and excerpt boundaries are known.</summary>
+    /// <param name="bytes">Post bytes available so far.</param>
+    /// <param name="endOfInput">Whether there are no further bytes.</param>
+    /// <param name="result">Parsed fields and the excerpt when complete.</param>
+    /// <returns>Whether no further reads are needed.</returns>
+    private static bool TryReadContents(
+        ReadOnlySpan<byte> bytes,
+        bool endOfInput,
+        out (WyamFrontmatterReader.FrontmatterResult Fields, byte[] Excerpt) result)
     {
-        if (bodyOffset >= bytes.Length)
+        var markdown = Utf8Bom.Strip(bytes);
+        if (!WyamFrontmatterReader.TryLocateHeader(markdown, endOfInput, out var header, out var bodyStart)
+            || !TryFindExcerpt(markdown[bodyStart..], endOfInput, out var excerpt))
         {
-            return [];
+            result = default;
+            return false;
         }
 
-        var body = bytes.AsSpan(bodyOffset);
+        result = (WyamFrontmatterReader.ParseHeader(markdown[header], bodyStart), excerpt.ToArray());
+        return true;
+    }
+
+    /// <summary>Identifies the first accepted body line only when its entire content is available.</summary>
+    /// <param name="body">Available body bytes.</param>
+    /// <param name="endOfInput">Whether an unterminated line is actually complete.</param>
+    /// <param name="excerpt">Trimmed excerpt bytes when found.</param>
+    /// <returns>Whether the excerpt is found or the body is exhausted.</returns>
+    private static bool TryFindExcerpt(ReadOnlySpan<byte> body, bool endOfInput, out ReadOnlySpan<byte> excerpt)
+    {
         while (!body.IsEmpty)
         {
             var lineEnd = body.IndexOf((byte)'\n');
             if (lineEnd < 0)
             {
+                if (!endOfInput)
+                {
+                    break;
+                }
+
                 lineEnd = body.Length;
             }
 
             var line = body[..lineEnd].TrimEnd((byte)'\r').Trim((byte)' ').Trim((byte)'\t');
-            if (!line.IsEmpty && !IsAtxHeading(line) && !IsFrontmatterFence(line))
+            if (!line.IsEmpty && !line.StartsWith("#"u8) && !line.SequenceEqual("---"u8))
             {
-                return line.ToArray();
+                excerpt = line;
+                return true;
             }
 
             if (lineEnd >= body.Length)
@@ -200,11 +278,12 @@ public static class BlogPostScanner
             body = body[(lineEnd + 1)..];
         }
 
-        return [];
+        excerpt = [];
+        return endOfInput;
     }
 
     /// <summary>Title-cases <c>my-cool-post</c> ASCII slug bytes into <c>My Cool Post</c> as a fallback when no Title frontmatter is present.</summary>
-    /// <param name="slug">ASCII slug bytes.</param>
+    /// <param name="slug">UTF-8 slug bytes.</param>
     /// <returns>Spaced title-case rendering as UTF-8 bytes.</returns>
     private static byte[] HumanizeAsciiSlug(ReadOnlySpan<byte> slug)
     {
@@ -276,40 +355,88 @@ public static class BlogPostScanner
     private static byte AsciiToUpperByte(byte b) =>
         b is >= (byte)'a' and <= (byte)'z' ? (byte)(b - AsciiByteHelpers.AsciiCaseBit) : b;
 
-    /// <summary>Returns true when <paramref name="line"/> starts an ATX heading.</summary>
-    /// <param name="line">Candidate line.</param>
-    /// <returns>True when the line starts with <c>#</c>.</returns>
-    private static bool IsAtxHeading(ReadOnlySpan<byte> line) => line is [(byte)'#', ..];
-
-    /// <summary>Returns true when <paramref name="line"/> is exactly a frontmatter fence.</summary>
-    /// <param name="line">Candidate line.</param>
-    /// <returns>True when the line is exactly <c>---</c>.</returns>
-    private static bool IsFrontmatterFence(ReadOnlySpan<byte> line) =>
-        line.Length == FrontmatterFenceLength
-        && line[0] is (byte)'-'
-        && line[1] is (byte)'-'
-        && line[FrontmatterFenceLastIndex] is (byte)'-';
-
-    /// <summary>Comparer that orders posts by <see cref="BlogPost.Published"/> descending.</summary>
-    private sealed class BlogPostByPublishedDescending : IComparer<BlogPost>
+    /// <summary>Reads an owned post handle sequentially.</summary>
+    /// <param name="handle">Readable handle owned by this reader.</param>
+    private ref struct PostReader(SafeFileHandle handle)
     {
-        /// <summary>Singleton instance.</summary>
-        public static readonly BlogPostByPublishedDescending Instance = new();
+#if !NET11_0_OR_GREATER
+        /// <summary>FileStream's unbuffered setting. The reader supplies its own buffer.</summary>
+        private const int Unbuffered = 1;
 
-        /// <inheritdoc/>
-        public int Compare(BlogPost? x, BlogPost? y)
+        /// <summary>Stream used when the runtime does not support offset reads for this handle.</summary>
+        private FileStream? _fallback;
+#endif
+
+        /// <summary>Next offset in the post.</summary>
+        private long _offset;
+
+        /// <summary>Fills the destination, stopping early only at end of input.</summary>
+        /// <param name="destination">Storage for the next bytes.</param>
+        /// <returns>Number of bytes read.</returns>
+        public int Fill(scoped Span<byte> destination)
         {
-            if (ReferenceEquals(x, y))
+            var used = 0;
+            while (used < destination.Length)
             {
-                return 0;
+                var read = Read(destination[used..]);
+                if (read is 0)
+                {
+                    break;
+                }
+
+                used += read;
             }
 
-            if (x is null)
+            return used;
+        }
+
+        /// <summary>Closes the source handle.</summary>
+        public void Dispose()
+        {
+#if !NET11_0_OR_GREATER
+            if (_fallback is not null)
             {
-                return 1;
+                _fallback.Dispose();
+                return;
+            }
+#endif
+            handle.Dispose();
+        }
+
+        /// <summary>Reads the next available bytes.</summary>
+        /// <param name="destination">Storage for the next bytes.</param>
+        /// <returns>Number of bytes read, or zero at end of input.</returns>
+        private int Read(scoped Span<byte> destination)
+        {
+#if !NET11_0_OR_GREATER
+            if (_fallback is not null)
+            {
+                return _fallback.Read(destination);
             }
 
-            return y is null ? -1 : y.Published.CompareTo(x.Published);
+            try
+            {
+                return ReadAtOffset(destination);
+            }
+            catch (NotSupportedException)
+            {
+                // .NET 10 rejects nonseekable handles before reading any bytes.
+                _fallback = new(handle, FileAccess.Read, Unbuffered);
+                return _fallback.Read(destination);
+            }
+#else
+            return ReadAtOffset(destination);
+#endif
+        }
+
+        /// <summary>Reads available bytes and advances the next requested offset.</summary>
+        /// <param name="destination">Storage for the next bytes.</param>
+        /// <returns>Number of bytes read.</returns>
+        private int ReadAtOffset(scoped Span<byte> destination)
+        {
+            var read = RandomAccess.Read(handle, destination, _offset);
+            _offset += read;
+            return read;
         }
     }
 }

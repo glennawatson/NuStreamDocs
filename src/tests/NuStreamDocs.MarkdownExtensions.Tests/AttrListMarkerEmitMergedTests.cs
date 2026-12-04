@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Globalization;
 using System.Text;
 using NuStreamDocs.MarkdownExtensions.AttrList.Bytes;
 
@@ -73,6 +74,62 @@ public class AttrListMarkerEmitMergedTests
         var merged = EmitMerged(" data-a=\"1\" data-b=\"2\"", "#x");
         await Assert.That(merged).IsEqualTo(" data-a=\"1\" data-b=\"2\" id=\"x\"");
     }
+
+    /// <summary>Incomplete values and unsupported name starts do not consume subsequent valid attributes.</summary>
+    /// <param name="existing">Existing opening-tag attributes.</param>
+    /// <param name="body">Attr-list body.</param>
+    /// <param name="expected">The merged attribute list.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("   ", "#only", " id=\"only\"")]
+    [Arguments(" % a=plain b=", ".x", " a=\"plain\" b class=\"x\"")]
+    [Arguments(" _ns:tag-1.x=\"\"", "#x", " _ns:tag-1.x=\"\" id=\"x\"")]
+    [Arguments(" :custom=\"t\"", "#x", " :custom=\"t\" id=\"x\"")]
+    [Arguments("", "title=", " title")]
+    [Arguments("", "title=\"unclosed", " title=\"unclosed\"")]
+    [Arguments("", ". =invalid", "")]
+    [Arguments("", "download\trole=button", " download role=\"button\"")]
+    public async Task EmitMerged_AttributeTokenBoundaries_PreserveOtherAttributes(string existing, string body, string expected) =>
+        await Assert.That(EmitMerged(existing, body)).IsEqualTo(expected);
+
+    /// <summary>Caps apply independently to class and key tokens, preserving the first entries in source order.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task EmitMerged_MoreThanCap_PreservesEarlierClassAndKeyTokens()
+    {
+        const int MaximumTokens = 16;
+        StringBuilder source = new();
+        for (var i = 0; i <= MaximumTokens; i++)
+        {
+            _ = source.Append(CultureInfo.InvariantCulture, $".c{i} data-k{i}=v{i} ");
+        }
+
+        var output = EmitMerged(string.Empty, source.ToString());
+        await Assert.That(output).StartsWith(" class=\"c0 c1");
+        await Assert.That(output).Contains("c15\"");
+        await Assert.That(output).EndsWith("data-k15=\"v15\"");
+        await Assert.That(output).DoesNotContain("c16");
+        await Assert.That(output).DoesNotContain("data-k16");
+    }
+
+    /// <summary>Truncated and non-attribute braces do not match the token grammar.</summary>
+    /// <param name="source">Markup with malformed braces.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("{")]
+    [Arguments("{  business")]
+    [Arguments("{ 7 }")]
+    [Arguments("{%plain}")]
+    [Arguments("{  ")]
+    [Arguments("no brace")]
+    public async Task TryMatchMarker_MalformedBrace_DoesNotRecognizeAttributeList(string source) =>
+        await Assert.That(AttrListMarker.TryMatchMarker(Encoding.UTF8.GetBytes(source), 0, out _, out _, out _)).IsFalse();
+
+    /// <summary>A dangling brace does not count as a potential attribute-list opener.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task IndexOfOpener_TruncatedBrace_DoesNotMatch() =>
+        await Assert.That(AttrListMarker.IndexOfOpener("literal {"u8)).IsEqualTo(-1);
 
     /// <summary>Runs <c>EmitMerged</c> over a synthetic source span and returns the UTF-8 result as a string.</summary>
     /// <param name="existingAttrs">Existing attribute fragment (with leading space when non-empty).</param>

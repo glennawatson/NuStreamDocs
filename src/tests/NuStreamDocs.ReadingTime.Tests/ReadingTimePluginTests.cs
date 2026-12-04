@@ -33,6 +33,22 @@ public class ReadingTimePluginTests
     public async Task NameIsStable() =>
         await Assert.That(new ReadingTimePlugin().Name.SequenceEqual("reading-time"u8)).IsTrue();
 
+    /// <summary>The post-render hook uses the normal plugin band.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task PostRenderPriority_UsesNormalBand() =>
+        await Assert.That(new ReadingTimePlugin().PostRenderPriority).IsEqualTo(new(PluginBand.Normal));
+
+    /// <summary>Only nonempty output needs to run the reading-time hook.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task NeedsRewrite_EmptyAndNonemptyHtml_OnlyRewritesNonemptyHtml()
+    {
+        var plugin = new ReadingTimePlugin();
+        await Assert.That(plugin.NeedsRewrite([])).IsFalse();
+        await Assert.That(plugin.NeedsRewrite(HeadingHtml)).IsTrue();
+    }
+
     /// <summary>Frontmatter and fenced code are not counted.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -47,6 +63,12 @@ public class ReadingTimePluginTests
     [Test]
     public async Task CounterIgnoresPunctuationTokens() =>
         await Assert.That(WordCounter.Count("a - b *** c"u8)).IsEqualTo(LongMinutes);
+
+    /// <summary>Letters outside ASCII count as words, not as individual UTF-8 bytes.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Count_NonAsciiToken_CountsAsOneWord() =>
+        await Assert.That(WordCounter.Count("你好"u8)).IsEqualTo(1);
 
     /// <summary>Short pages round up to one minute and the block follows the H1.</summary>
     /// <returns>Async test.</returns>
@@ -77,15 +99,19 @@ public class ReadingTimePluginTests
         await Assert.That(html).Contains("PT3M\">3 min read");
     }
 
-    /// <summary>Options change the rate and label.</summary>
-    /// <returns>Async test.</returns>
+    /// <summary>The plugin applies a custom label and falls back to its default rate when the configured rate is invalid.</summary>
+    /// <param name="wordsPerMinute">Configured reading rate.</param>
+    /// <param name="expectedMinutes">Estimated minutes for the fixture.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task OptionsChangeRateAndLabel()
+    [Arguments(LongWordCount, 1)]
+    [Arguments(0, LongMinutes)]
+    public async Task PostRender_ConfiguredRateAndLabel_UsesExpectedEstimate(int wordsPerMinute, int expectedMinutes)
     {
         var source = Encoding.UTF8.GetBytes(string.Join(' ', Enumerable.Repeat("word", LongWordCount)));
-        ReadingTimePlugin plugin = new(new(LongWordCount, [.. "minutes"u8]));
+        ReadingTimePlugin plugin = new(new(wordsPerMinute, [.. "minutes"u8]));
         var html = Run(plugin, source, HeadingHtml);
-        await Assert.That(html).Contains("PT1M\">1 minutes");
+        await Assert.That(html).Contains($"PT{expectedMinutes}M\">{expectedMinutes} minutes");
     }
 
     /// <summary>Frontmatter number overrides the estimate.</summary>

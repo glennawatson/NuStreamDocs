@@ -29,6 +29,38 @@ public class AutorefsRewriterFileWalkTests
         await Assert.That(html).Contains("/api/foo.html");
     }
 
+    /// <summary>Both file walks skip files without reference markers and retain their original bytes.</summary>
+    /// <param name="logged">Whether to use the diagnostic overload.</param>
+    /// <param name="cancellationToken">Cancellation for test file operations.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RewriteAll_SkipsPlainSibling(bool logged, CancellationToken cancellationToken)
+    {
+        const string Plain = "<p>Plain sibling</p>";
+        using ScratchDir temp = new();
+        var plain = Path.Combine(temp.Root, "untouched.html");
+        var linked = Path.Combine(temp.Root, PageFile);
+        await File.WriteAllTextAsync(plain, Plain, cancellationToken);
+        await File.WriteAllTextAsync(linked, "<a href=\"@autoref:foo\">link</a>", cancellationToken);
+        var registry = new AutorefsRegistry();
+        registry.Register("foo"u8, [.. "/file.html"u8], default);
+
+        if (logged)
+        {
+            var totals = AutorefsRewriter.RewriteAll(temp.Root, registry, NullLogger.Instance);
+            await Assert.That(totals).IsEqualTo((1, 0));
+        }
+        else
+        {
+            await Assert.That(AutorefsRewriter.RewriteAll(temp.Root, registry)).IsEqualTo(1);
+        }
+
+        await Assert.That(await File.ReadAllTextAsync(plain, cancellationToken)).IsEqualTo(Plain);
+        await Assert.That(await File.ReadAllTextAsync(linked, cancellationToken)).IsEqualTo("<a href=\"/file.html\">link</a>");
+    }
+
     /// <summary>RewriteAll with logger reports resolved + missing counts.</summary>
     /// <returns>Async test.</returns>
     [Test]

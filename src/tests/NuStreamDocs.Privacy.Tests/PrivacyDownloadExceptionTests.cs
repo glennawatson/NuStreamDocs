@@ -35,4 +35,16 @@ public class PrivacyDownloadExceptionTests
         PrivacyDownloadException ex = new("oops", inner);
         await Assert.That(ex.InnerException).IsEqualTo(inner);
     }
+
+    /// <summary>Reports a count and first URL when more than one download fails.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Constructor_SeveralFailures_PreservesUrlsAndSummarizesFailureCount()
+    {
+        string[] urls = ["https://first.test/a.png", "https://second.test/b.png"];
+        var exception = new PrivacyDownloadException(urls);
+
+        await Assert.That(exception.Message).IsEqualTo("Privacy plugin: 2 external assets failed to download (first: https://first.test/a.png)");
+        await Assert.That(exception.FailedUrls).IsSameReferenceAs(urls);
+    }
 }

@@ -114,7 +114,7 @@ public sealed class GoogleFontProvider : IFontProvider
     /// <returns><see langword="true"/> when the block should be kept.</returns>
     private static bool SubsetWanted(byte[] subsetName, byte[][] requested)
     {
-        if (subsetName is [])
+        if (subsetName.Length is 0)
         {
             return true;
         }

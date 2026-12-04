@@ -8,23 +8,11 @@ using System.IO.Compression;
 
 namespace NuStreamDocs.Fonts;
 
-/// <summary>Reads vertical metrics out of a woff2 font by decompressing its table block and reusing <see cref="SfntTableReader"/>.</summary>
+/// <summary>Reads vertical metrics from a woff2 font.</summary>
 public static class Woff2Reader
 {
     /// <summary>Woff2 signature <c>wOF2</c>.</summary>
     private const uint Woff2Signature = 0x774F4632;
-
-    /// <summary>Sfnt version stamped on the synthetic font we hand to <see cref="SfntTableReader"/>.</summary>
-    private const uint SfntVersionTrueType = 0x00010000;
-
-    /// <summary>Big-endian tag <c>head</c>.</summary>
-    private const uint HeadTag = 0x68656164;
-
-    /// <summary>Big-endian tag <c>hhea</c>.</summary>
-    private const uint HheaTag = 0x68686561;
-
-    /// <summary>Big-endian tag <c>OS/2</c>.</summary>
-    private const uint Os2Tag = 0x4F532F32;
 
     /// <summary>Size in bytes of the woff2 header.</summary>
     private const int HeaderSize = 48;
@@ -35,23 +23,8 @@ public static class Woff2Reader
     /// <summary>Offset of <c>totalCompressedSize</c> in the woff2 header.</summary>
     private const int TotalCompressedSizeOffset = 20;
 
-    /// <summary>Size in bytes of the sfnt offset table.</summary>
-    private const int SfntOffsetTableSize = 12;
-
-    /// <summary>Offset of <c>numTables</c> in the sfnt offset table.</summary>
-    private const int SfntNumTablesOffset = 4;
-
-    /// <summary>Size in bytes of one sfnt table record.</summary>
-    private const int SfntRecordSize = 16;
-
     /// <summary>Byte length of the 4-byte arbitrary-tag field.</summary>
     private const int ArbitraryTagSize = 4;
-
-    /// <summary>Offset of the table <c>offset</c> field within an sfnt table record.</summary>
-    private const int RecordOffsetField = 8;
-
-    /// <summary>Offset of the table <c>length</c> field within an sfnt table record.</summary>
-    private const int RecordLengthField = 12;
 
     /// <summary>Sentinel known-tag index meaning a 4-byte tag follows the flags byte.</summary>
     private const int ArbitraryTagIndex = 63;
@@ -114,7 +87,7 @@ public static class Woff2Reader
             return null;
         }
 
-        var rented = ArrayPool<byte>.Shared.Rent(blockSize == 0 ? 1 : blockSize);
+        var rented = ArrayPool<byte>.Shared.Rent(blockSize);
         try
         {
             var block = rented.AsSpan(0, blockSize);
@@ -122,7 +95,10 @@ public static class Woff2Reader
                 woff2.Slice(directoryEnd, (int)totalCompressedSize),
                 block,
                 out var written) && written >= blockSize
-                ? ReconstructAndRead(block, tables)
+                ? SfntTableReader.ReadTables(
+                    FindTable(block, tables, HeadIndex),
+                    FindTable(block, tables, HheaIndex),
+                    FindTable(block, tables, Os2Index))
                 : null;
         }
         finally
@@ -147,14 +123,15 @@ public static class Woff2Reader
         var offset = 0;
         for (var i = 0; i < tables.Length; i++)
         {
-            if (!TryReadDirectoryEntry(woff2, ref pos, offset, out tables[i]))
+            if (!TryReadDirectoryEntry(woff2, ref pos, offset, out tables[i])
+                || tables[i].OnDiskLength > (uint)(int.MaxValue - offset))
             {
                 directoryEnd = 0;
                 blockSize = 0;
                 return false;
             }
 
-            offset += tables[i].OnDiskLength;
+            offset += (int)tables[i].OnDiskLength;
         }
 
         directoryEnd = pos;
@@ -203,43 +180,16 @@ public static class Woff2Reader
             return false;
         }
 
-        table = new(knownIndex, blockOffset, (int)originalLength, (int)onDiskLength, transformed);
+        table = new(knownIndex, blockOffset, onDiskLength, transformed);
         return true;
     }
 
-    /// <summary>Builds a minimal sfnt from the <c>head</c>/<c>hhea</c>/<c>OS/2</c> slices of <paramref name="block"/> and reads its metrics.</summary>
-    /// <param name="block">Decompressed table block.</param>
-    /// <param name="tables">Parsed table directory.</param>
-    /// <returns>The metrics, or <see langword="null"/> when a required table is missing or transformed.</returns>
-    private static FontMetrics? ReconstructAndRead(ReadOnlySpan<byte> block, Woff2Table[] tables)
-    {
-        Span<(uint Tag, int Offset, int Length)> slices = stackalloc (uint, int, int)[3];
-        var found = 0;
-        var hasHead = false;
-        var hasHhea = false;
-        AddSlice(block, tables, HeadIndex, HeadTag, slices, ref found, ref hasHead);
-        AddSlice(block, tables, HheaIndex, HheaTag, slices, ref found, ref hasHhea);
-        var ignored = false;
-        AddSlice(block, tables, Os2Index, Os2Tag, slices, ref found, ref ignored);
-        return !hasHead || !hasHhea ? null : SfntTableReader.TryRead(BuildSfnt(block, slices[..found]));
-    }
-
-    /// <summary>Appends the slice for the given known-tag index to <paramref name="slices"/> when present and untransformed.</summary>
+    /// <summary>Finds the first untransformed table for the requested known tag.</summary>
     /// <param name="block">Decompressed table block.</param>
     /// <param name="tables">Parsed table directory.</param>
     /// <param name="knownIndex">Known-tag index to look for.</param>
-    /// <param name="tag">Big-endian tag to record.</param>
-    /// <param name="slices">Destination slice list.</param>
-    /// <param name="found">Running count of recorded slices.</param>
-    /// <param name="present">Set to <see langword="true"/> when the slice was added.</param>
-    private static void AddSlice(
-        ReadOnlySpan<byte> block,
-        Woff2Table[] tables,
-        int knownIndex,
-        uint tag,
-        Span<(uint Tag, int Offset, int Length)> slices,
-        ref int found,
-        ref bool present)
+    /// <returns>The table bytes, or an empty span if the tag is absent or invalid.</returns>
+    private static ReadOnlySpan<byte> FindTable(ReadOnlySpan<byte> block, Woff2Table[] tables, int knownIndex)
     {
         for (var i = 0; i < tables.Length; i++)
         {
@@ -248,45 +198,10 @@ public static class Woff2Reader
                 continue;
             }
 
-            if (tables[i].Offset + tables[i].OriginalLength > block.Length)
-            {
-                return;
-            }
-
-            slices[found] = (tag, tables[i].Offset, tables[i].OriginalLength);
-            found++;
-            present = true;
-            return;
-        }
-    }
-
-    /// <summary>Assembles a minimal sfnt blob from the given table slices.</summary>
-    /// <param name="block">Decompressed table block.</param>
-    /// <param name="slices">The tables to include (tag, offset within <paramref name="block"/>, length).</param>
-    /// <returns>The sfnt bytes.</returns>
-    private static byte[] BuildSfnt(ReadOnlySpan<byte> block, ReadOnlySpan<(uint Tag, int Offset, int Length)> slices)
-    {
-        var size = SfntOffsetTableSize + (slices.Length * SfntRecordSize);
-        for (var i = 0; i < slices.Length; i++)
-        {
-            size += slices[i].Length;
+            return block.Slice(tables[i].Offset, (int)tables[i].OnDiskLength);
         }
 
-        var sfnt = new byte[size];
-        BinaryPrimitives.WriteUInt32BigEndian(sfnt.AsSpan(0), SfntVersionTrueType);
-        BinaryPrimitives.WriteUInt16BigEndian(sfnt.AsSpan(SfntNumTablesOffset), (ushort)slices.Length);
-        var bodyOffset = SfntOffsetTableSize + (slices.Length * SfntRecordSize);
-        for (var i = 0; i < slices.Length; i++)
-        {
-            var rec = sfnt.AsSpan(SfntOffsetTableSize + (i * SfntRecordSize));
-            BinaryPrimitives.WriteUInt32BigEndian(rec, slices[i].Tag);
-            BinaryPrimitives.WriteUInt32BigEndian(rec[RecordOffsetField..], (uint)bodyOffset);
-            BinaryPrimitives.WriteUInt32BigEndian(rec[RecordLengthField..], (uint)slices[i].Length);
-            block.Slice(slices[i].Offset, slices[i].Length).CopyTo(sfnt.AsSpan(bodyOffset));
-            bodyOffset += slices[i].Length;
-        }
-
-        return sfnt;
+        return [];
     }
 
     /// <summary>Reads a woff2 UIntBase128 value (big-endian, 7 bits per byte, high bit = continuation, at most 5 bytes, no leading-zero byte).</summary>
@@ -324,13 +239,11 @@ public static class Woff2Reader
     /// <summary>One parsed woff2 table-directory entry.</summary>
     /// <param name="KnownIndex">Known-tag index, or 63 for an arbitrary tag.</param>
     /// <param name="Offset">Byte offset of the table within the decompressed block.</param>
-    /// <param name="OriginalLength">The table's uncompressed/untransformed length.</param>
     /// <param name="OnDiskLength">The table's length within the decompressed block (transformed length when transformed).</param>
     /// <param name="Transformed">Whether the table is stored in a transformed form.</param>
     private readonly record struct Woff2Table(
         int KnownIndex,
         int Offset,
-        int OriginalLength,
-        int OnDiskLength,
+        uint OnDiskLength,
         bool Transformed);
 }

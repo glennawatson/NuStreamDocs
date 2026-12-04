@@ -96,7 +96,7 @@ public static class MarkdownRenderer
         _blockBufferCache = null;
         if (blockBuffer is null)
         {
-            blockBuffer = new(InitialBlockCapacity);
+            blockBuffer = new(Math.Max(InitialBlockCapacity, BlockScanner.CountLines(markdown)));
         }
         else
         {

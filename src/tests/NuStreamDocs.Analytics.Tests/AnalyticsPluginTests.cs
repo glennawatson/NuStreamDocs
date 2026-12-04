@@ -17,6 +17,9 @@ public class AnalyticsPluginTests
     /// <summary>Gets the site domain used by the Plausible tests.</summary>
     private static ReadOnlySpan<byte> Domain => "example.com"u8;
 
+    /// <summary>Gets a valid generic site identifier for tests not tied to one service.</summary>
+    private static ReadOnlySpan<byte> SiteId => "site-id"u8;
+
     /// <summary>Only absolute script URLs get a CORS attribute with integrity.</summary>
     /// <param name="url">Explicit script URL.</param>
     /// <param name="integrity">Integrity metadata to emit.</param>
@@ -33,6 +36,35 @@ public class AnalyticsPluginTests
             $"<script defer src=\"{url}\" integrity=\"{integrity}\"{expectedCors} data-cf-beacon='{{\"token\": \"pinned\"}}'></script>\n");
     }
 
+    /// <summary>A pinned Google script retains its query and fragment when the measurement ID is added.</summary>
+    /// <param name="integrity">Integrity token for the tracking script.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments(ScriptIntegrity)]
+    public async Task PinnedGoogleScriptPreservesQueryAndFragment(string integrity)
+    {
+        var options = new AnalyticsOptions(AnalyticsProvider.GoogleAnalytics, [.. "G-PINNED"u8], [.. "https://stats.example.com/gtag.js?v=1#tracking"u8])
+        {
+            ScriptIntegrity = Encoding.UTF8.GetBytes(integrity),
+        };
+        await Assert.That(Render(options)).Contains(
+            $"src=\"https://stats.example.com/gtag.js?v=1&amp;id=G-PINNED#tracking\" integrity=\"{integrity}\" crossorigin=\"anonymous\"");
+    }
+
+    /// <summary>Complete digests are accepted for all supported SHA-2 algorithms.</summary>
+    /// <param name="algorithm">Integrity algorithm name.</param>
+    /// <param name="bytes">Byte count of the digest before Base64 encoding.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("sha384", 48)]
+    [Arguments("sha512", 64)]
+    public async Task PinnedBeaconAcceptsFullDigest(string algorithm, int bytes)
+    {
+        var integrity = $"{algorithm}-{Convert.ToBase64String(new byte[bytes])}";
+        var options = new AnalyticsOptions(AnalyticsProvider.CloudflareWebAnalytics, [.. "pinned"u8], [.. "/beacon.js"u8]) { ScriptIntegrity = Encoding.UTF8.GetBytes(integrity) };
+        await Assert.That(Render(options)).Contains($" integrity=\"{integrity}\"");
+    }
+
     /// <summary>Rejects integrity options that do not identify an immutable URL and a complete digest.</summary>
     /// <param name="url">Configured script URL.</param>
     /// <param name="integrity">Integrity metadata to validate.</param>
@@ -40,6 +72,7 @@ public class AnalyticsPluginTests
     [Test]
     [Arguments("", ScriptIntegrity)]
     [Arguments("/js/beacon-1.js", "sha256-YWJj")]
+    [Arguments("/js/beacon-1.js", "sha256YWJj")]
     [Arguments("/js/beacon-1.js", "sha256-%%%")]
     [Arguments("/js/beacon-1.js", "md5-YWJj")]
     public async Task RejectsInvalidIntegrity(string url, string integrity) =>
@@ -97,6 +130,13 @@ public class AnalyticsPluginTests
             "<script defer src=\"https://stats.example.com/script.js?a=1&amp;b=2\" data-website-id=\"1f2e-3d4c\"></script>\n");
     }
 
+    /// <summary>Without an override, Umami loads the service's hosted script.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task UmamiUsesHostedScriptByDefault() =>
+        await Assert.That(Render(new(AnalyticsProvider.Umami, [.. SiteId])))
+            .IsEqualTo("<script defer src=\"https://cloud.umami.is/script.js\" data-website-id=\"site-id\"></script>\n");
+
     /// <summary>Fathom writes the site ID.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -106,15 +146,47 @@ public class AnalyticsPluginTests
         await Assert.That(html).IsEqualTo("<script defer src=\"https://cdn.usefathom.com/script.js\" data-site=\"ABCDEFG\"></script>\n");
     }
 
-    /// <summary>Each provider has its own plugin name, so two providers can be used together.</summary>
+    /// <summary>Each provider has its own stable plugin name.</summary>
+    /// <param name="provider">Analytics service.</param>
+    /// <param name="expected">Name used when registering the plugin.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task NamesDifferByProvider()
+    [Arguments(AnalyticsProvider.CloudflareWebAnalytics, "analytics-cloudflare")]
+    [Arguments(AnalyticsProvider.GoogleAnalytics, "analytics-google")]
+    [Arguments(AnalyticsProvider.Plausible, "analytics-plausible")]
+    [Arguments(AnalyticsProvider.Umami, "analytics-umami")]
+    [Arguments(AnalyticsProvider.Fathom, "analytics-fathom")]
+    public async Task NamesDifferByProvider(AnalyticsProvider provider, string expected)
     {
-        var cloudflare = new AnalyticsPlugin(new(AnalyticsProvider.CloudflareWebAnalytics, [.. "a"u8]));
-        var google = new AnalyticsPlugin(new(AnalyticsProvider.GoogleAnalytics, [.. "G-A"u8]));
-        await Assert.That(Encoding.UTF8.GetString(cloudflare.Name)).IsEqualTo("analytics-cloudflare");
-        await Assert.That(Encoding.UTF8.GetString(google.Name)).IsEqualTo("analytics-google");
+        var plugin = new AnalyticsPlugin(new(provider, [.. SiteId]));
+
+        await Assert.That(Encoding.UTF8.GetString(plugin.Name)).IsEqualTo(expected);
+    }
+
+    /// <summary>The plugin rejects configuration for a provider it does not know.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task RejectsUnknownProvider() =>
+        await Assert.That(static () => new AnalyticsPlugin(new((AnalyticsProvider)(-1), [.. SiteId])))
+            .Throws<ArgumentOutOfRangeException>();
+
+    /// <summary>The default script lookup rejects an unknown provider instead of selecting an unrelated service.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task DefaultScriptUrl_UnknownProvider_Throws() =>
+        await Assert.That(static () => AnalyticsScriptWriter.DefaultScriptUrl((AnalyticsProvider)(-1)).Length)
+            .Throws<ArgumentOutOfRangeException>();
+
+    /// <summary>A script override cannot make an unsupported provider emit a tracking tag.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task Write_UnknownProviderWithScriptOverride_ThrowsWithoutOutput()
+    {
+        var output = new ArrayBufferWriter<byte>();
+        var options = new AnalyticsOptions((AnalyticsProvider)(-1), [.. SiteId], [.. "/script.js"u8]);
+
+        await Assert.That(() => AnalyticsScriptWriter.Write(options, output)).Throws<ArgumentOutOfRangeException>();
+        await Assert.That(output.WrittenCount).IsEqualTo(0);
     }
 
     /// <summary>Site IDs that could break out of an attribute or a script string are rejected.</summary>

@@ -2,7 +2,6 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Buffers;
 using System.Collections.Concurrent;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -18,6 +17,9 @@ namespace NuStreamDocs.Redirects;
 [System.Diagnostics.DebuggerDisplay("RedirectsPlugin: {Name}")]
 public sealed class RedirectsPlugin : IBuildConfigurePlugin, IPageScanPlugin, IBuildFinalizePlugin
 {
+    /// <summary>Initial writer capacity for a short list of frontmatter aliases.</summary>
+    private const int FrontmatterCapacity = 256;
+
     /// <summary>Byte separators that delimit entries inside a <c>redirect_from</c> frontmatter value (whitespace, commas, flow-list brackets, quotes).</summary>
     private static readonly byte[] FrontmatterSeparators =
         [(byte)' ', (byte)'\t', (byte)'\r', (byte)'\n', (byte)',', (byte)'[', (byte)']', (byte)'"', (byte)'\''];
@@ -27,6 +29,9 @@ public sealed class RedirectsPlugin : IBuildConfigurePlugin, IPageScanPlugin, IB
 
     /// <summary>Logger for diagnostics.</summary>
     private readonly ILogger _logger;
+
+    /// <summary>Frontmatter key to read during each page scan.</summary>
+    private readonly byte[][] _frontmatterKeys;
 
     /// <summary>Redirects collected from page frontmatter during the scan phase.</summary>
     private readonly ConcurrentBag<RedirectRule> _scanned = [];
@@ -54,6 +59,7 @@ public sealed class RedirectsPlugin : IBuildConfigurePlugin, IPageScanPlugin, IB
     {
         _options = options;
         _logger = logger;
+        _frontmatterKeys = [options.FrontmatterKey];
     }
 
     /// <inheritdoc/>
@@ -74,6 +80,7 @@ public sealed class RedirectsPlugin : IBuildConfigurePlugin, IPageScanPlugin, IB
     /// <inheritdoc/>
     public ValueTask ConfigureAsync(BuildConfigureContext context, CancellationToken cancellationToken)
     {
+        _scanned.Clear();
         _useDirectoryUrls = context.UseDirectoryUrls;
         _ = cancellationToken;
         return ValueTask.CompletedTask;
@@ -87,9 +94,9 @@ public sealed class RedirectsPlugin : IBuildConfigurePlugin, IPageScanPlugin, IB
             return;
         }
 
-        ArrayBufferWriter<byte> values = new();
-        FrontmatterValueExtractor.AppendKeysTo(context.Source, [_options.FrontmatterKey], values);
-        var raw = values.WrittenSpan;
+        using var values = PageBuilderPool.Rent(FrontmatterCapacity);
+        FrontmatterValueExtractor.AppendKeysTo(context.Source, _frontmatterKeys, values.Writer);
+        var raw = values.Writer.WrittenSpan;
         if (raw.IsEmpty)
         {
             return;
@@ -126,50 +133,28 @@ public sealed class RedirectsPlugin : IBuildConfigurePlugin, IPageScanPlugin, IB
         var redirects = MergeRedirects();
         var headerRules = BuildHeaderRules();
 
-        if (_options.EmitRedirectsFile && redirects is [_, ..])
+        if (_options.EmitRedirectsFile && redirects.Count > 0)
         {
-            await WriteFileAsync(
-                context.OutputRoot,
-                "_redirects",
-                w => RedirectFileWriter.WriteRedirectsFile(redirects, w),
-                cancellationToken).ConfigureAwait(false);
+            using var rental = PageBuilderPool.Rent();
+            RedirectFileWriter.WriteRedirectsFile(redirects, rental.Writer);
+            await context.OutputRoot.File("_redirects").WriteAllBytesAsync(rental.Writer.WrittenMemory, cancellationToken)
+                .ConfigureAwait(false);
         }
 
-        if (_options.EmitMetaRefreshPages)
+        if (_options.EmitMetaRefreshPages && redirects.Count > 0)
         {
             await WriteMetaRefreshPagesAsync(context.OutputRoot, redirects, cancellationToken).ConfigureAwait(false);
         }
 
-        if (_options.EmitHeadersFile && headerRules is [_, ..])
+        if (_options.EmitHeadersFile && headerRules.Count > 0)
         {
-            await WriteFileAsync(
-                context.OutputRoot,
-                "_headers",
-                w => HeadersFileWriter.WriteHeadersFile(headerRules, w),
-                cancellationToken).ConfigureAwait(false);
+            using var rental = PageBuilderPool.Rent();
+            HeadersFileWriter.WriteHeadersFile(headerRules, rental.Writer);
+            await context.OutputRoot.File("_headers").WriteAllBytesAsync(rental.Writer.WrittenMemory, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         RedirectsLogging.LogWritten(_logger, redirects.Count, headerRules.Count);
-    }
-
-    /// <summary>Writes a file under <paramref name="outputRoot"/> from content produced into a buffer.</summary>
-    /// <param name="outputRoot">Site output directory.</param>
-    /// <param name="fileName">File name relative to the output root.</param>
-    /// <param name="write">Callback that writes the file content into the supplied buffer.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>A task that completes when the file has been written.</returns>
-    private static async Task WriteFileAsync(
-        DirectoryPath outputRoot,
-        string fileName,
-        Action<ArrayBufferWriter<byte>> write,
-        CancellationToken cancellationToken)
-    {
-        ArrayBufferWriter<byte> sink = new();
-        write(sink);
-        await File.WriteAllBytesAsync(
-            Path.Combine(outputRoot.Value, fileName),
-            sink.WrittenSpan.ToArray(),
-            cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Merges the configured redirects with the ones scanned from frontmatter; configured entries win on a duplicate source.</summary>
@@ -222,6 +207,8 @@ public sealed class RedirectsPlugin : IBuildConfigurePlugin, IPageScanPlugin, IB
         List<RedirectRule> redirects,
         CancellationToken cancellationToken)
     {
+        using var rental = PageBuilderPool.Rent();
+        var writer = rental.Writer;
         for (var i = 0; i < redirects.Count; i++)
         {
             var rule = redirects[i];
@@ -233,50 +220,45 @@ public sealed class RedirectsPlugin : IBuildConfigurePlugin, IPageScanPlugin, IB
                 continue;
             }
 
-            var fromPath = Encoding.UTF8.GetString(rule.From);
+            UrlPath fromPath = Encoding.UTF8.GetString(rule.From);
             var relativeFile = SourceToRelativeFile(fromPath);
-            var targetFile = Path.Combine(outputRoot.Value, relativeFile);
-            if (File.Exists(targetFile))
+            var targetFile = outputRoot.File(relativeFile);
+            if (targetFile.Exists())
             {
                 RedirectsLogging.LogSkippedClobber(_logger, fromPath);
                 continue;
             }
 
-            var dir = Path.GetDirectoryName(targetFile);
-            if (!string.IsNullOrEmpty(dir))
-            {
-                _ = Directory.CreateDirectory(dir);
-            }
-
-            ArrayBufferWriter<byte> sink = new();
-            RedirectFileWriter.WriteMetaRefreshHtml(rule.To, sink);
-            await File.WriteAllBytesAsync(targetFile, sink.WrittenSpan.ToArray(), cancellationToken)
+            _ = targetFile.Directory.Create();
+            RedirectFileWriter.WriteMetaRefreshHtml(rule.To, writer);
+            await targetFile.WriteAllBytesAsync(writer.WrittenMemory, cancellationToken)
                 .ConfigureAwait(false);
+            writer.ResetWrittenCount();
         }
     }
 
     /// <summary>Maps a redirect-source URL path to the output file that holds its meta-refresh page.</summary>
     /// <param name="fromPath">The redirect source (a root-relative URL path).</param>
     /// <returns>A relative file path, using forward slashes.</returns>
-    private string SourceToRelativeFile(string fromPath)
+    private FilePath SourceToRelativeFile(UrlPath fromPath)
     {
-        var rel = fromPath.StartsWith('/') ? fromPath[1..] : fromPath;
-        if (rel.Length is 0)
+        FilePath rel = fromPath.Value.StartsWith('/') ? fromPath.Value[1..] : fromPath.Value;
+        if (rel.IsEmpty)
         {
             return "index.html";
         }
 
-        if (rel.EndsWith(HtmlExtension, StringComparison.OrdinalIgnoreCase)
+        if (rel.EndsWith((string)HtmlExtension, StringComparison.OrdinalIgnoreCase)
             || rel.EndsWith(".htm", StringComparison.OrdinalIgnoreCase))
         {
             return rel;
         }
 
-        if (rel.EndsWith('/'))
+        if (rel.AsSpan().EndsWith('/'))
         {
-            return $"{rel}index.html";
+            return StringCompose.Concat(rel.Value, "index.html");
         }
 
-        return rel + (_useDirectoryUrls ? "/index.html" : HtmlExtension);
+        return StringCompose.Concat(rel.Value, _useDirectoryUrls ? "/index.html" : (string)HtmlExtension);
     }
 }

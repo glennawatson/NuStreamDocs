@@ -60,6 +60,7 @@ public class ExternalLinksPluginTests
     [Arguments("mailto:a@b.example")]
     [Arguments("tel:+123")]
     [Arguments("ftp://files.example/x")]
+    [Arguments("https://")]
     public async Task NonExternalHref_IsUntouched(string href)
     {
         var html = $"<a href=\"{href}\">x</a>";
@@ -80,10 +81,16 @@ public class ExternalLinksPluginTests
     [Test]
     public async Task ExtraInternalHost_IsInternal()
     {
-        var options = ExternalLinksOptions.Default with { InternalHosts = [[.. "api.example"u8]] };
+        var options = ExternalLinksOptions.Default with { InternalHosts = [[.. "other.example"u8], [.. "api.example"u8]] };
         const string Html = "<a href=\"https://api.example/x\">x</a>";
         await Assert.That(await Run(new(options), Html)).IsEqualTo(Html);
     }
+
+    /// <summary>Verifies that an absolute link to another host remains external with a site URL configured.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DifferentSiteHost_IsExternal() =>
+        await Assert.That(await Run(new(), SimpleLink, "https://docs.example/")).Contains(TargetBlank);
 
     /// <summary>Verifies every absolute link is external when no site URL is configured.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
@@ -126,6 +133,26 @@ public class ExternalLinksPluginTests
     public async Task ExistingClass_IsExtended() =>
         await Assert.That(await Run(new(), "<a class=\"btn\" href=\"https://o.example\">x</a>")).Contains("class=\"btn nd-external\"");
 
+    /// <summary>Verifies that replacing class and rel keeps their original order and neighboring attributes.</summary>
+    /// <param name="attrs">The class and rel attributes in their original order.</param>
+    /// <param name="expectedAttrs">The updated attributes in the same order.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("class=\"btn\" rel=\"nofollow\"", "class=\"btn nd-external\" rel=\"nofollow noopener noreferrer\"")]
+    [Arguments("rel=\"nofollow\" class=\"btn\"", "rel=\"nofollow noopener noreferrer\" class=\"btn nd-external\"")]
+    public async Task ExistingClassAndRel_KeepTheirOrder(string attrs, string expectedAttrs)
+    {
+        var output = await Run(new(), $"<a {attrs} href=\"https://o.example\">x</a>");
+        await Assert.That(output).IsEqualTo($"<a {expectedAttrs} href=\"https://o.example\" {TargetBlank}>x{DefaultLabel}</a>");
+    }
+
+    /// <summary>Verifies that trailing whitespace in the class value does not exclude an external link.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ClassWithTrailingWhitespace_IsNotSkipped() =>
+        await Assert.That(await Run(new(), "<a class=\"btn  \" href=\"https://o.example\">x</a>"))
+            .Contains("class=\"btn   nd-external\"");
+
     /// <summary>Verifies a skip class excludes the link.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -154,6 +181,34 @@ public class ExternalLinksPluginTests
         const string Html = "<script>var a='<a href=\"https://o.example\">';</script><!-- <a href=\"https://o.example\"> --><style>/*<a href=\"https://o.example\">*/</style>";
         await Assert.That(await Run(new(), Html)).IsEqualTo(Html);
     }
+
+    /// <summary>Verifies that HTML without a complete external anchor stays unchanged.</summary>
+    /// <param name="html">HTML with ignored or incomplete markup.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("<!doctype html><a title=\"https://o.example\">title only</a>")]
+    [Arguments("<a href=\"https://o.example\"")]
+    [Arguments("trailing less-than sign <")]
+    [Arguments("truncated anchor name <a")]
+    [Arguments("<!-- <a href=\"https://o.example\">x</a>")]
+    [Arguments("<script>const x = '<a href=\"https://o.example\">';")]
+    [Arguments("<script>const x = '<a href=\"https://o.example\">';</")]
+    public async Task IgnoredOrIncompleteMarkup_IsUnchanged(string html) =>
+        await Assert.That(await Run(new(), html)).IsEqualTo(html);
+
+    /// <summary>Verifies that a link without a closing tag is still marked, but receives no hidden label.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task LinkWithoutClosingTag_IsMarkedWithoutLabel() =>
+        await Assert.That(await Run(new(), "<a href=\"https://o.example\">"))
+            .IsEqualTo($"<a href=\"https://o.example\" class=\"nd-external\" rel=\"noopener noreferrer\" {TargetBlank}>");
+
+    /// <summary>Verifies that a hidden label follows nested markup inside the anchor.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task LinkWithNestedMarkup_AddsLabelAfterNestedContent() =>
+        await Assert.That(await Run(new(), "<a href=\"https://o.example\"><em>x</em></a>"))
+            .EndsWith($"<em>x</em>{DefaultLabel}</a>");
 
     /// <summary>Verifies the icon option adds the icon class.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
@@ -184,6 +239,13 @@ public class ExternalLinksPluginTests
         await Assert.That(output).DoesNotContain("nd-external__label");
         await Assert.That(output).Contains(TargetBlank);
     }
+
+    /// <summary>Verifies that a missing label does not prevent the link from opening in a new tab.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task NullLabel_AddsNoLabel() =>
+        await Assert.That(await Run(new(ExternalLinksOptions.Default with { HiddenLabel = null! }), SimpleLink))
+            .IsEqualTo($"<a href=\"https://o.example\" class=\"nd-external\" rel=\"noopener noreferrer\" {TargetBlank}>x</a>");
 
     /// <summary>Verifies the label text is escaped.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
@@ -223,6 +285,17 @@ public class ExternalLinksPluginTests
         await Assert.That(plugin.NeedsRewrite("<a href=\"/x\">x</a>"u8)).IsFalse();
         await Assert.That(plugin.NeedsRewrite("<a href=\"https://x.example\">x</a>"u8)).IsTrue();
         await Assert.That(plugin.NeedsRewrite("<a href=\"//x.example\">x</a>"u8)).IsTrue();
+        await Assert.That(plugin.NeedsRewrite("<a href='//x.example'>x</a>"u8)).IsTrue();
+    }
+
+    /// <summary>Verifies that links are configured in the normal band and rewritten in the late band.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Priorities_ConfigureNormallyAndRewriteLate()
+    {
+        var plugin = new ExternalLinksPlugin();
+        await Assert.That(plugin.ConfigurePriority).IsEqualTo(PluginPriority.Normal);
+        await Assert.That(plugin.PostRenderPriority).IsEqualTo(new(PluginBand.Late));
     }
 
     /// <summary>Verifies the head extra links the stylesheet and the plugin ships it.</summary>
@@ -252,6 +325,16 @@ public class ExternalLinksPluginTests
         PagePostRenderContext context = new("p.md", default, unused, output);
         pruner.PostRender(in context);
         await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).IsEqualTo("<html><head></head><body><p>x</p></body></html>");
+    }
+
+    /// <summary>Verifies the pruner's registration name and its use of the shared stylesheet pruning phase.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task StylesheetPruner_UsesSharedPruningPriority()
+    {
+        var pruner = new ExternalLinksStylesheetPruner();
+        await Assert.That(pruner.Name.SequenceEqual("external-links-stylesheet"u8)).IsTrue();
+        await Assert.That(pruner.PostRenderPriority).IsEqualTo(PageStylesheetPruner.PostRenderPriority);
     }
 
     /// <summary>Verifies the builder extensions register the plugin.</summary>

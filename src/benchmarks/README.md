@@ -11,13 +11,16 @@ Run the harness from `src/` using the repository's SDK and package configuration
 dotnet run --project benchmarks/NuStreamDocs.Benchmarks \
   --framework net10.0 --configuration Release -- \
   --filter '*RxuiCorpusBenchmarks*' '*BuildPipelineBenchmarks*' \
+  --envVars 'NUSTREAMDOCS_BENCHMARK_RXUI_DOCS:/absolute/path/to/website/docs' \
   --warmupCount 5 --iterationCount 15
 ```
 
-`RxuiCorpusBenchmarks` reads the ReactiveUI website checkout configured by the
-harness. Record its Markdown file count, total bytes, and content fingerprint
+`RxuiCorpusBenchmarks` reads the ReactiveUI website's `docs` directory from
+`NUSTREAMDOCS_BENCHMARK_RXUI_DOCS`. Record its Markdown file count, total bytes, and content fingerprint
 with the results. `BuildPipelineBenchmarks` creates synthetic Markdown files
 and includes output writes; its measurements are not an I/O-free parser test.
 
 Use `RxuiCorpusAllocationBenchmarks` for a separate allocation-profile pass.
 Profiled timings must not be compared with unprofiled timings.
+
+See [the allocation ledger](allocations.json) for attributed allocation findings and their measurement limits.

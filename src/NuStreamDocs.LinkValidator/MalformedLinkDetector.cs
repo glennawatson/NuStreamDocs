@@ -35,6 +35,15 @@ public static class MalformedLinkDetector
     /// <returns>The diagnostic message, or <see cref="DiagnosticMessage.None"/> on a clean href.</returns>
     public static DiagnosticMessage Inspect(ReadOnlySpan<byte> href)
     {
+        var separator = href.IndexOfAny((byte)'?', (byte)'#');
+        return InspectPath(separator < 0 ? href : href[..separator]);
+    }
+
+    /// <summary>Returns a diagnostic for a structurally invalid link path.</summary>
+    /// <param name="href">Link without any query or fragment.</param>
+    /// <returns>The message, or an empty value when the path is well formed.</returns>
+    internal static DiagnosticMessage InspectPath(ReadOnlySpan<byte> href)
+    {
         if (href.IsEmpty)
         {
             return DiagnosticMessage.None;

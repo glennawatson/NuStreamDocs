@@ -170,6 +170,21 @@ public class MdiIconLookupTests
         // an empty / partial bundle slipping through on regen.
         await Assert.That(MdiIconBundle.Count).IsGreaterThan(MinimumBundleCount);
 
+    /// <summary>A default resolver uses the bundled catalogue and wraps the returned path in an SVG element.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task DefaultResolver_UsesBundledPath()
+    {
+        var output = new ArrayBufferWriter<byte>(InitialOutputCapacity);
+        var resolved = new MdiIconResolver().TryResolve(RocketIconNameBytes, output);
+        var hasPath = MdiIconBundle.TryGet(RocketIconNameBytes, out var path);
+        var expectedPath = Encoding.UTF8.GetString(path);
+
+        await Assert.That(resolved).IsTrue();
+        await Assert.That(hasPath).IsTrue();
+        await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).Contains($"<path d=\"{expectedPath}\"");
+    }
+
     /// <summary>Documentation icons resolve through the default bundle.</summary>
     /// <param name="iconName">MDI icon name (kebab-case, no <c>material-</c> prefix).</param>
     /// <returns>Async test.</returns>

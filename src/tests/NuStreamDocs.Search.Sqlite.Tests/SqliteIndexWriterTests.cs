@@ -2,7 +2,10 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Unicode;
+using CsCheck;
 using SQLitePCL;
 
 namespace NuStreamDocs.Search.Sqlite.Tests;
@@ -76,8 +79,85 @@ public class SqliteIndexWriterTests
 
         // The trailing token sits past ExcerptByteLimit, so it must not be searchable.
         await Assert.That(QueryUrlsRanked(db, "uniquetokenatend")).IsEmpty();
-        await Assert.That(StoredBodyLength(db, DocumentUrl)).IsLessThanOrEqualTo(SqliteOptions.ExcerptByteLimit);
+        var matches = StoredBody(db, DocumentUrl).AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(longBody[..SqliteOptions.ExcerptByteLimit]));
+        await Assert.That(matches).IsTrue();
     }
+
+    /// <summary>Excerpt mode stores exactly the bytes preceding the last whitespace at the limit.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task ExcerptModeStoresBytesBeforeWhitespaceAtLimit()
+    {
+        using TempDir dir = new();
+        var db = Path.Combine(dir.Root, DatabaseFileName);
+        var expected = new string('x', SqliteOptions.ExcerptByteLimit);
+        SqliteIndexWriter.Write(db, [Doc(DocumentUrl, "A", $"{expected} remainder")], false);
+
+        var matches = StoredBody(db, DocumentUrl).AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(expected));
+        await Assert.That(matches).IsTrue();
+    }
+
+    /// <summary>Excerpts preserve the byte boundary and reference the input without copying.</summary>
+    /// <param name="body">Text to excerpt.</param>
+    /// <param name="limit">Maximum excerpt length in bytes.</param>
+    /// <param name="expectedLength">Expected excerpt length in bytes.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("word", 5, 4)]
+    [Arguments("word", 4, 4)]
+    [Arguments("abc def", 5, 3)]
+    [Arguments("abc\tdef", 5, 3)]
+    [Arguments("abc\rdef", 5, 3)]
+    [Arguments("abc\ndef", 5, 3)]
+    [Arguments("éé", 3, 2)]
+    public async Task ExcerptReferencesOriginalBytes(string body, int limit, int expectedLength)
+    {
+        var source = Encoding.UTF8.GetBytes(body);
+        var excerpt = SqliteIndexWriter.Excerpt(source, limit);
+        var startsAtSource = excerpt.Overlaps(source, out var offset) && offset is 0;
+        var length = excerpt.Length;
+
+        await Assert.That(startsAtSource).IsTrue();
+        await Assert.That(length).IsEqualTo(expectedLength);
+    }
+
+    /// <summary>An excerpt is empty when its budget cannot fit the first Unicode character.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task ExcerptCanEndBeforeTheFirstCharacter() =>
+        await Assert.That(SqliteIndexWriter.Excerpt("界文"u8, 1).IsEmpty).IsTrue();
+
+    /// <summary>The stored index never cuts a visible character in the middle of its UTF-8 bytes.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task StoresACompleteUtf8Excerpt()
+    {
+        using TempDir dir = new();
+        var path = Path.Combine(dir.Root, DatabaseFileName);
+        var prefix = new string('x', SqliteOptions.ExcerptByteLimit - 1);
+        SqliteIndexWriter.Write(path, [Doc(DocumentUrl, "Title", $"{prefix}éword")], false);
+
+        var body = StoredBody(path, DocumentUrl);
+        await Assert.That(Utf8.IsValid(body)).IsTrue();
+        await Assert.That(Encoding.UTF8.GetString(body)).IsEqualTo(prefix);
+    }
+
+    /// <summary>A byte limit on a single word preserves all complete Unicode scalars and no partial scalar.</summary>
+    /// <param name="cancellationToken">Cancellation for generating the input words.</param>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void ExcerptUsesTheLastCompleteUnicodeScalar(CancellationToken cancellationToken) =>
+        Gen.Select(Gen.OneOf(new Rune('a'), new Rune('é'), new Rune('界'), new Rune(0x1f603)), Gen.Int[1, 64], Gen.Int[1, 256]).Sample(
+            sample =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (rune, count, limit) = sample;
+                var word = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat(rune.ToString(), count)));
+                var expected = Math.Min(count, limit / rune.Utf8SequenceLength) * rune.Utf8SequenceLength;
+                var excerpt = SqliteIndexWriter.Excerpt(word, limit);
+                return excerpt.SequenceEqual(word.AsSpan(0, expected));
+            },
+            iter: 256);
 
     /// <summary>Rebuilding over an existing file replaces it cleanly.</summary>
     /// <returns>Async test.</returns>
@@ -91,6 +171,59 @@ public class SqliteIndexWriterTests
         var hits = QueryUrlsRanked(db, "content");
         await Assert.That(hits).Contains("/new.html");
         await Assert.That(hits).DoesNotContain("/old.html");
+    }
+
+    /// <summary>A failed open is reported and does not prevent writing the same path after the parent is created.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task OpenFailureAllowsRetry()
+    {
+        using TempDir dir = new();
+        var parent = Path.Combine(dir.Root, "uncreated");
+        var path = Path.Combine(parent, DatabaseFileName);
+        SearchDocument[] documents = [Doc(DocumentUrl, "A", "configuration matters")];
+        var error = await Assert.That(() => SqliteIndexWriter.Write(path, documents, true)).Throws<InvalidOperationException>();
+        await Assert.That(error!.Message).Contains("'open'");
+
+        _ = Directory.CreateDirectory(parent);
+        SqliteIndexWriter.Write(path, documents, true);
+        await Assert.That(QueryUrlsRanked(path, "configuration")).Contains(DocumentUrl);
+    }
+
+    /// <summary>Failed binds and rejected inserts release the statement and permit a second insert.</summary>
+    /// <param name="testBinding">Whether to provoke a bind failure instead of a constraint failure.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task InsertFailureReleasesStatement(bool testBinding)
+    {
+        const int limit = 1024;
+        Batteries_V2.Init();
+        var opened = raw.sqlite3_open(":memory:", out var db);
+        try
+        {
+            await Assert.That(opened).IsEqualTo(raw.SQLITE_OK);
+            var created = raw.sqlite3_exec(db, "CREATE TABLE pages(url TEXT, title TEXT CHECK (length(title) <= 5), body TEXT)");
+            await Assert.That(created).IsEqualTo(raw.SQLITE_OK);
+            if (testBinding)
+            {
+                _ = raw.sqlite3_limit(db, raw.SQLITE_LIMIT_LENGTH, limit);
+            }
+
+            SearchDocument[] rejected = [Doc(DocumentUrl, "Too long", testBinding ? new string('a', limit + 1) : "Body")];
+            var error = await Assert.That(() => SqliteIndexWriter.InsertAll(db, rejected, true, [])).Throws<InvalidOperationException>();
+            await Assert.That(error!.Message).Contains(testBinding ? "'bind text'" : "'insert step'");
+
+            SearchDocument[] accepted = [Doc(DocumentUrl, "Short", "Body")];
+            SqliteIndexWriter.InsertAll(db, accepted, true, []);
+            var dropped = raw.sqlite3_exec(db, "DROP TABLE pages");
+            await Assert.That(dropped).IsEqualTo(raw.SQLITE_OK);
+        }
+        finally
+        {
+            _ = raw.sqlite3_close_v2(db);
+        }
     }
 
     /// <summary>Two builds of the same corpus produce byte-identical databases.</summary>
@@ -160,23 +293,27 @@ public class SqliteIndexWriterTests
         }
     }
 
-    /// <summary>Returns the stored UTF-8 byte length of the <c>body</c> column for <paramref name="url"/>, or -1 when absent.</summary>
+    /// <summary>Returns the stored UTF-8 bytes of the <c>body</c> column for <paramref name="url"/>.</summary>
     /// <param name="dbPath">Absolute path to the database.</param>
     /// <param name="url">Row URL to look up.</param>
-    /// <returns>Stored body length in bytes, or -1.</returns>
-    private static int StoredBodyLength(string dbPath, string url)
+    /// <returns>Stored body bytes.</returns>
+    /// <exception cref="InvalidOperationException">The row is missing.</exception>
+    private static byte[] StoredBody(string dbPath, string url)
     {
         Batteries_V2.Init();
         _ = raw.sqlite3_open_v2(dbPath, out var db, raw.SQLITE_OPEN_READONLY, null);
         try
         {
-            _ = raw.sqlite3_prepare_v2(db, "SELECT body FROM pages WHERE url = ?", out var stmt);
+            _ = raw.sqlite3_prepare_v2(db, "SELECT CAST(body AS BLOB) FROM pages WHERE url = ?", out var stmt);
             try
             {
                 _ = raw.sqlite3_bind_text(stmt, 1, url);
-                return raw.sqlite3_step(stmt) != raw.SQLITE_ROW
-                    ? -1
-                    : Encoding.UTF8.GetByteCount(raw.sqlite3_column_text(stmt, 0).utf8_to_string());
+                if (raw.sqlite3_step(stmt) != raw.SQLITE_ROW)
+                {
+                    throw new InvalidOperationException($"No stored body for {url}.");
+                }
+
+                return raw.sqlite3_column_blob(stmt, 0).ToArray();
             }
             finally
             {

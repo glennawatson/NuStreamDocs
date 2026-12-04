@@ -16,7 +16,7 @@ internal static class BuildOutputCleanup
     /// <param name="shell">Build roots.</param>
     internal static void RemoveObsolete(FilePath[] previous, FilePath[] current, IEqualityComparer<FilePath> comparer, in BuildPhaseShell shell)
     {
-        if (previous is [])
+        if (previous.Length is 0)
         {
             return;
         }
@@ -34,6 +34,27 @@ internal static class BuildOutputCleanup
                 RemoveIfObsolete(shell.OutputRoot.File(previous[i].Replace('\\', '/')), retained, comparer, shell);
             }
         }
+    }
+
+    /// <summary>Deletes an output file only when none of its parent directories below the output root is a link.</summary>
+    /// <param name="file">Absolute output file, already checked to be inside the output root.</param>
+    /// <param name="root">Absolute output root.</param>
+    /// <param name="comparer">Output filesystem path comparison.</param>
+    /// <param name="readAttributes">Reads the attributes of each parent directory.</param>
+    internal static void DeleteUnlessLinked(FilePath file, DirectoryPath root, IEqualityComparer<FilePath> comparer, Func<DirectoryPath, FileAttributes> readAttributes)
+    {
+        var parent = file.Directory;
+        while (!comparer.Equals(parent.Value, root.Value))
+        {
+            if ((readAttributes(parent) & FileAttributes.ReparsePoint) is not 0)
+            {
+                return;
+            }
+
+            parent = Path.GetDirectoryName(parent.Value)!;
+        }
+
+        File.Delete(file);
     }
 
     /// <summary>Removes one obsolete page when its path stays inside the output tree.</summary>
@@ -57,18 +78,7 @@ internal static class BuildOutputCleanup
             return;
         }
 
-        DirectoryPath root = Path.GetFullPath(shell.OutputRoot);
-        var parent = full.Directory;
-        while (!comparer.Equals(parent.Value, root.Value))
-        {
-            if ((File.GetAttributes(parent) & FileAttributes.ReparsePoint) is not 0)
-            {
-                return;
-            }
-
-            parent = Path.GetDirectoryName(parent.Value)!;
-        }
-
-        File.Delete(full);
+        DirectoryPath root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(shell.OutputRoot));
+        DeleteUnlessLinked(full, root, comparer, static directory => File.GetAttributes(directory));
     }
 }

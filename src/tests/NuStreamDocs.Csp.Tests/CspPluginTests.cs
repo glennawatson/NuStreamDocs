@@ -16,6 +16,17 @@ public class CspPluginTests
     private static ReadOnlySpan<byte> Page =>
         "<html><head><title>t</title></head><body><script>alert(1)</script><p>hi</p></body></html>"u8;
 
+    /// <summary>The policy runs after unused stylesheet links are pruned.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task PostRenderPriority_RunsAfterStylesheetPruning()
+    {
+        var priority = new CspPlugin().PostRenderPriority;
+
+        await Assert.That(priority.Band).IsEqualTo(PluginBand.Latest);
+        await Assert.That(priority.CompareTo(PageStylesheetPruner.PostRenderPriority)).IsGreaterThan(0);
+    }
+
     /// <summary>The plugin splices a <c>&lt;meta http-equiv="Content-Security-Policy"&gt;</c> at the top of the head, with the page's inline script hashed in.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -56,6 +67,61 @@ public class CspPluginTests
         var output = Run(new(), "<header></header><head><title>t</title></head>"u8);
 
         await Assert.That(output).StartsWith("<header></header><head><meta http-equiv=");
+    }
+
+    /// <summary>Uses the expected insertion point when the head is empty or its markup is incomplete.</summary>
+    /// <param name="beforePolicy">The page bytes that precede the policy.</param>
+    /// <param name="afterPolicy">The page bytes that follow the policy.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("<head>", "</head>")]
+    [Arguments("", "</head>")]
+    [Arguments("<!doctype html>", "</head>")]
+    [Arguments("<head", "</head>")]
+    [Arguments("<head class=\"x\"", "</head>")]
+    [Arguments("<head>", "<meta charset=\"utf-8\"</head>")]
+    public async Task PostRender_EmptyOrIncompleteHead_PreservesMarkup(string beforePolicy, string afterPolicy)
+    {
+        var output = Run(new(), Encoding.UTF8.GetBytes(beforePolicy + afterPolicy));
+
+        await Assert.That(output).StartsWith($"{beforePolicy}<meta http-equiv=");
+        await Assert.That(output).EndsWith($"\n{afterPolicy}");
+    }
+
+    /// <summary>Hashes the inline stylesheet even when script hashing is disabled.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task PostRender_StyleHashingOnly_AddsStyleDigest()
+    {
+        var options = CspOptions.Default.WithoutScriptHashing().WithInlineStyleHashing();
+        var html = "<head><style>p { color: blue; }</style></head><body><script>const x = 1;</script></body>"u8;
+        var output = Run(new(options), html);
+        var hash = Convert.ToBase64String(SHA256.HashData("p { color: blue; }"u8));
+
+        await Assert.That(output).Contains($"style-src 'self' 'sha256-{hash}'");
+        await Assert.That(output).Contains("script-src 'self' 'unsafe-inline'");
+    }
+
+    /// <summary>Uses inline source keywords without adding hashes when both hash options are off.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task PostRender_HashingDisabled_OmitsDigests()
+    {
+        var output = Run(new(CspOptions.Default.WithoutScriptHashing()), Page);
+
+        await Assert.That(output).Contains("script-src 'self' 'unsafe-inline'");
+        await Assert.That(output).DoesNotContain("sha256-");
+    }
+
+    /// <summary>Preserves configured quotation marks and ampersands inside the policy attribute.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task PostRender_ExtraDirective_EscapesAttributeCharacters()
+    {
+        var options = CspOptions.Default.WithExtraDirective("example-name a&b\"c"u8);
+        var output = Run(new(options), Page);
+
+        await Assert.That(output).Contains("example-name a&amp;b&quot;c\">\n");
     }
 
     /// <summary>The meta policy leaves out the directives browsers ignore in a meta element, which would otherwise log console errors.</summary>

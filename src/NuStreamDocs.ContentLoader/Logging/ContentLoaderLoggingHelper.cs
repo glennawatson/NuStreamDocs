@@ -18,7 +18,7 @@ internal static partial class ContentLoaderLoggingHelper
     /// <param name="logger">Target logger.</param>
     /// <param name="loader">Loader name.</param>
     /// <param name="pointer">The dotted collection pointer.</param>
-    [LoggerMessage(Level = LogLevel.Warning,
+    [LoggerMessage(Level = LogLevel.Warning, SkipEnabledCheck = true,
         Message =
             "Content loader '{Loader}': collection pointer '{Pointer}' did not resolve to a JSON array; no pages produced")]
     internal static partial void LogCollectionPointerMissed(ILogger logger, string loader, string pointer);
@@ -27,7 +27,7 @@ internal static partial class ContentLoaderLoggingHelper
     /// <param name="logger">Target logger.</param>
     /// <param name="loader">Loader name.</param>
     /// <param name="template">The route template.</param>
-    [LoggerMessage(Level = LogLevel.Warning,
+    [LoggerMessage(Level = LogLevel.Warning, SkipEnabledCheck = true,
         Message =
             "Content loader '{Loader}': skipped an entry — route template '{Template}' references a missing or non-scalar field")]
     internal static partial void LogSkippedEntry(ILogger logger, string loader, string template);

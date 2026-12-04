@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using NuStreamDocs.Common;
-using NuStreamDocs.Markdown.Common;
 
 namespace NuStreamDocs.Snippets;
 
@@ -43,18 +42,7 @@ internal static class SnippetSectionExtractor
         }
 
         bodyStart = openLineEnd;
-        var rest = source[bodyStart..];
-        var endRel = rest.IndexOf(SectionEndMarker);
-        if (endRel < 0)
-        {
-            return false;
-        }
-
-        // Trim back to the start of the line that hosts the end marker so we
-        // don't include a leading newline left over from the body.
-        var endLineStart = TrimToLineStart(source, bodyStart + endRel);
-        bodyLength = endLineStart - bodyStart;
-        return true;
+        return TryFindClose(source[bodyStart..], out bodyLength);
     }
 
     /// <summary>Walks <paramref name="source"/> looking for the open marker for <paramref name="section"/>.</summary>
@@ -68,12 +56,6 @@ internal static class SnippetSectionExtractor
         var cursor = 0;
         while (cursor < source.Length)
         {
-            if (!MarkdownCodeScanner.AtLineStart(source, cursor))
-            {
-                cursor++;
-                continue;
-            }
-
             var thisLineEnd = Utf8LineSpan.LfLineEnd(source, cursor);
             var line = source[cursor..thisLineEnd];
             if (LineMatchesOpen(line, section))
@@ -113,26 +95,44 @@ internal static class SnippetSectionExtractor
     /// <summary>Strips a single trailing <c>\r\n</c> or <c>\n</c> from <paramref name="line"/>.</summary>
     /// <param name="line">UTF-8 line bytes.</param>
     /// <returns>Slice without the line terminator.</returns>
-    private static ReadOnlySpan<byte> StripTrailingNewline(ReadOnlySpan<byte> line) =>
-        line switch
-        {
-            [.., (byte)'\r', (byte)'\n'] => line[..^CrLfLength],
-            [.., (byte)'\n'] => line[..^1],
-            _ => line
-        };
-
-    /// <summary>Walks back from <paramref name="offset"/> to the start of the line that contains it.</summary>
-    /// <param name="source">UTF-8 source.</param>
-    /// <param name="offset">Absolute offset within <paramref name="source"/>.</param>
-    /// <returns>Offset of the first byte of the hosting line.</returns>
-    private static int TrimToLineStart(ReadOnlySpan<byte> source, int offset)
+    private static ReadOnlySpan<byte> StripTrailingNewline(ReadOnlySpan<byte> line)
     {
-        var p = offset;
-        while (p > 0 && source[p - 1] is not (byte)'\n')
+        if (line[^1] is not (byte)'\n')
         {
-            p--;
+            return line;
         }
 
-        return p;
+        return line.Length >= CrLfLength && line[^CrLfLength] is (byte)'\r' ? line[..^CrLfLength] : line[..^1];
+    }
+
+    /// <summary>Finds the standalone section end marker without treating prose containing it as a boundary.</summary>
+    /// <param name="body">Bytes following the section's open marker.</param>
+    /// <param name="length">Length of the body before the close marker on success.</param>
+    /// <returns>True when a closing marker was found.</returns>
+    private static bool TryFindClose(ReadOnlySpan<byte> body, out int length)
+    {
+        var cursor = 0;
+        while (cursor < body.Length)
+        {
+            var next = body[cursor..].IndexOf(SectionEndMarker);
+            if (next < 0)
+            {
+                break;
+            }
+
+            var marker = cursor + next;
+            var lineStart = body[..marker].LastIndexOf((byte)'\n') + 1;
+            cursor = Utf8LineSpan.LfLineEnd(body, marker + SectionEndMarker.Length);
+            if (!AsciiByteHelpers.TrimAsciiWhitespace(body[lineStart..cursor]).SequenceEqual(SectionEndMarker))
+            {
+                continue;
+            }
+
+            length = lineStart;
+            return true;
+        }
+
+        length = 0;
+        return false;
     }
 }

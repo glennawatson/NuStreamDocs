@@ -80,4 +80,36 @@ public class HeadingScannerParameterizedTests
         var html = Encoding.UTF8.GetBytes($"{openTag}body{closeTag}");
         await Assert.That(HeadingScanner.Scan(html).Length).IsEqualTo(1);
     }
+
+    /// <summary>A result spanning several buffer sizes retains every heading after the next scan.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task LargeHeadingListsAreIndependentAndOrdered()
+    {
+        const int headingCount = 70;
+        const int bytesPerHeading = 32;
+        StringBuilder source = new(headingCount * bytesPerHeading);
+        var expected = new string[headingCount];
+        for (var i = 0; i < headingCount; i++)
+        {
+            var id = $"section-{i}";
+            _ = source.Append("<h2 id=\"").Append(id).Append("\">Text</h2>");
+            expected[i] = id;
+        }
+
+        var html = Encoding.UTF8.GetBytes(source.ToString());
+        var headings = HeadingScanner.Scan(html);
+        _ = source.Clear();
+        for (var i = 0; i < headingCount; i++)
+        {
+            _ = source.Append("<h3>Replacement</h3>");
+        }
+
+        var next = HeadingScanner.Scan(Encoding.UTF8.GetBytes(source.ToString()));
+        await Assert.That(next.Length).IsEqualTo(headingCount);
+        await Assert.That(headings.Length).IsEqualTo(headingCount);
+
+        var actual = Array.ConvertAll(headings, heading => Encoding.UTF8.GetString(heading.ExistingIdBytes(html)));
+        await Assert.That(actual.AsSpan().SequenceEqual(expected)).IsTrue();
+    }
 }

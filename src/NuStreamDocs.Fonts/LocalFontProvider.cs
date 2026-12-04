@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Extensions.FileSystemGlobbing;
 using Microsoft.Extensions.FileSystemGlobbing.Abstractions;
@@ -24,30 +25,35 @@ public sealed class LocalFontProvider : IFontProvider
     }
 
     /// <inheritdoc/>
-    public async ValueTask<FontResource[]> ResolveAsync(
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<FontResource[]> ResolveAsync(
         FontFace face,
         byte[][] requestedSubsets,
         FontDownloadCache cache,
         DirectoryPath inputRoot,
         bool[]? subsetUsage,
+        CancellationToken cancellationToken) =>
+        ResolveMatchesAsync(face, inputRoot, MatchFiles, cancellationToken);
+
+    /// <summary>Reads the currently available files from a glob result.</summary>
+    /// <param name="face">Declared font face.</param>
+    /// <param name="inputRoot">Directory holding the font files.</param>
+    /// <param name="match">Locates the files matched by the face's glob patterns.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The resolved font resources.</returns>
+    /// <exception cref="FontDownloadException">No matching files could be read.</exception>
+    internal static async ValueTask<FontResource[]> ResolveMatchesAsync(
+        FontFace face,
+        DirectoryPath inputRoot,
+        Func<FontFace, DirectoryPath, IEnumerable<FilePatternMatch>> match,
         CancellationToken cancellationToken)
     {
-        _ = requestedSubsets;
-        _ = cache;
-        _ = subsetUsage;
         ArgumentException.ThrowIfNullOrEmpty(inputRoot.Value);
-
-        var matcher = new Matcher(StringComparison.OrdinalIgnoreCase);
-        for (var i = 0; i < face.LocalSrc.Length; i++)
-        {
-            _ = matcher.AddInclude(face.LocalSrc[i].Value);
-        }
-
-        var matches = matcher.Execute(new DirectoryInfoWrapper(new(inputRoot.Value)));
+        var matches = match(face, inputRoot);
         var defaultWeight = face.Weights is [var first, ..] ? first : NormalWeight;
         var defaultStyle = face.Styles is [var firstStyle, ..] ? firstStyle : FontStyle.Normal;
         List<FontResource> resources = [];
-        foreach (var file in matches.Files)
+        foreach (var file in matches)
         {
             cancellationToken.ThrowIfCancellationRequested();
             FilePath fullPath = Path.Combine(inputRoot.Value, file.Path);
@@ -70,7 +76,7 @@ public sealed class LocalFontProvider : IFontProvider
                     (ApiCompatString)fullPath.Value));
         }
 
-        if (resources is [])
+        if (resources.Count is 0)
         {
             throw new FontDownloadException(
                 StringCompose.Concat(
@@ -81,5 +87,20 @@ public sealed class LocalFontProvider : IFontProvider
         }
 
         return [.. resources];
+    }
+
+    /// <summary>Finds the font files under the build input root.</summary>
+    /// <param name="face">Font face with configured globs.</param>
+    /// <param name="inputRoot">Directory containing the files.</param>
+    /// <returns>Files matching any of the configured globs.</returns>
+    private static IEnumerable<FilePatternMatch> MatchFiles(FontFace face, DirectoryPath inputRoot)
+    {
+        var matcher = new Matcher(StringComparison.OrdinalIgnoreCase);
+        for (var i = 0; i < face.LocalSrc.Length; i++)
+        {
+            _ = matcher.AddInclude(face.LocalSrc[i].Value);
+        }
+
+        return matcher.Execute(new DirectoryInfoWrapper(new(inputRoot.Value))).Files;
     }
 }

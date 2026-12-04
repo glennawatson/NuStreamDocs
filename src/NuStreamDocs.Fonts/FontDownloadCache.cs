@@ -25,19 +25,35 @@ public sealed class FontDownloadCache
     /// <summary>Shared HTTP client; a desktop User-Agent makes the Google <c>css2</c> API return woff2.</summary>
     private static readonly HttpClient Client = CreateClient();
 
+    /// <summary>Deletes the temporary download left by a failed cache publication.</summary>
+    private static readonly Action<FilePath> DeleteFile = static path => File.Delete(path);
+
     /// <summary>Cache root directory.</summary>
     private readonly DirectoryPath _cacheDirectory;
 
     /// <summary>When true, a cache miss is an error instead of a download.</summary>
     private readonly bool _offline;
 
+    /// <summary>HTTP client used to download resources on a cache miss.</summary>
+    private readonly HttpClient _httpClient;
+
     /// <summary>Initializes a new instance of the <see cref="FontDownloadCache"/> class.</summary>
     /// <param name="cacheDirectory">Cache root; when empty, the <c>NUSTREAMDOCS_FONTS_CACHE</c> environment variable is used, falling back to a directory under the temp path.</param>
     /// <param name="offline">When true, a cache miss throws instead of downloading.</param>
     public FontDownloadCache(in DirectoryPath cacheDirectory, bool offline)
+        : this(cacheDirectory, offline, Client)
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="FontDownloadCache"/> class with a caller-owned HTTP client.</summary>
+    /// <param name="cacheDirectory">Cache root, or empty to use the default location.</param>
+    /// <param name="offline">Whether downloads are disabled.</param>
+    /// <param name="httpClient">Client to use on misses.</param>
+    internal FontDownloadCache(in DirectoryPath cacheDirectory, bool offline, HttpClient httpClient)
     {
         _cacheDirectory = cacheDirectory.IsEmpty ? ResolveDefaultDirectory() : cacheDirectory;
         _offline = offline;
+        _httpClient = httpClient;
     }
 
     /// <summary>Returns the bytes at <paramref name="url"/>, fetching and caching them on a miss.</summary>
@@ -48,7 +64,8 @@ public sealed class FontDownloadCache
     public async Task<byte[]> GetAsync(ApiCompatString url, CancellationToken cancellationToken)
     {
         var path = CacheFilePath(url);
-        var cached = await TryReadCachedAsync(path, cancellationToken).ConfigureAwait(false);
+        var cached = await TryReadCachedAsync(path, static (file, token) => File.ReadAllBytesAsync(file, token), cancellationToken)
+            .ConfigureAwait(false);
         if (cached is not null)
         {
             return cached;
@@ -66,8 +83,8 @@ public sealed class FontDownloadCache
         byte[] bytes;
         try
         {
-            using var response = await Client
-                .GetAsync(new Uri(url.Value ?? string.Empty, UriKind.Absolute), cancellationToken)
+            using var response = await _httpClient
+                .GetAsync(new Uri(url.ToStringValue(), UriKind.Absolute), cancellationToken)
                 .ConfigureAwait(false);
             _ = response.EnsureSuccessStatusCode();
             bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
@@ -77,22 +94,20 @@ public sealed class FontDownloadCache
             throw new FontDownloadException(StringCompose.Concat("Failed to download font resource: ", url), ex);
         }
 
-        await PersistAsync(path, bytes, cancellationToken).ConfigureAwait(false);
+        await PersistAsync(_cacheDirectory, path, bytes, static (source, destination) => File.Move(source, destination), cancellationToken)
+            .ConfigureAwait(false);
         return bytes;
     }
 
-    /// <summary>Returns the cache file path for <paramref name="url"/>.</summary>
-    /// <param name="url">Absolute URL.</param>
-    /// <returns>The absolute cache file path.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal string CacheFilePath(ApiCompatString url) =>
-        Path.Combine(_cacheDirectory.Value, HashFileName(url.Value ?? string.Empty));
-
     /// <summary>Reads a cached entry, tolerating a concurrent writer (returns null so the caller re-fetches).</summary>
     /// <param name="path">Cache file path.</param>
+    /// <param name="read">Reads the cache entry.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The cached bytes, or null on a miss or a transient read failure.</returns>
-    private static async Task<byte[]?> TryReadCachedAsync(string path, CancellationToken cancellationToken)
+    internal static async Task<byte[]?> TryReadCachedAsync(
+        FilePath path,
+        Func<FilePath, CancellationToken, Task<byte[]>> read,
+        CancellationToken cancellationToken)
     {
         if (!File.Exists(path))
         {
@@ -101,7 +116,7 @@ public sealed class FontDownloadCache
 
         try
         {
-            return await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
+            return await read(path, cancellationToken).ConfigureAwait(false);
         }
         catch (IOException)
         {
@@ -117,14 +132,12 @@ public sealed class FontDownloadCache
 
     /// <summary>Deletes <paramref name="path"/> if it exists, ignoring I/O errors.</summary>
     /// <param name="path">File to delete.</param>
-    private static void DeleteQuietly(string path)
+    /// <param name="delete">Removes the file.</param>
+    internal static void DeleteQuietly(FilePath path, Action<FilePath> delete)
     {
         try
         {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
+            delete(path);
         }
         catch (IOException)
         {
@@ -135,6 +148,56 @@ public sealed class FontDownloadCache
             // Best-effort cleanup of a temporary file.
         }
     }
+
+    /// <summary>
+    /// Writes <paramref name="bytes"/> to the cache via a unique temp file then a rename. The entry
+    /// is content-addressed, so an existing target already holds identical bytes — we never overwrite
+    /// it; a rename onto an existing (or open) target simply fails and is treated as "lost the race".
+    /// </summary>
+    /// <param name="directory">Directory that owns the cache entry.</param>
+    /// <param name="path">Cache file path.</param>
+    /// <param name="bytes">Resource bytes.</param>
+    /// <param name="publish">Moves the completed temporary file to the cache path.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A task that completes when the entry is persisted (or the attempt was abandoned).</returns>
+    internal static async Task PersistAsync(
+        DirectoryPath directory,
+        FilePath path,
+        byte[] bytes,
+        Action<FilePath, FilePath> publish,
+        CancellationToken cancellationToken)
+    {
+        if (File.Exists(path))
+        {
+            // A concurrent build already populated this content-addressed entry.
+            return;
+        }
+
+        _ = Directory.CreateDirectory(directory.Value);
+        FilePath temp = StringCompose.Concat(path.Value, ".", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await File.WriteAllBytesAsync(temp, bytes, cancellationToken).ConfigureAwait(false);
+            publish(temp, path);
+        }
+        catch (IOException)
+        {
+            // Lost a race with another build writing the same bytes; the cache entry is still valid.
+            DeleteQuietly(temp, DeleteFile);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Windows surfaces the same race as an access denial when the target is open; same handling.
+            DeleteQuietly(temp, DeleteFile);
+        }
+    }
+
+    /// <summary>Returns the cache file path for <paramref name="url"/>.</summary>
+    /// <param name="url">Absolute URL.</param>
+    /// <returns>The absolute cache file path.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal FilePath CacheFilePath(ApiCompatString url) =>
+        _cacheDirectory.File(HashFileName(url.ToStringValue()));
 
     /// <summary>Builds an HTTP client with a desktop User-Agent.</summary>
     /// <returns>The configured client.</returns>
@@ -164,41 +227,5 @@ public sealed class FontDownloadCache
         return string.IsNullOrEmpty(configured)
             ? new(Path.Combine(Path.GetTempPath(), "nustreamdocs-fonts-cache"))
             : new DirectoryPath(configured);
-    }
-
-    /// <summary>
-    /// Writes <paramref name="bytes"/> to the cache via a unique temp file then a rename. The entry
-    /// is content-addressed, so an existing target already holds identical bytes — we never overwrite
-    /// it; a rename onto an existing (or open) target simply fails and is treated as "lost the race".
-    /// </summary>
-    /// <param name="path">Cache file path.</param>
-    /// <param name="bytes">Resource bytes.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>A task that completes when the entry is persisted (or the attempt was abandoned).</returns>
-    private async Task PersistAsync(string path, byte[] bytes, CancellationToken cancellationToken)
-    {
-        if (File.Exists(path))
-        {
-            // A concurrent build already populated this content-addressed entry.
-            return;
-        }
-
-        _ = Directory.CreateDirectory(_cacheDirectory.Value);
-        var temp = StringCompose.Concat(path, ".", Guid.NewGuid().ToString("N"));
-        try
-        {
-            await File.WriteAllBytesAsync(temp, bytes, cancellationToken).ConfigureAwait(false);
-            File.Move(temp, path);
-        }
-        catch (IOException)
-        {
-            // Lost a race with another build writing the same bytes; the cache entry is still valid.
-            DeleteQuietly(temp);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // Windows surfaces the same race as an access denial when the target is open; same handling.
-            DeleteQuietly(temp);
-        }
     }
 }

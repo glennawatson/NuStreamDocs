@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Reflection;
 using System.Text;
 using NuStreamDocs.Common;
@@ -11,6 +12,9 @@ namespace NuStreamDocs.Theme.Common;
 /// <summary>Reads theme assets out of an assembly's embedded-resource table.</summary>
 public static class EmbeddedAssetLoader
 {
+    /// <summary>Maximum name length handled without renting a temporary buffer.</summary>
+    private const int StackNameCapacity = 512;
+
     /// <summary>Gets the embedded-resource subfolder segment between the root namespace and the file path.</summary>
     private static ReadOnlySpan<byte> TemplatesSegment => "Templates."u8;
 
@@ -25,8 +29,8 @@ public static class EmbeddedAssetLoader
         ArgumentException.ThrowIfNullOrEmpty(resourcePrefix.Value);
         ArgumentException.ThrowIfNullOrEmpty(relativePath.Value);
 
-        var nameBytes = ToResourceName(resourcePrefix, relativePath);
-        using var stream = owningAssembly.GetManifestResourceStream(Encoding.UTF8.GetString(nameBytes))
+        var name = ManifestResourceName(resourcePrefix, relativePath);
+        using var stream = owningAssembly.GetManifestResourceStream(name)
                            ?? throw new FileNotFoundException(
                                $"Embedded asset '{relativePath.Value}' not found.",
                                relativePath.Value);
@@ -52,34 +56,66 @@ public static class EmbeddedAssetLoader
     /// <returns>The fully-qualified manifest resource name as UTF-8 bytes.</returns>
     public static byte[] ToResourceName(in ApiCompatString resourcePrefix, in FilePath relativePath)
     {
-        var prefix = resourcePrefix.Value ?? string.Empty;
-        var rel = relativePath.Value ?? string.Empty;
-        ArgumentException.ThrowIfNullOrEmpty(prefix);
-        ArgumentException.ThrowIfNullOrEmpty(rel);
+        ArgumentException.ThrowIfNullOrEmpty(resourcePrefix.Value ?? string.Empty, "prefix");
+        ArgumentException.ThrowIfNullOrEmpty(relativePath.Value ?? string.Empty, "rel");
 
-        var prefixBytes = Encoding.UTF8.GetBytes(prefix);
-        var relBytes = TranslateRelativePath(Encoding.UTF8.GetBytes(rel));
-        return Utf8Concat.Concat(prefixBytes, TemplatesSegment, relBytes);
+        var buffer = new byte[ResourceNameSize(resourcePrefix, relativePath)];
+        WriteResourceName(buffer, resourcePrefix, relativePath);
+        return buffer;
     }
 
-    /// <summary>Translates the path's slashes to dots and substitutes <c>@</c>/<c>-</c> with <c>_</c> on every directory segment.</summary>
-    /// <param name="rel">Forward-slashed source path bytes (UTF-8 / ASCII).</param>
-    /// <returns>UTF-8 bytes with the substitutions applied.</returns>
-    private static byte[] TranslateRelativePath(ReadOnlySpan<byte> rel)
+    /// <summary>Returns the resource name required by the assembly lookup API.</summary>
+    /// <param name="prefix">Root namespace prefix.</param>
+    /// <param name="path">Asset path under the templates directory.</param>
+    /// <returns>The manifest lookup name.</returns>
+    private static ApiCompatString ManifestResourceName(in ApiCompatString prefix, in FilePath path)
     {
-        var lastSlash = rel.LastIndexOf((byte)'/');
-        var dst = new byte[rel.Length];
-        for (var i = 0; i < rel.Length; i++)
+        var length = ResourceNameSize(prefix, path);
+        byte[]? rental = null;
+        Span<byte> buffer = length <= StackNameCapacity
+            ? stackalloc byte[length]
+            : (rental = ArrayPool<byte>.Shared.Rent(length)).AsSpan(0, length);
+        try
         {
-            var b = rel[i];
-            dst[i] = b switch
+            WriteResourceName(buffer, prefix, path);
+            return Encoding.UTF8.GetString(buffer);
+        }
+        finally
+        {
+            if (rental is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rental);
+            }
+        }
+    }
+
+    /// <summary>Returns the UTF-8 length of the translated resource name.</summary>
+    /// <param name="prefix">Root namespace prefix.</param>
+    /// <param name="path">Asset path under the templates directory.</param>
+    /// <returns>The number of bytes needed for the resource name.</returns>
+    private static int ResourceNameSize(in ApiCompatString prefix, in FilePath path) =>
+        checked(Encoding.UTF8.GetByteCount(prefix.Value.AsSpan()) + TemplatesSegment.Length + Encoding.UTF8.GetByteCount(path.AsSpan()));
+
+    /// <summary>Writes the qualified resource name, applying MSBuild's directory substitutions.</summary>
+    /// <param name="buffer">Destination of the exact UTF-8 name length.</param>
+    /// <param name="prefix">Root namespace prefix.</param>
+    /// <param name="path">Asset path under the templates directory.</param>
+    private static void WriteResourceName(Span<byte> buffer, in ApiCompatString prefix, in FilePath path)
+    {
+        var prefixLength = Encoding.UTF8.GetBytes(prefix.Value.AsSpan(), buffer);
+        TemplatesSegment.CopyTo(buffer[prefixLength..]);
+        var relative = buffer[(prefixLength + TemplatesSegment.Length)..];
+        _ = Encoding.UTF8.GetBytes(path.AsSpan(), relative);
+
+        var lastSlash = relative.LastIndexOf((byte)'/');
+        for (var i = 0; i < relative.Length; i++)
+        {
+            relative[i] = relative[i] switch
             {
                 (byte)'/' => (byte)'.',
                 (byte)'@' or (byte)'-' when i < lastSlash => (byte)'_',
-                _ => b
+                _ => relative[i]
             };
         }
-
-        return dst;
     }
 }

@@ -28,7 +28,7 @@ internal static class LunrAssets
     /// <param name="name">Embedded-resource identifier.</param>
     /// <returns>Resource bytes.</returns>
     /// <exception cref="InvalidOperationException">The requested resource is missing from the assembly.</exception>
-    private static byte[] ReadEmbeddedResource(ApiCompatString name)
+    internal static byte[] ReadEmbeddedResource(ApiCompatString name)
     {
         var asm = typeof(LunrAssets).Assembly;
         using var stream = asm.GetManifestResourceStream(name)
@@ -38,11 +38,11 @@ internal static class LunrAssets
         return sink.ToArray();
     }
 
-    /// <summary>Composes the resource-not-found message via the project's <see cref="StringCompose"/> helper (one explicit allocation per fragment).</summary>
-    /// <param name="asm">Assembly being inspected.</param>
+    /// <summary>Describes a missing Lunr resource and lists the available resources.</summary>
+    /// <param name="asm">Assembly that declares the Lunr resources.</param>
     /// <param name="name">Missing resource identifier.</param>
     /// <returns>Composed message.</returns>
-    private static string BuildResourceNotFoundMessage(Assembly asm, string name)
+    private static ApiCompatString BuildResourceNotFoundMessage(Assembly asm, ApiCompatString name)
     {
         var resourceNames = asm.GetManifestResourceNames();
         var available = string.Join(", ", resourceNames);
@@ -50,7 +50,7 @@ internal static class LunrAssets
             "Embedded resource '",
             name,
             "' not found in ",
-            asm.GetName().Name ?? "<null>",
+            asm.GetName().Name!,
             StringCompose.Concat(". Available: ", available));
     }
 }

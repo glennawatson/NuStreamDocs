@@ -81,10 +81,12 @@ public sealed class ExportPlugin : IBuildConfigurePlugin, IPageScanPlugin, IBuil
         ExportPageEntry[] snapshot = [.. _chapters];
         Array.Sort(snapshot, CompareEntries);
 
-        var bytes = ExportDocumentWriter.BuildDocument(_options, snapshot);
+        using var rental = PageBuilderPool.Rent();
+        var writer = rental.Writer;
+        ExportDocumentWriter.WriteDocument(_options, snapshot, writer);
         var outPath = context.OutputRoot.File(_options.OutputFileName);
         _ = outPath.Directory.Create();
-        await outPath.WriteAllBytesAsync(bytes, cancellationToken).ConfigureAwait(false);
+        await outPath.WriteAllBytesAsync(writer.WrittenMemory, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Orders <c>index.md</c> first, followed by ordinal path comparison.</summary>

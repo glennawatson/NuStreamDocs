@@ -39,9 +39,6 @@ internal static class SocialSvgGenerator
     /// <summary>Baseline Y coordinate for the footer URL.</summary>
     private const int FooterBaselineY = 560;
 
-    /// <summary>Initial buffer capacity for an SVG card.</summary>
-    private const int InitialSvgCapacity = 2048;
-
     /// <summary>UTF-8 continuation-byte mask.</summary>
     private const byte Utf8ContinuationMask = 0xC0;
 
@@ -49,20 +46,20 @@ internal static class SocialSvgGenerator
     private const byte Utf8ContinuationBits = 0x80;
 
     /// <summary>Renders a complete <c>1200x630</c> SVG card for a page.</summary>
+    /// <param name="writer">Destination for the complete SVG document.</param>
     /// <param name="title">UTF-8 page title.</param>
     /// <param name="description">UTF-8 page summary.</param>
     /// <param name="siteName">UTF-8 site name header.</param>
     /// <param name="siteUrl">UTF-8 site URL footer.</param>
     /// <param name="options">Card color options.</param>
-    /// <returns>Complete UTF-8 SVG document bytes.</returns>
-    internal static byte[] RenderCard(
+    internal static void WriteCard(
+        IBufferWriter<byte> writer,
         ReadOnlySpan<byte> title,
         ReadOnlySpan<byte> description,
         ReadOnlySpan<byte> siteName,
         ReadOnlySpan<byte> siteUrl,
         in SocialOptions options)
     {
-        var writer = new ArrayBufferWriter<byte>(InitialSvgCapacity);
         var background = !options.BackgroundColor.AsSpan().IsEmpty ? options.BackgroundColor.AsSpan() : "#0f172a"u8;
         var accent = !options.AccentColor.AsSpan().IsEmpty ? options.AccentColor.AsSpan() : "#2563eb"u8;
 
@@ -98,7 +95,6 @@ internal static class SocialSvgGenerator
         }
 
         writer.Write("</svg>\n"u8);
-        return writer.WrittenSpan.ToArray();
     }
 
     /// <summary>Splits <paramref name="text"/> into up to two space-broken lines.</summary>

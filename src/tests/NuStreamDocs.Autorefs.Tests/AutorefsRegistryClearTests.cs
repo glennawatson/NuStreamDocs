@@ -17,5 +17,6 @@ public class AutorefsRegistryClearTests
         registry.Clear();
         await Assert.That(registry.Count).IsEqualTo(0);
         await Assert.That(registry.TryResolve("Foo"u8, out _)).IsFalse();
+        await Assert.That(registry.Snapshot()).IsEmpty();
     }
 }

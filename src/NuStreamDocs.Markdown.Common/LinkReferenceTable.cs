@@ -22,9 +22,6 @@ internal sealed class LinkReferenceTable
     /// <summary>FNV-1a prime.</summary>
     private const uint HashPrime = 16_777_619;
 
-    /// <summary>Factor applied to the entry array when it fills.</summary>
-    private const int GrowthFactor = 2;
-
     /// <summary>Bucket heads; each value is an entry index plus one, or zero for an empty bucket.</summary>
     private int[] _buckets = new int[MinBucketCount];
 
@@ -70,7 +67,7 @@ internal sealed class LinkReferenceTable
 
     /// <summary>Adds a definition unless one with an equivalent label is already present.</summary>
     /// <param name="source">UTF-8 source the ranges index into.</param>
-    /// <param name="label">Label range.</param>
+    /// <param name="label">Label range without surrounding ASCII whitespace.</param>
     /// <param name="href">Href range.</param>
     /// <param name="title">Title range; empty when the definition has no title.</param>
     /// <returns>True when the definition was added; false when the label was already defined.</returns>
@@ -88,11 +85,7 @@ internal sealed class LinkReferenceTable
             }
         }
 
-        if (Count == _entries.Length)
-        {
-            Array.Resize(ref _entries, Count * GrowthFactor);
-        }
-
+        // Reset reserved one slot for each definition separator in the source.
         _entries[Count] = new(hash, _buckets[bucket] - 1, label, href, title);
         Count++;
         _buckets[bucket] = Count;
@@ -101,7 +94,7 @@ internal sealed class LinkReferenceTable
 
     /// <summary>Looks up the definition whose label is equivalent to <paramref name="label"/>.</summary>
     /// <param name="source">UTF-8 source the stored ranges index into.</param>
-    /// <param name="label">Label bytes, taken from any span.</param>
+    /// <param name="label">Label bytes without surrounding ASCII whitespace.</param>
     /// <param name="href">Href range of the definition on success.</param>
     /// <param name="title">Title range of the definition on success.</param>
     /// <returns>True when the label is defined.</returns>
@@ -174,7 +167,7 @@ internal sealed class LinkReferenceTable
     /// <param name="Title">Title range.</param>
     private readonly record struct Entry(int Hash, int Next, ByteRange Label, ByteRange Href, ByteRange Title);
 
-    /// <summary>Streams a label's bytes with ASCII letters lowercased, whitespace runs collapsed to one space, and outer whitespace dropped.</summary>
+    /// <summary>Streams a trimmed label with lowercase ASCII letters and single interior spaces.</summary>
     private ref struct NormalizedLabelReader
     {
         /// <summary>Label being read.</summary>
@@ -183,16 +176,12 @@ internal sealed class LinkReferenceTable
         /// <summary>Next unread index.</summary>
         private int _position;
 
-        /// <summary>True once a non-whitespace byte has been emitted.</summary>
-        private bool _emitted;
-
         /// <summary>Initializes a new instance of the <see cref="NormalizedLabelReader"/> struct.</summary>
         /// <param name="label">Label bytes.</param>
         public NormalizedLabelReader(ReadOnlySpan<byte> label)
         {
             _label = label;
             _position = 0;
-            _emitted = false;
         }
 
         /// <summary>Reads the next normalized byte.</summary>
@@ -200,29 +189,23 @@ internal sealed class LinkReferenceTable
         /// <returns>True when a byte was produced; false at the end of the label.</returns>
         public bool TryRead(out byte value)
         {
-            while (_position < _label.Length)
+            if (_position >= _label.Length)
             {
-                var b = _label[_position];
-                if (!AsciiByteHelpers.IsAsciiWhitespace(b))
-                {
-                    _position++;
-                    _emitted = true;
-                    value = AsciiByteHelpers.ToAsciiLowerByte(b);
-                    return true;
-                }
+                value = 0;
+                return false;
+            }
 
+            var b = _label[_position];
+            if (AsciiByteHelpers.IsAsciiWhitespace(b))
+            {
                 _position = AsciiByteHelpers.SkipWhitespace(_label, _position);
-                if (!_emitted || _position >= _label.Length)
-                {
-                    continue;
-                }
-
                 value = (byte)' ';
                 return true;
             }
 
-            value = 0;
-            return false;
+            _position++;
+            value = AsciiByteHelpers.ToAsciiLowerByte(b);
+            return true;
         }
     }
 }

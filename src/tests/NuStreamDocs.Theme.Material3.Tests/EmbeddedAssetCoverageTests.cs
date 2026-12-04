@@ -12,6 +12,15 @@ public class EmbeddedAssetCoverageTests
     /// <summary>Embedded path of the bundled stylesheet.</summary>
     private const string StylesheetPath = "assets/stylesheets/material3.css";
 
+    /// <summary>A missing optional resource is distinguishable from a shipped page.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task TryReadBytes_ReturnsNullForMissingResource()
+    {
+        await Assert.That(EmbeddedAsset.TryReadBytes("404.md")).IsNotNull();
+        await Assert.That(EmbeddedAsset.TryReadBytes("missing-optional-page.md")).IsNull();
+    }
+
     /// <summary>ToResourceName produces a non-empty resource path.</summary>
     /// <returns>Async test.</returns>
     [Test]

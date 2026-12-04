@@ -79,6 +79,45 @@ public class ValidationCorpusTests
         }
     }
 
+    /// <summary>The inventory retains redirect destinations but ignores redirect chrome and compressed siblings.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task RedirectStubsAndCompressionAreNotScannedAsLinks(CancellationToken cancellationToken)
+    {
+        var dir = TempDir();
+        try
+        {
+            const string Redirect = "<meta http-equiv=\"refresh\" content=\"0; url=next.html\"><a href=\"next.html\">Next</a>";
+            await File.WriteAllTextAsync(Path.Combine(dir, IndexFileName), Redirect, cancellationToken);
+            await File.WriteAllTextAsync(Path.Combine(dir, "style.css"), "p{}", cancellationToken);
+            await File.WriteAllTextAsync(Path.Combine(dir, "style.css.gz"), string.Empty, cancellationToken);
+            await File.WriteAllTextAsync(Path.Combine(dir, "style.css.br"), string.Empty, cancellationToken);
+
+            var corpus = await ValidationCorpus.BuildAsync(dir, Parallelism, cancellationToken);
+            await Assert.That(corpus.TryGetPage(IndexUrl.ToArray(), out var page)).IsTrue();
+            await Assert.That(page.InternalLinks).IsEmpty();
+            await Assert.That(corpus.ContainsAsset("style.css"u8)).IsTrue();
+            await Assert.That(corpus.ContainsAsset("style.css.gz"u8)).IsFalse();
+            await Assert.That(corpus.ContainsAsset("style.css.br"u8)).IsFalse();
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    /// <summary>Inline data is skipped while protocol-relative image sources remain external.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task DataImagesAndProtocolRelativeSourcesAreClassifiedSeparately()
+    {
+        var page = ValidationCorpus.Scan(IndexUrl.ToArray(), "<img src=\"data:image/png;base64,AA\"><img src=\"//example.test/icon.png\">"u8);
+        await Assert.That(page.InternalAssets).IsEmpty();
+        await Assert.That(page.ExternalLinks.Length).IsEqualTo(1);
+        await Assert.That(ContainsBytes(page.ExternalLinks, "//example.test/icon.png"u8)).IsTrue();
+    }
+
     /// <summary>An entirely missing output root yields a corpus with no pages.</summary>
     /// <returns>Async test.</returns>
     [Test]

@@ -144,8 +144,9 @@ internal static class NavRenderer
             var node = nodes[i];
             switch (node.IsSection)
             {
-                case false when node.RelativeUrlBytes.Length > 0:
+                case false:
                     {
+                        // A directory-style root index has an empty served URL.
                         index[node.RelativeUrlBytes] = i;
                         break;
                     }
@@ -213,15 +214,10 @@ internal static class NavRenderer
             return false;
         }
 
-        var relative = node.RelativePath;
-        if (relative.IsEmpty)
-        {
-            return false;
-        }
-
-        return relative.Value.AsSpan().IndexOfAny(PathSeparators) < 0
-               && (string.Equals(relative.Value, "index.md", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(relative.Value, "README.md", StringComparison.OrdinalIgnoreCase));
+        var relative = node.RelativePath.Value.AsSpan();
+        return relative.IndexOfAny(PathSeparators) < 0
+               && (relative.Equals("index.md", StringComparison.OrdinalIgnoreCase)
+                   || relative.Equals("README.md", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Resolves the scoped primary-sidebar item range for the active page and emits the resulting list.</summary>
@@ -474,7 +470,7 @@ internal static class NavRenderer
                 ? "<a class=\"md-nav__link md-nav__link--active\" href=\""u8
                 : "<a class=\"md-nav__link\" href=\""u8;
             WriteUtf8(writer, linkDetails);
-            WriteRootRelativeHref(writer, href, appendTrailingSlash);
+            WriteHref(writer, href, appendTrailingSlash);
             WriteUtf8(writer, "\">"u8);
         }
         else
@@ -511,7 +507,7 @@ internal static class NavRenderer
             ? "<a class=\"md-nav__link md-nav__link--active\" aria-current=\"page\" href=\""u8
             : "<a class=\"md-nav__link\" href=\""u8;
         WriteUtf8(writer, linkDetails);
-        WriteRootRelativeHref(writer, node.RelativeUrlBytes, false);
+        WriteHref(writer, node.RelativeUrlBytes, false);
         WriteUtf8(writer, "\">"u8);
         WriteTitleSpan(writer, IsTopLevelHomePage(in node) ? "Home"u8 : node.Title);
         WriteUtf8(writer, "</a>"u8);
@@ -532,12 +528,9 @@ internal static class NavRenderer
     /// <param name="value">Value to write.</param>
     private static void WriteLevel(IBufferWriter<byte> writer, int value)
     {
+        // Eleven bytes fit every Int32, including its sign.
         Span<byte> digits = stackalloc byte[11];
-        if (!Utf8Formatter.TryFormat(value, digits, out var written))
-        {
-            return;
-        }
-
+        _ = Utf8Formatter.TryFormat(value, digits, out var written);
         WriteUtf8(writer, digits[..written]);
     }
 
@@ -545,7 +538,7 @@ internal static class NavRenderer
     /// <param name="tree">Flat nav tree.</param>
     /// <param name="nodeIndex">Section node index.</param>
     /// <param name="href">Resolved href bytes without a leading slash.</param>
-    /// <param name="appendTrailingSlash">True when the href should end in a slash.</param>
+    /// <param name="appendTrailingSlash">True for a nonempty href that should end in a slash.</param>
     /// <returns>True when a link is available.</returns>
     private static bool TryGetSidebarHref(
         NavTree tree,
@@ -669,7 +662,7 @@ internal static class NavRenderer
         else
         {
             WriteUtf8(writer, "<a class=\"md-tabs__link\" href=\""u8);
-            WriteRootRelativeHref(writer, href, appendTrailingSlash);
+            WriteHref(writer, href, appendTrailingSlash);
             WriteUtf8(writer, "\">"u8);
             WriteUtf8(writer, node.Title);
             WriteUtf8(writer, "</a>"u8);
@@ -678,22 +671,28 @@ internal static class NavRenderer
         WriteUtf8(writer, "</li>"u8);
     }
 
-    /// <summary>Writes a root-relative href, appending a trailing slash when required.</summary>
+    /// <summary>Writes an absolute external href or a root-relative local href.</summary>
     /// <param name="writer">UTF-8 sink.</param>
-    /// <param name="href">Href bytes without the leading slash.</param>
-    /// <param name="appendTrailingSlash">True when a slash should be appended if the URL does not already end with one.</param>
-    private static void WriteRootRelativeHref(
+    /// <param name="href">Local served path without a leading slash, or an absolute HTTP(S) URL.</param>
+    /// <param name="appendTrailingSlash">True for a nonempty local path that should end with a slash.</param>
+    private static void WriteHref(
         IBufferWriter<byte> writer,
         ReadOnlySpan<byte> href,
         bool appendTrailingSlash)
     {
+        if (NavPathHelper.IsExternalHttpUrl(href))
+        {
+            XmlEntityEscaper.WriteEscaped(writer, href, XmlEntityEscaper.Mode.HtmlAttribute);
+            return;
+        }
+
         WriteUtf8(writer, "/"u8);
         if (!href.IsEmpty)
         {
             WriteUtf8(writer, href);
         }
 
-        if (!appendTrailingSlash || (!href.IsEmpty && href[^1] is (byte)'/'))
+        if (!appendTrailingSlash || href[^1] is (byte)'/')
         {
             return;
         }

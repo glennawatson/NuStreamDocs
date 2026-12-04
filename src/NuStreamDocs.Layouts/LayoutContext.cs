@@ -10,6 +10,18 @@ namespace NuStreamDocs.Layouts;
 /// <summary>Variable bag handed to <see cref="LayoutRenderer"/>; resolves <c>page.X</c> references.</summary>
 internal sealed class LayoutContext
 {
+    /// <summary>Room for the built-in variables and the template selector.</summary>
+    private const int DefaultVariableCapacity = 4;
+
+    /// <summary>Name of the rendered body variable.</summary>
+    private static readonly byte[] ContentKey = [.. "content"u8];
+
+    /// <summary>Name of the page title variable.</summary>
+    private static readonly byte[] TitleKey = [.. "title"u8];
+
+    /// <summary>Name of the relative URL variable.</summary>
+    private static readonly byte[] UrlKey = [.. "url"u8];
+
     /// <summary>Span-keyed alternate lookup so per-marker probes do not allocate.</summary>
     private readonly Dictionary<byte[], byte[]>.AlternateLookup<ReadOnlySpan<byte>> _lookup;
 
@@ -27,13 +39,15 @@ internal sealed class LayoutContext
         ReadOnlySpan<byte> renderedHtml,
         ReadOnlySpan<byte> relativeUrl)
     {
-        var values = new Dictionary<byte[], byte[]>(ByteArrayComparer.Instance)
+        var values = new Dictionary<byte[], byte[]>(DefaultVariableCapacity, ByteArrayComparer.Instance)
+        { [ContentKey] = renderedHtml.ToArray(), [TitleKey] = [], [UrlKey] = relativeUrl.ToArray() };
+        FrontmatterReader.AppendScalars(source, values.AsUtf8Lookup());
+        if (values[TitleKey].Length is 0)
         {
-            ["content"u8.ToArray()] = renderedHtml.ToArray(),
-            ["title"u8.ToArray()] = FrontmatterReader.GetScalar(source, "title"u8).ToArray(),
-            ["url"u8.ToArray()] = relativeUrl.ToArray(),
-        };
-        FrontmatterReader.AppendScalars(source, values);
+            // Older layouts accept a leading-indented title when the top-level variable bag has none.
+            values[TitleKey] = FrontmatterReader.GetLegacyTitle(source).ToArray();
+        }
+
         return new(values);
     }
 

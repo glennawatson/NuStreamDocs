@@ -3,7 +3,9 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text;
+using CsCheck;
 
 namespace NuStreamDocs.Search.Tests;
 
@@ -31,6 +33,25 @@ public class HtmlTextExtractorTests
         await Assert.That(text).Contains("body text");
     }
 
+    /// <summary>The title is independent of the sink and excludes bytes already written by the caller.</summary>
+    /// <param name="wrappedSink">Whether the supplied writer only exposes the buffer writer interface.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AppendingToEitherSinkReturnsOnlyTheFirstHeading(bool wrappedSink)
+    {
+        ArrayBufferWriter<byte> buffer = new();
+        buffer.Write("prefix:"u8);
+        IBufferWriter<byte> sink = wrappedSink ? new ForwardingWriter(buffer) : buffer;
+
+        var title = HtmlTextExtractor.Extract("start<h1> \tfirst <b>part</b> </h1><h1>second</h1><h1>third"u8, sink);
+
+        await Assert.That(Encoding.UTF8.GetString(buffer.WrittenSpan)).IsEqualTo("prefix:start first part secondthird");
+        buffer.Clear();
+        await Assert.That(Encoding.UTF8.GetString(title)).IsEqualTo(" first part ");
+    }
+
     /// <summary>Script and style blocks should be dropped from the visible text.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -52,6 +73,112 @@ public class HtmlTextExtractorTests
         await Assert.That(text).IsEqualTo("a b");
     }
 
+    /// <summary>Tag matching ignores ASCII case; a stray closing heading does not consume the title slot.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Extract_UppercaseTagsAndStrayClose_KeepsFirstHeading()
+    {
+        var (text, title) = Extract("</h1><SCRIPT>hidden</SCRIPT><STYLE>hidden</STYLE><H1>Title One</H1> <h1>Title Two</h1>"u8);
+
+        await Assert.That(text).IsEqualTo("Title One Title Two");
+        await Assert.That(title).IsEqualTo("Title One");
+    }
+
+    /// <summary>Tag names end at punctuation, another encoding, or the end of the input.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Extract_IncompleteTags_PreservesPrecedingVisibleText()
+    {
+        var (text, title) = Extract("<0tag></0tag><_></_><é></é><a^></a^><9></9>okay<"u8);
+        var (afterName, _) = Extract("okay<hx"u8);
+
+        await Assert.That(text).IsEqualTo("okay");
+        await Assert.That(title).IsEqualTo(string.Empty);
+        await Assert.That(afterName).IsEqualTo("okay");
+    }
+
+    /// <summary>Quoted attribute contents are excluded while the actual heading text remains indexed.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task QuotedGreaterThanIsNotATagBoundary()
+    {
+        var (text, title) = Extract("<h1 data-label='left > right'>Page title</h1> <p>page content</p>"u8);
+
+        await Assert.That(text).IsEqualTo("Page title page content");
+        await Assert.That(title).IsEqualTo("Page title");
+    }
+
+    /// <summary>Less-than signs in a script or stylesheet do not consume the closing tag.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task RawTextBlocksResumeAtTheirOwnClosingTags()
+    {
+        var (text, title) = Extract("<script>if (left<right) { x = y; }</script><style>.x{content:'<label'}</style><h1>Visible</h1>"u8);
+
+        await Assert.That(text).IsEqualTo("Visible");
+        await Assert.That(title).IsEqualTo("Visible");
+    }
+
+    /// <summary>A custom tag with an H1 or script prefix is not a built-in HTML element.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task CustomElementNamesDoNotActLikeBuiltInTags()
+    {
+        var (text, title) = Extract("<h1-widget>Widget</h1-widget> <script-label>Label</script-label> <h1>Heading</h1>"u8);
+
+        await Assert.That(text).IsEqualTo("Widget Label Heading");
+        await Assert.That(title).IsEqualTo("Heading");
+    }
+
+    /// <summary>Figures and quotes inside an HTML comment stay outside the index.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task CommentsDoNotContributeVisibleText()
+    {
+        var (text, title) = Extract("<!-- editor's note: 3 > 2 --> <h1>Heading</h1>"u8);
+
+        await Assert.That(text).IsEqualTo("Heading");
+        await Assert.That(title).IsEqualTo(text);
+    }
+
+    /// <summary>Unfinished markup stays hidden and only the matching closing tag resumes visible text.</summary>
+    /// <param name="html">Markup to index.</param>
+    /// <param name="expected">Expected visible text.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("before<!-- unfinished > note", "before")]
+    [Arguments("before<script>", "before")]
+    [Arguments("before<script>unclosed", "before")]
+    [Arguments("before<script>unfinished </", "before")]
+    [Arguments("before<style>unfinished</style ", "before")]
+    [Arguments("before<script>hidden</style>still hidden</script> after", "before after")]
+    public async Task RawMarkupStopsOnlyAtItsOwnTerminator(string html, string expected)
+    {
+        var (text, _) = Extract(Encoding.UTF8.GetBytes(html));
+
+        await Assert.That(text).IsEqualTo(expected);
+    }
+
+    /// <summary>Mixed-case headings, either attribute quote, and inline descendants round-trip their visible Unicode text.</summary>
+    /// <param name="cancellationToken">Cancellation for the generated inputs.</param>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void IndexedTextMatchesTheVisibleDocumentModel(CancellationToken cancellationToken) =>
+        Gen.Select(Gen.Int[0, 10_000], Gen.Bool, Gen.Bool, Gen.Bool).Sample(
+            sample =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (id, upperCase, doubleQuote, hasGreaterThan) = sample;
+                var tag = upperCase ? "H1" : "h1";
+                var quote = doubleQuote ? '"' : '\'';
+                var attribute = hasGreaterThan ? "left > right" : "left right";
+                var expectedTitle = $"Édition {id}";
+                var source = $"<{tag} data-note={quote}{attribute}{quote}>{expectedTitle}</{tag}>\n<p>Éléments <em>visibles</em></p>";
+                var (text, title) = Extract(Encoding.UTF8.GetBytes(source));
+                return title == expectedTitle && text == $"{expectedTitle} Éléments visibles";
+            },
+            iter: 256);
+
     /// <summary>Convenience: extract and decode.</summary>
     /// <param name="html">UTF-8 HTML.</param>
     /// <returns>Tuple of decoded body text and title string.</returns>
@@ -60,5 +187,22 @@ public class HtmlTextExtractorTests
         ArrayBufferWriter<byte> sink = new();
         var titleBytes = HtmlTextExtractor.Extract(html, sink);
         return (Encoding.UTF8.GetString(sink.WrittenSpan), Encoding.UTF8.GetString(titleBytes));
+    }
+
+    /// <summary>Exposes a buffer as a write-only sink.</summary>
+    /// <param name="buffer">Destination for written bytes.</param>
+    private sealed class ForwardingWriter(ArrayBufferWriter<byte> buffer) : IBufferWriter<byte>
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Advance(int count) => buffer.Advance(count);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Memory<byte> GetMemory(int sizeHint = 0) => buffer.GetMemory(sizeHint);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Span<byte> GetSpan(int sizeHint = 0) => buffer.GetSpan(sizeHint);
     }
 }

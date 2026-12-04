@@ -2,7 +2,9 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
 using System.Text;
+using CsCheck;
 using NuStreamDocs.Building;
 using NuStreamDocs.Common;
 using NuStreamDocs.Links;
@@ -14,6 +16,67 @@ public class UseDirectoryUrlsTests
 {
     /// <summary>Platform-specific separator used to build expected outputs.</summary>
     private static readonly char Sep = Path.DirectorySeparatorChar;
+
+    /// <summary>Unicode segments spanning the supported UTF-8 widths.</summary>
+    private static readonly string[] UnicodeSegments = ["café", "Ωμέγα", "資料", "😀"];
+
+    /// <summary>Relative routes preserve Unicode bytes, normalize separators, and handle indexes and assets.</summary>
+    /// <param name="cancellationToken">Cancellation for generating route fixtures.</param>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void GeneratedRelativePathsPreserveUnicode(CancellationToken cancellationToken) =>
+        Gen.Select(Gen.Int[0, UnicodeSegments.Length - 1], Gen.Int[0, 2], Gen.Bool, Gen.Bool, Gen.String[Gen.Char.AlphaNumeric, 1, 16])
+            .Sample(
+                (nameIndex, fileKind, directoryUrls, backslash, asciiName) =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var folder = $"{asciiName}-{UnicodeSegments[nameIndex]}";
+                    var separator = backslash ? '\\' : '/';
+                    var source = fileKind switch
+                    {
+                        0 => $"{folder}{separator}guide.MD",
+                        1 => $"{folder}{separator}INDEX.md",
+                        _ => $"{folder}{separator}資料.svg",
+                    };
+                    var expected = (fileKind, directoryUrls) switch
+                    {
+                        (0, true) => $"{folder}/guide/",
+                        (0, false) => $"{folder}/guide.html",
+                        (1, true) => $"{folder}/",
+                        (1, false) => $"{folder}/INDEX.html",
+                        _ => $"{folder}/資料.svg",
+                    };
+
+                    return Utf8MarkdownUrl.FromRelativePath(source, directoryUrls).AsSpan()
+                        .SequenceEqual(Encoding.UTF8.GetBytes(expected))
+                        && Utf8MarkdownUrl.FromRelativePath(source, directoryUrls, "https://docs.test/"u8).AsSpan()
+                            .SequenceEqual(Encoding.UTF8.GetBytes($"https://docs.test/{expected}"));
+                },
+                seed: "0000007mYRGG",
+                iter: 256,
+                threads: 1);
+
+    /// <summary>Joining a prefix removes only a self-directory route.</summary>
+    /// <param name="source">Source-relative path.</param>
+    /// <param name="directoryUrls">Whether the source is published as a directory URL.</param>
+    /// <param name="expected">Expected URL with a root-relative prefix.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("", true, "/")]
+    [Arguments("index.MD", true, "/")]
+    [Arguments(".\\index.md", true, "/")]
+    [Arguments("./", true, "/")]
+    [Arguments(".\\", false, "/")]
+    [Arguments(".x", true, "/.x")]
+    [Arguments("guide\\index.md", true, "/guide/")]
+    [Arguments("index.md", false, "/index.html")]
+    [Arguments("../", true, "/../")]
+    [Arguments("a./", true, "/a./")]
+    public async Task PrefixedRoute_OmitsOnlySelfDirectory(string source, bool directoryUrls, string expected)
+    {
+        var url = Utf8MarkdownUrl.FromRelativePath(source, directoryUrls, "/"u8);
+        await Assert.That(Encoding.UTF8.GetString(url)).IsEqualTo(expected);
+    }
 
     /// <summary>Flat-URL form: <c>guide/foo.md</c> → <c>out/guide/foo.html</c>.</summary>
     /// <returns>Async test.</returns>

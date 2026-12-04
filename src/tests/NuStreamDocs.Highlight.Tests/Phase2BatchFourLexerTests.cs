@@ -86,6 +86,20 @@ public class Phase2BatchFourLexerTests
         await Assert.That(html.Contains("<span class=\"s2\">~w(a b c)</span>", StringComparison.Ordinal)).IsTrue();
     }
 
+    /// <summary>Elixir sigils accept paired delimiters and escaped closers without truncation.</summary>
+    /// <param name="source">Sigil at the start of the source.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("~S[body]")]
+    [Arguments("~S{body}")]
+    [Arguments("~S<body>")]
+    [Arguments("~S|body|")]
+    [Arguments("~S\"body\"")]
+    [Arguments("~S'body'")]
+    [Arguments("~r/a\\/b/i")]
+    public async Task ElixirSigilsPreserveDelimitersAndEscapedClosers(string source) =>
+        await Assert.That(ElixirLexer.Instance.FirstToken(source)).IsEqualTo((source, TokenClass.StringDouble));
+
     /// <summary>GraphQL still classifies after the SchemaFamilyRules refactor.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

@@ -2,6 +2,9 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Text;
+using System.Text.Json;
+
 namespace NuStreamDocs.Xrefs.Tests;
 
 /// <summary>Direct tests for XrefMapReader covering its tolerance branches.</summary>
@@ -88,5 +91,73 @@ public class XrefMapReaderTests
         await Assert.That(payload.Entries.Length).IsEqualTo(1);
         await Assert.That(payload.Entries[0].Uid.AsSpan().SequenceEqual("X"u8)).IsTrue();
         await Assert.That(payload.Entries[0].Href.AsSpan().SequenceEqual("/x.html"u8)).IsTrue();
+    }
+
+    /// <summary>Ignores values with the wrong shape and decodes escaped UTF-8 strings in valid entries.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Read_NonstringAndEscapedFields_ReturnsOnlyValidEntries()
+    {
+        var json = """
+            {
+                "baseUrl": [13],
+                "references": [
+                    {"uid": [1], "href": "ignored"},
+                    {"uid": "", "href": "ignored"},
+                    {"uid": "A\u003aB", "href": "parts\/file"}
+                ]
+            }
+            """u8;
+        var payload = XrefMapReader.Read(json);
+
+        await Assert.That(payload.BaseUrl).IsEmpty();
+        await Assert.That(payload.Entries).HasSingleItem();
+        await Assert.That(payload.Entries[0].Uid.AsSpan().SequenceEqual("A:B"u8)).IsTrue();
+        await Assert.That(payload.Entries[0].Href.AsSpan().SequenceEqual("parts/file"u8)).IsTrue();
+    }
+
+    /// <summary>Large decoded IDs preserve Unicode scalars rather than JSON escape bytes.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task Read_LongEscapedUid_PreservesDecodedUtf8()
+    {
+        const int ScalarCount = 80;
+        const string EncodedScalar = "\\u03b2";
+        var encodedId = new StringBuilder(ScalarCount * EncodedScalar.Length);
+        for (var i = 0; i < ScalarCount; i++)
+        {
+            _ = encodedId.Append(EncodedScalar);
+        }
+
+        var input = Encoding.UTF8.GetBytes($$"""{"references":[{"uid":"{{encodedId}}","href":"relative.html"}]}""");
+        var entries = XrefMapReader.Read(input).Entries;
+        await Assert.That(entries).HasSingleItem();
+        var (id, href) = entries[0];
+
+        await Assert.That(Encoding.UTF8.GetString(id)).IsEqualTo(new('β', ScalarCount));
+        await Assert.That(href.AsSpan().SequenceEqual("relative.html"u8)).IsTrue();
+    }
+
+    /// <summary>Invalid UTF-8 bytes cannot become a registered reference ID.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task Read_InvalidUtf8Uid_ThrowsInvalidOperationException()
+    {
+        const byte InvalidUtf8 = 0xff;
+        byte[] input = [.. "{\"references\":[{\"uid\":\""u8, InvalidUtf8, .. "\",\"href\":\"relative.html\"}]}"u8];
+        await Assert.That(() => XrefMapReader.Read(input)).Throws<InvalidOperationException>();
+    }
+
+    /// <summary>Incomplete JSON is rejected inside any level of the document.</summary>
+    /// <param name="json">Truncated JSON input.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("{\"baseUrl\":\"https://example.test\"")]
+    [Arguments("{\"references\": [")]
+    [Arguments("{\"references\": [{\"uid\":\"Widget\"")]
+    public async Task Read_TruncatedContainer_ThrowsJsonException(string json)
+    {
+        var bytes = Encoding.UTF8.GetBytes(json);
+        await Assert.That(() => XrefMapReader.Read(bytes)).Throws<JsonException>();
     }
 }

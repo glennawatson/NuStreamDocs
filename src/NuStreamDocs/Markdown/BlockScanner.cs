@@ -204,6 +204,12 @@ public static class BlockScanner
         return count;
     }
 
+    /// <summary>Returns the number of blocks that scanning the input will write.</summary>
+    /// <param name="utf8">UTF-8 source.</param>
+    /// <returns>The number of LF-terminated lines plus any final unterminated line.</returns>
+    internal static int CountLines(ReadOnlySpan<byte> utf8) =>
+        utf8.Count(Lf) + (utf8 is [.., not Lf] ? 1 : 0);
+
     /// <summary>Reads one line's content end and the start of the next line.</summary>
     /// <param name="utf8">Source buffer.</param>
     /// <param name="pos">Current position; start of the line.</param>
@@ -328,7 +334,7 @@ public static class BlockScanner
     }
 
     /// <summary>Classifies the indent-trimmed body of a content line.</summary>
-    /// <param name="body">Indent-trimmed line.</param>
+    /// <param name="body">Nonempty indent-trimmed line.</param>
     /// <param name="indent">Number of leading indent bytes removed from the line to form <paramref name="body"/>.</param>
     /// <param name="prevKind">Classification of the previous line; a setext underline is only recognized directly below a paragraph line.</param>
     /// <param name="fence">Open fence state to populate when this line opens a fence.</param>
@@ -343,12 +349,6 @@ public static class BlockScanner
         ref HtmlBlockState html,
         out int level)
     {
-        level = 0;
-        if (body.IsEmpty)
-        {
-            return BlockKind.Paragraph;
-        }
-
         if (TryClassifyFenceOpen(body, indent, ref fence, out level))
         {
             return BlockKind.FencedCode;
@@ -466,18 +466,18 @@ public static class BlockScanner
     private static bool TryClassifyAtxHeading(ReadOnlySpan<byte> body, out int level)
     {
         level = 0;
-        if (body.IsEmpty || body[0] != Hash)
+        if (body[0] != Hash)
         {
             return false;
         }
 
-        var hashes = 0;
+        var hashes = 1;
         while (hashes < body.Length && hashes < AtxScanLimit && body[hashes] == Hash)
         {
             hashes++;
         }
 
-        if (hashes is < 1 or > MaxAtxLevel)
+        if (hashes > MaxAtxLevel)
         {
             return false;
         }
@@ -500,11 +500,6 @@ public static class BlockScanner
     private static bool TryClassifyFenceOpen(ReadOnlySpan<byte> body, int indent, ref FenceState fence, out int level)
     {
         level = 0;
-        if (body.IsEmpty)
-        {
-            return false;
-        }
-
         var marker = body[0];
         if (marker is not Backtick and not Tilde)
         {
@@ -735,7 +730,7 @@ public static class BlockScanner
     /// <returns>Lowercased ASCII slice of the tag name (zero-length when invalid).</returns>
     private static ReadOnlySpan<byte> ExtractTagName(ReadOnlySpan<byte> body, int offset, Span<byte> lowercaseBuffer)
     {
-        if (offset >= body.Length || !AsciiByteHelpers.IsAsciiLetter(body[offset]))
+        if (!AsciiByteHelpers.IsAsciiLetter(body[offset]))
         {
             return default;
         }
@@ -760,7 +755,7 @@ public static class BlockScanner
     private static bool IsValidTagTerminator(ReadOnlySpan<byte> body, int offset)
     {
         var nextByte = offset < body.Length ? body[offset] : (byte)'>';
-        return nextByte is (byte)' ' or (byte)'\t' or (byte)'>' or (byte)'/' or (byte)'\r' or (byte)'\n';
+        return nextByte is (byte)' ' or (byte)'\t' or (byte)'>' or (byte)'/' or (byte)'\r';
     }
 
     /// <summary>Copies <paramref name="source"/> into <paramref name="dst"/>, ASCII-folding A-Z into a-z.</summary>
@@ -826,7 +821,7 @@ public static class BlockScanner
     private static BlockKind ClassifyInsideType1Block(ReadOnlySpan<byte> line, ref HtmlBlockState html)
     {
         var closeNeedle = Type1CloseNeedle(html.Kind);
-        if (!closeNeedle.IsEmpty && IndexOfIgnoreCase(line, closeNeedle) >= 0)
+        if (IndexOfIgnoreCase(line, closeNeedle) >= 0)
         {
             html = default;
         }
@@ -839,11 +834,13 @@ public static class BlockScanner
     /// <param name="html">Open state; cleared on same-line close.</param>
     private static void CheckSameLineHtmlBlockClose(ReadOnlySpan<byte> opener, ref HtmlBlockState html)
     {
-        if (html.Kind is HtmlBlockKind.Comment
-            && opener.Length >= CommentOpenerLength
-            && opener[CommentOpenerLength..].IndexOf("-->"u8) >= 0)
+        if (html.Kind is HtmlBlockKind.Comment)
         {
-            html = default;
+            if (opener[CommentOpenerLength..].IndexOf("-->"u8) >= 0)
+            {
+                html = default;
+            }
+
             return;
         }
 
@@ -870,11 +867,11 @@ public static class BlockScanner
 
     /// <summary>Case-insensitive ASCII <see cref="MemoryExtensions.IndexOf{T}(ReadOnlySpan{T}, ReadOnlySpan{T})"/> for the close-tag needles.</summary>
     /// <param name="haystack">Search target.</param>
-    /// <param name="lowerNeedle">Lowercase ASCII needle.</param>
+    /// <param name="lowerNeedle">Nonempty lowercase ASCII needle.</param>
     /// <returns>Offset of first match or -1.</returns>
     private static int IndexOfIgnoreCase(ReadOnlySpan<byte> haystack, ReadOnlySpan<byte> lowerNeedle)
     {
-        if (lowerNeedle.IsEmpty || haystack.Length < lowerNeedle.Length)
+        if (haystack.Length < lowerNeedle.Length)
         {
             return -1;
         }

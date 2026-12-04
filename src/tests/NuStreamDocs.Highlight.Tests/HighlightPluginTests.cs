@@ -4,7 +4,9 @@
 
 using System.Buffers;
 using System.Text;
+using System.Xml.Linq;
 using NuStreamDocs.Building;
+using NuStreamDocs.Highlight.Languages.CFamily;
 using NuStreamDocs.Plugins;
 
 namespace NuStreamDocs.Highlight.Tests;
@@ -14,6 +16,9 @@ public class HighlightPluginTests
 {
     /// <summary>The CSharpLanguageClass test value.</summary>
     private const string CSharpLanguageClass = "class=\"language-csharp\"";
+
+    /// <summary>The highlighted C# type keyword expected from the test code blocks.</summary>
+    private const string HighlightedInt = "<span class=\"kt\">int</span>";
 
     /// <summary>Gets the FSharpLanguage test value.</summary>
     private static ReadOnlySpan<byte> FSharpLanguageBytes => "fsharp"u8;
@@ -40,11 +45,154 @@ public class HighlightPluginTests
     public async Task DefaultOptions() =>
         await Assert.That(HighlightOptions.Default.ExtraLexers.Length).IsEqualTo(0);
 
+    /// <summary>The stylesheet head entry names the installed asset and the plugin uses normal priority.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task HeadExtraReferencesInstalledStylesheet()
+    {
+        HighlightPlugin plugin = new();
+        ArrayBufferWriter<byte> output = new();
+        plugin.WriteHeadExtra(output);
+        var asset = plugin.StaticAssets[0];
+        await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan))
+            .IsEqualTo($"<link rel=\"stylesheet\" href=\"/{asset.Path.Value}\">\n");
+        await Assert.That(plugin.PostRenderPriority).IsEqualTo(PluginPriority.Normal);
+    }
+
+    /// <summary>String-shaped custom lexer configuration is applied before rendering.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task ConfiguredAliasHighlightsWithItsCustomLexer()
+    {
+        var options = HighlightOptions.CreateFromStringLexers(("Custom-Language", CSharpLexer.Instance));
+        HighlightPlugin plugin = new(options);
+        var html = RunPostRender(plugin, "<pre><code class=\"language-CUSTOM-LANGUAGE\">int value = 42;</code></pre>"u8);
+        await Assert.That(Encoding.UTF8.GetString(html)).Contains(HighlightedInt);
+        await Assert.That(static () => HighlightOptions.CreateFromStringLexers()).Throws<ArgumentOutOfRangeException>();
+    }
+
+    /// <summary>Incomplete code blocks remain unchanged during post-render rewriting.</summary>
+    /// <param name="html">Rendered markup truncated before the complete code block.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("<pre><code class=\"language-\">empty alias</code></pre>")]
+    [Arguments("<pre><code class=\"language-csharp")]
+    [Arguments("<pre><code class=\"language-csharp\" missing delimiter")]
+    [Arguments("<pre><code class=\"language-csharp\">var x = 1;")]
+    [Arguments("<pre><code class=\"language-csharp\">var x = 1;</code>")]
+    [Arguments("<pre><code>int value = 42;")]
+    public async Task PreservesIncompleteCodeBlocks(string html)
+    {
+        HighlightPlugin plugin = new(HighlightOptions.Default with { AutoDetectLanguage = true });
+        var output = RunPostRender(plugin, Encoding.UTF8.GetBytes(html));
+        await Assert.That(Encoding.UTF8.GetString(output)).IsEqualTo(html);
+    }
+
+    /// <summary>Detection abstains for empty, tied, or out-of-window language hints.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task DetectionRequiresAnUnambiguousSignalInTheScanWindow()
+    {
+        const int PrefixBeyondDetectionWindow = 4_096;
+        HighlightPlugin plugin = new(HighlightOptions.Default with
+        {
+            AutoDetectLanguage = true,
+            DetectionLanguages = [[.. CSharpLanguageBytes], [.. PowerShellLanguageBytes]],
+        });
+
+        var afterWindow = new string('x', PrefixBeyondDetectionWindow);
+        string[] unchanged =
+        [
+            "<pre><code></code></pre>",
+            "<pre><code>using System; namespace Demo { }\nInstall-Package NuStreamDocs\nWrite-Host ready</code></pre>",
+            $"<pre><code>{afterWindow} using System; namespace Demo {{ }}</code></pre>",
+        ];
+        foreach (var html in unchanged)
+        {
+            var bytes = RunPostRender(plugin, Encoding.UTF8.GetBytes(html));
+            await Assert.That(Encoding.UTF8.GetString(bytes)).IsEqualTo(html);
+        }
+    }
+
     /// <summary>NeedsRewrite returns false when no <c>language-X</c> code block is present.</summary>
     /// <returns>Async test.</returns>
     [Test]
     public async Task NoOpWhenNoCodeBlock() =>
         await Assert.That(new HighlightPlugin().NeedsRewrite("<p>plain</p>"u8)).IsFalse();
+
+    /// <summary>Auto-detection keeps the built-in alias but renders with its registered override.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task AutoDetectionUsesOverriddenLexerForBuiltInAlias()
+    {
+        await Assert.That(LexerRegistry.Default.TryGet("text"u8, out var textLexer)).IsTrue();
+        var options = HighlightOptions.CreateFromStringLexers(("CSHARP", textLexer!)) with { AutoDetectLanguage = true };
+        var html = Encoding.UTF8.GetString(RunPostRender(new(options), CSharpDetectionSample));
+        await Assert.That(html).Contains(CSharpLanguageClass);
+        await Assert.That(html).Contains("using System;");
+        await Assert.That(html).DoesNotContain("<span");
+    }
+
+    /// <summary>The post-render hook opts in for labeled blocks and for unlabeled blocks only with detection.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task RewriteProbeMatchesConfiguredFenceKinds()
+    {
+        HighlightPlugin detect = new(HighlightOptions.Default with { AutoDetectLanguage = true });
+        HighlightPlugin explicitOnly = new();
+        await Assert.That(explicitOnly.NeedsRewrite("<pre><code class=\"language-csharp\">class Example { }</code></pre>"u8)).IsTrue();
+        await Assert.That(explicitOnly.NeedsRewrite("<pre><code>example</code></pre>"u8)).IsFalse();
+        await Assert.That(detect.NeedsRewrite("<pre><code>example</code></pre>"u8)).IsTrue();
+        await Assert.That(detect.NeedsRewrite("<p>plain</p>"u8)).IsFalse();
+    }
+
+    /// <summary>An absent, empty, or incomplete title does not emit a title bar.</summary>
+    /// <param name="opening">HTML opening tags, including any fence attributes.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("<pre><code class=\"language-csharp\" data-info=\"title=&quot;&quot;\">")]
+    [Arguments("<pre><code class=\"language-csharp\" data-info=\"title=unfinished>")]
+    public async Task EmptyOrIncompleteTitlesAreNotEmitted(string opening)
+    {
+        var output = RunPostRender(new(), Encoding.UTF8.GetBytes($"{opening}int x;</code></pre>"));
+        var rendered = Encoding.UTF8.GetString(output);
+        await Assert.That(rendered).DoesNotContain("class=\"filename\"");
+        await Assert.That(rendered).Contains(HighlightedInt);
+    }
+
+    /// <summary>Disabling title bars keeps the wrapper and the highlighted code.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task TitleBarCanBeDisabledIndependently()
+    {
+        HighlightPlugin plugin = new(HighlightOptions.Default with { EmitTitleBar = false });
+        var output = RunPostRender(plugin, "<pre><code class=\"language-csharp\" data-info=\"title=example.cs\">int x;</code></pre>"u8);
+        var rendered = Encoding.UTF8.GetString(output);
+        await Assert.That(rendered).Contains("<div class=\"highlight\">");
+        await Assert.That(rendered).DoesNotContain("class=\"filename\"");
+        await Assert.That(rendered).Contains(HighlightedInt);
+    }
+
+    /// <summary>A scoped detector handles an earlier unlabeled block before a later labeled block.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task RewritesMixedFenceKindsInOrder()
+    {
+        HighlightPlugin plugin = new(HighlightOptions.Default with
+        {
+            AutoDetectLanguage = true,
+            DetectionLanguages = [[.. CSharpLanguageBytes]],
+        });
+        var output = RunPostRender(plugin, """
+            <pre><code>using System; namespace Guide { }</code></pre>
+            <pre><code class="language-text">literal example</code></pre>
+            """u8);
+        var rendered = Encoding.UTF8.GetString(output);
+        var detected = rendered.IndexOf(CSharpLanguageClass, StringComparison.Ordinal);
+        var labeled = rendered.IndexOf("class=\"language-text\"", StringComparison.Ordinal);
+        await Assert.That(detected).IsGreaterThanOrEqualTo(0);
+        await Assert.That(labeled).IsGreaterThan(detected);
+    }
 
     /// <summary>PostRender rewrites a known language block.</summary>
     /// <returns>Async test.</returns>
@@ -53,6 +201,22 @@ public class HighlightPluginTests
     {
         var output = RunPostRender(new(), "<pre><code class=\"language-csharp\">int x = 1;</code></pre>"u8);
         await Assert.That(Encoding.UTF8.GetString(output)).Contains("class=\"kt\"");
+    }
+
+    /// <summary>Literal entity spellings in code survive HTML decoding and highlighting.</summary>
+    /// <param name="annotated">Whether line numbers select the line-wrapped emitter.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task LiteralEntitySpellingsSurviveHighlighting(bool annotated)
+    {
+        HighlightPlugin plugin = new(HighlightOptions.Default with { LineNumbers = annotated });
+        var html = "<pre><code class=\"language-csharp\">var text = &quot;&amp;amp; &amp;example; &amp;#x41;&quot;;</code></pre>"u8;
+        var output = RunPostRender(plugin, html);
+        var highlighted = XElement.Parse(Encoding.UTF8.GetString(output), LoadOptions.PreserveWhitespace);
+        await Assert.That(highlighted.Element("pre")!.Element("code")!.Value)
+            .IsEqualTo("var text = \"&amp; &example; &#x41;\";");
     }
 
     /// <summary>Unknown-language bodies pass through verbatim (no token spans), but the wrapper still applies — matches the standard mkdocs-material output shape.</summary>

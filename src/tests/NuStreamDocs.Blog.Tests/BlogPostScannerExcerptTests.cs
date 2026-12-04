@@ -37,6 +37,19 @@ public class BlogPostScannerExcerptTests
         await Assert.That(posts[0].Excerpt.AsSpan().SequenceEqual("First paragraph wins."u8)).IsTrue();
     }
 
+    /// <summary>A heading at the end of the file does not turn into an excerpt.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task HeadingWithoutTrailingNewlineHasNoExcerpt()
+    {
+        using ScratchDir temp = new();
+        await File.WriteAllTextAsync(Path.Combine(temp.Root, "2026-04-07-heading-at-eof.md"), "# A heading");
+        var posts = BlogPostScanner.Scan(temp.Root, temp.Root);
+
+        await Assert.That(posts.Length).IsEqualTo(1);
+        await Assert.That(posts[0].Excerpt).IsEmpty();
+    }
+
     /// <summary>Post body with only blank lines yields an empty excerpt.</summary>
     /// <returns>Async test.</returns>
     [Test]

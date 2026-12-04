@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
 using System.Text;
 using NuStreamDocs.Common;
 
@@ -19,24 +20,13 @@ internal static partial class AutorefsLoggingHelper
         Message = "Autorefs resolution pass starting ({CatalogSize} registered ID(s))")]
     internal static partial void LogResolutionStart(ILogger logger, int catalogSize);
 
-    /// <summary>Logs a resolved reference.</summary>
+    /// <summary>Logs a resolved reference when the caller has enabled debug diagnostics.</summary>
     /// <param name="logger">Target logger.</param>
     /// <param name="urlBytes">The url bytes.</param>
     /// <param name="id">UTF-8 reference ID bytes.</param>
-    internal static void LogReferenceResolved(ILogger? logger, ReadOnlySpan<byte> urlBytes, ReadOnlySpan<byte> id)
-    {
-        if (logger is null)
-        {
-            return;
-        }
-
-        if (!logger.IsEnabled(LogLevel.Debug))
-        {
-            return;
-        }
-
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void LogReferenceResolved(ILogger logger, ReadOnlySpan<byte> urlBytes, ReadOnlySpan<byte> id) =>
         LogReferenceResolvedCore(logger, Encoding.UTF8.GetString(id), Encoding.UTF8.GetString(urlBytes));
-    }
 
     /// <summary>Logs an unresolved reference.</summary>
     /// <param name="logger">Target logger.</param>

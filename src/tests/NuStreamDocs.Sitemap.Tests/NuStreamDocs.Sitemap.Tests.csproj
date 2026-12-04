@@ -6,6 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="CsCheck"/>
     <ProjectReference Include="..\..\NuStreamDocs.Sitemap\NuStreamDocs.Sitemap.csproj"/>
   </ItemGroup>
 

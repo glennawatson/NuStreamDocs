@@ -15,7 +15,7 @@ internal static class UrlScanLoop
     /// <param name="ctx">URL-rewrite context.</param>
     /// <param name="sink">UTF-8 sink.</param>
     /// <param name="lastEmit">Source offset up to which bytes have been emitted; updated by the predicate when it writes.</param>
-    /// <param name="advanceTo">Offset to resume scanning from.</param>
+    /// <param name="advanceTo">Offset to resume scanning from, strictly after the candidate.</param>
     /// <returns>True when a rewrite happened.</returns>
     internal delegate bool TryRewrite(
         ReadOnlySpan<byte> html,
@@ -29,7 +29,7 @@ internal static class UrlScanLoop
     /// <param name="html">UTF-8 source.</param>
     /// <param name="p">Candidate offset.</param>
     /// <param name="audit">Audit collector.</param>
-    /// <param name="advanceTo">Offset to resume scanning from.</param>
+    /// <param name="advanceTo">Offset to resume scanning from, strictly after the candidate.</param>
     /// <returns>True when a URL was matched (controls whether scan advances by URL length or one byte).</returns>
     internal delegate bool TryAudit(ReadOnlySpan<byte> html, int p, UrlAuditContext audit, out int advanceTo);
 
@@ -58,15 +58,8 @@ internal static class UrlScanLoop
                 break;
             }
 
-            var p = cursor + rel;
-            if (probe(html, p, ctx, sink, ref lastEmit, out var advanceTo))
-            {
-                changed = true;
-                cursor = advanceTo;
-                continue;
-            }
-
-            cursor = advanceTo > p ? advanceTo : p + 1;
+            changed |= probe(html, cursor + rel, ctx, sink, ref lastEmit, out var advanceTo);
+            cursor = advanceTo;
         }
 
         if (!changed)
@@ -98,9 +91,8 @@ internal static class UrlScanLoop
                 break;
             }
 
-            var p = cursor + rel;
-            _ = probe(html, p, audit, out var advanceTo);
-            cursor = advanceTo > p ? advanceTo : p + 1;
+            _ = probe(html, cursor + rel, audit, out var advanceTo);
+            cursor = advanceTo;
         }
     }
 }

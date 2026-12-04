@@ -119,7 +119,7 @@ internal static class ExportHtmlExtractor
             return default;
         }
 
-        var closeAngleOffset = html[afterPrefix..].IndexOf((byte)'>');
+        var closeAngleOffset = Utf8HtmlScanner.FindClosingAngle(html[afterPrefix..]);
         if (closeAngleOffset < 0)
         {
             return default;

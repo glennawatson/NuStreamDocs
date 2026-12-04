@@ -229,36 +229,8 @@ public static class TokenMatchers
     /// <summary>Matches an optionally-signed ASCII float — at least one digit, a dot, at least one digit, optional <c>e/E</c> exponent. Equivalent to <c>\G-?\d+\.\d+(?:[eE][+-]?\d+)?</c>.</summary>
     /// <param name="slice">Slice anchored at the cursor.</param>
     /// <returns>Length matched, or <c>0</c>.</returns>
-    public static int MatchSignedAsciiFloat(ReadOnlySpan<byte> slice)
-    {
-        var pos = 0;
-        if (pos < slice.Length && slice[pos] is (byte)'-')
-        {
-            pos++;
-        }
-
-        var intDigits = MatchRunOf(slice[pos..], AsciiDigits);
-        if (intDigits is 0)
-        {
-            return 0;
-        }
-
-        pos += intDigits;
-        if (pos >= slice.Length || slice[pos] is not (byte)'.')
-        {
-            return 0;
-        }
-
-        pos++;
-        var fracDigits = MatchRunOf(slice[pos..], AsciiDigits);
-        if (fracDigits is 0)
-        {
-            return 0;
-        }
-
-        pos += fracDigits;
-        return pos + ConsumeExponent(slice[pos..]);
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MatchSignedAsciiFloat(ReadOnlySpan<byte> slice) => MatchSignedAsciiFloat(slice, false);
 
     /// <summary>Matches a single-quoted string with no escape sequences. Equivalent to <c>\G'[^']*'</c>.</summary>
     /// <param name="slice">Slice anchored at the cursor.</param>
@@ -659,6 +631,42 @@ public static class TokenMatchers
             0 => 0,
             _ => stop
         };
+    }
+
+    /// <summary>Matches an optionally signed decimal or exponential number.</summary>
+    /// <param name="slice">Slice anchored at the cursor.</param>
+    /// <param name="allowExponentOnly">Whether an exponent may follow the integer without a fraction.</param>
+    /// <returns>Length matched, or <c>0</c>.</returns>
+    internal static int MatchSignedAsciiFloat(ReadOnlySpan<byte> slice, bool allowExponentOnly)
+    {
+        var pos = 0;
+        if (pos < slice.Length && slice[pos] is (byte)'-')
+        {
+            pos++;
+        }
+
+        var intDigits = MatchRunOf(slice[pos..], AsciiDigits);
+        if (intDigits is 0)
+        {
+            return 0;
+        }
+
+        pos += intDigits;
+        if (pos >= slice.Length || slice[pos] is not (byte)'.')
+        {
+            var exponent = allowExponentOnly ? ConsumeExponent(slice[pos..]) : 0;
+            return exponent is 0 ? 0 : pos + exponent;
+        }
+
+        pos++;
+        var fracDigits = MatchRunOf(slice[pos..], AsciiDigits);
+        if (fracDigits is 0)
+        {
+            return 0;
+        }
+
+        pos += fracDigits;
+        return pos + ConsumeExponent(slice[pos..]);
     }
 
     /// <summary>Consumes an optional <c>e</c>/<c>E</c> exponent (with optional sign and required digits) at the start of <paramref name="slice"/>.</summary>

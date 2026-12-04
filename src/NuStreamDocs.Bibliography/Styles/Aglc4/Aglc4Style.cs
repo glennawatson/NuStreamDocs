@@ -33,7 +33,7 @@ public sealed class Aglc4Style : ICitationStyle
         ReadOnlySpan<byte> source,
         IBufferWriter<byte> writer)
     {
-        WriteCore(entry, writer);
+        WriteCore(entry, writer, invertFirstAuthor: false);
         if (!locator.HasValue)
         {
             return;
@@ -45,86 +45,69 @@ public sealed class Aglc4Style : ICitationStyle
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void WriteBibliography(CitationEntry entry, IBufferWriter<byte> writer) => WriteCore(entry, writer);
+    public void WriteBibliography(CitationEntry entry, IBufferWriter<byte> writer) => WriteCore(entry, writer, invertFirstAuthor: true);
 
     /// <summary>Writes the bare citation (no locator) per AGLC4 rules for the entry's type.</summary>
     /// <param name="entry">Resolved entry.</param>
     /// <param name="writer">UTF-8 sink.</param>
-    private static void WriteCore(CitationEntry entry, IBufferWriter<byte> writer)
+    /// <param name="invertFirstAuthor">Whether to invert a personal name in the first author position.</param>
+    private static void WriteCore(CitationEntry entry, IBufferWriter<byte> writer, bool invertFirstAuthor)
     {
-        if (TryWritePrint(entry, writer))
+        switch (entry.Type)
         {
-            return;
-        }
+            case EntryType.Book or EntryType.Chapter:
+                {
+                    Aglc4Books.Write(entry, writer, invertFirstAuthor);
+                    return;
+                }
 
-        if (TryWriteLegal(entry, writer))
-        {
-            return;
-        }
+            case EntryType.ArticleJournal or EntryType.ArticleMagazine or EntryType.ArticleNewspaper or EntryType.Article:
+                {
+                    Aglc4Articles.Write(entry, writer, invertFirstAuthor);
+                    return;
+                }
 
-        Aglc4Generic.Write(entry, writer);
+            case EntryType.LegalCase:
+                {
+                    Aglc4Cases.Write(entry, writer);
+                    return;
+                }
+
+            case EntryType.Legislation:
+                {
+                    Aglc4Legislation.Write(entry, writer);
+                    return;
+                }
+
+            case EntryType.Treaty:
+                {
+                    Aglc4Treaties.Write(entry, writer);
+                    return;
+                }
+
+            case EntryType.Report:
+                {
+                    Aglc4Reports.Write(entry, writer, invertFirstAuthor);
+                    return;
+                }
+
+            case EntryType.Thesis:
+                {
+                    Aglc4Thesis.Write(entry, writer, invertFirstAuthor);
+                    return;
+                }
+
+            case EntryType.Webpage:
+                {
+                    Aglc4Webpages.Write(entry, writer, invertFirstAuthor);
+                    return;
+                }
+
+            default:
+                {
+                    Aglc4Generic.Write(entry, writer, invertFirstAuthor);
+                    return;
+                }
+        }
     }
-
-    /// <summary>Dispatches the print-style entry types (book / chapter / articles / report / thesis / webpage).</summary>
-    /// <param name="entry">Resolved entry.</param>
-    /// <param name="writer">UTF-8 sink.</param>
-    /// <returns>True when a print-style formatter handled the entry.</returns>
-    private static bool TryWritePrint(CitationEntry entry, IBufferWriter<byte> writer)
-    {
-        var formatter = SelectPrintFormatter(entry.Type);
-        if (formatter is null)
-        {
-            return false;
-        }
-
-        formatter(entry, writer);
-        return true;
-    }
-
-    /// <summary>Selects the right print-style formatter for the entry type, or <c>null</c> when none applies.</summary>
-    /// <param name="type">Entry type.</param>
-    /// <returns>Formatter delegate or null.</returns>
-    private static Action<CitationEntry, IBufferWriter<byte>>? SelectPrintFormatter(EntryType type) => IsArticleType(type)
-        ? Aglc4Articles.Write
-        : type switch
-        {
-            EntryType.Book or EntryType.Chapter => Aglc4Books.Write,
-            EntryType.Report => Aglc4Reports.Write,
-            EntryType.Thesis => Aglc4Thesis.Write,
-            EntryType.Webpage => Aglc4Webpages.Write,
-            _ => null
-        };
-
-    /// <summary>True for the AGLC4 article entry types (journal / magazine / newspaper / generic article).</summary>
-    /// <param name="type">Entry type.</param>
-    /// <returns>True when <paramref name="type"/> is an article kind.</returns>
-    private static bool IsArticleType(EntryType type) =>
-        type is EntryType.ArticleJournal or EntryType.ArticleMagazine or EntryType.ArticleNewspaper or EntryType.Article;
-
-    /// <summary>Dispatches the legal entry types (case / legislation / treaty).</summary>
-    /// <param name="entry">Resolved entry.</param>
-    /// <param name="writer">UTF-8 sink.</param>
-    /// <returns>True when a legal formatter handled the entry.</returns>
-    private static bool TryWriteLegal(CitationEntry entry, IBufferWriter<byte> writer)
-    {
-        var formatter = SelectLegalFormatter(entry.Type);
-        if (formatter is null)
-        {
-            return false;
-        }
-
-        formatter(entry, writer);
-        return true;
-    }
-
-    /// <summary>Selects the right legal-style formatter for the entry type, or <c>null</c> when none applies.</summary>
-    /// <param name="type">Entry type.</param>
-    /// <returns>Formatter delegate or null.</returns>
-    private static Action<CitationEntry, IBufferWriter<byte>>? SelectLegalFormatter(EntryType type) => type switch
-    {
-        EntryType.LegalCase => Aglc4Cases.Write,
-        EntryType.Legislation => Aglc4Legislation.Write,
-        EntryType.Treaty => Aglc4Treaties.Write,
-        _ => null
-    };
 }

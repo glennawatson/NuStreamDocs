@@ -4,9 +4,9 @@
 
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Microsoft.Diagnostics.Tracing.Etlx;
 using Microsoft.Extensions.Logging;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.AllocReport;
 
@@ -32,7 +32,7 @@ internal static partial class Program
     /// <summary>Exit code when usage is incorrect.</summary>
     private const int ExitCodeUsageError = 1;
 
-    /// <summary>How deep to walk each managed call stack when bucketing.</summary>
+    /// <summary>Maximum number of frames shown in a call stack row.</summary>
     private const int StackDepth = 6;
 
     /// <summary>Bits to shift for Gigabytes.</summary>
@@ -50,7 +50,14 @@ internal static partial class Program
     /// <summary>Console entry point.</summary>
     /// <param name="args">Command-line args: <c>&lt;trace.nettrace&gt; [topN]</c>.</param>
     /// <returns>0 on success; non-zero on usage / file / sampling error.</returns>
-    internal static int Main(string[] args)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int Main(string[] args) => Run(args, Console.Out);
+
+    /// <summary>Runs the allocation report command and writes its Markdown output.</summary>
+    /// <param name="args">Trace path and optional row limit.</param>
+    /// <param name="output">Report destination.</param>
+    /// <returns>The command's exit code.</returns>
+    internal static int Run(string[] args, TextWriter output)
     {
         using var loggerFactory = LoggerFactory.Create(static builder =>
             builder.AddConsole(static options => options.LogToStandardErrorThreshold = LogLevel.Trace));
@@ -61,10 +68,10 @@ internal static partial class Program
             return ExitCodeUsageError;
         }
 
-        var tracePath = args[0];
-        if (!File.Exists(tracePath))
+        FilePath tracePath = args[0];
+        if (!tracePath.Exists())
         {
-            LogTraceFileNotFound(logger, tracePath);
+            LogTraceFileNotFound(logger, tracePath.Value);
             return ExitCodeTraceFileNotFound;
         }
 
@@ -73,17 +80,157 @@ internal static partial class Program
             ? n
             : DefaultTopN;
 
-        var stats = AggregateAllocations(tracePath);
-        if (stats.TotalSamples == 0)
+        FilePath etlxPath = TraceLog.CreateFromEventPipeDataFile(tracePath.Value);
+        try
         {
-            LogNoAllocationSamples(logger);
-            return ExitCodeNoAllocationSamples;
+            using TraceLog traceLog = new(etlxPath.Value);
+            var samples = ReadAllocations(traceLog, CancellationToken.None);
+            if (samples.TotalSamples is 0)
+            {
+                LogNoAllocationSamples(logger);
+                return ExitCodeNoAllocationSamples;
+            }
+
+            WriteHeader(tracePath, samples, output);
+            WriteTypeTable(samples, topN, output);
+            WriteStackTable(samples, traceLog.CallStacks, topN, output);
+            return 0;
+        }
+        finally
+        {
+            if (!string.Equals(etlxPath.Value, tracePath.Value, StringComparison.OrdinalIgnoreCase))
+            {
+                etlxPath.Delete();
+            }
+        }
+    }
+
+    /// <summary>Reads allocation ticks and groups them by sampled type and exact trace stack.</summary>
+    /// <param name="traceLog">The indexed trace.</param>
+    /// <param name="cancellationToken">Cancellation requested while reading the trace.</param>
+    /// <returns>The aggregated stats.</returns>
+    internal static AllocationSamples ReadAllocations(TraceLog traceLog, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var samples = new AllocationSamples();
+        using var source = traceLog.Events.GetSource();
+        source.Clr.GCAllocationTick += data =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            AddAllocation(samples, data.TypeName, traceLog.GetCallStackIndexForEvent(data), data.AllocationAmount64, data.AllocationAmount);
+        };
+
+        _ = source.Process();
+        return samples;
+    }
+
+    /// <summary>Records an allocation tick, using the old payload field when no 64-bit weight is present.</summary>
+    /// <param name="samples">The allocation report's sample totals.</param>
+    /// <param name="type">Sampled type name, if present on the event.</param>
+    /// <param name="stack">Call stack ID from the indexed trace.</param>
+    /// <param name="weight64">The 64-bit weight written by modern runtimes.</param>
+    /// <param name="weight32">The legacy weight field.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void AddAllocation(AllocationSamples samples, ApiCompatString type, CallStackIndex stack, long weight64, int weight32) =>
+        samples.Add(type.Value ?? "<unknown>", stack, weight64 > 0 ? weight64 : weight32);
+
+    /// <summary>Prints the markdown header + summary line.</summary>
+    /// <param name="tracePath">Trace file name surfaced in the title.</param>
+    /// <param name="stats">Aggregated stats whose totals are printed.</param>
+    /// <param name="writer">Report output destination.</param>
+    internal static void WriteHeader(in FilePath tracePath, AllocationSamples stats, TextWriter writer)
+    {
+        writer.WriteLine($"# Allocation Report -- {tracePath.FileName}");
+        writer.WriteLine();
+        writer.WriteLine($"- Total sampled allocation bytes: **{FormatBytes(stats.TotalBytes)}**");
+        writer.WriteLine($"- Total sample events: **{stats.TotalSamples:N0}**");
+        writer.WriteLine($"- No call stack: **{stats.UnattributedSamples:N0}** samples, **{FormatBytes(stats.UnattributedBytes)}** sampled allocation bytes");
+        writer.WriteLine(
+                    "- GCAllocationTick byte weights estimate allocation volume. An allocation site may not appear in the sample.");
+        writer.WriteLine();
+    }
+
+    /// <summary>Prints the top-N types-by-bytes table.</summary>
+    /// <param name="stats">Aggregated stats to render.</param>
+    /// <param name="topN">Maximum rows to emit.</param>
+    /// <param name="writer">Report output destination.</param>
+    internal static void WriteTypeTable(AllocationSamples stats, int topN, TextWriter writer)
+    {
+        writer.WriteLine($"## Top {topN} types by sampled bytes");
+        writer.WriteLine();
+        writer.WriteLine("| Type | Sampled bytes | % | Samples |");
+        writer.WriteLine("|---|---:|---:|---:|");
+        KeyValuePair<ApiCompatString, AllocationSamples.Weight>[] types = [.. stats.ByType];
+        Array.Sort(types, static (left, right) => right.Value.Bytes.CompareTo(left.Value.Bytes));
+        for (var i = 0; i < Math.Min(topN, types.Length); i++)
+        {
+            var (type, stat) = types[i];
+            var pct = SamplePercentage(stat.Bytes, stats.TotalBytes);
+            writer.WriteLine($"| `{Escape(type)}` | {FormatBytes(stat.Bytes)} | {pct:F1}% | {stat.Samples:N0} |");
         }
 
-        WriteHeader(tracePath, stats, Console.Out);
-        WriteTypeTable(stats, topN, Console.Out);
-        WriteStackTable(stats, topN, Console.Out);
-        return 0;
+        writer.WriteLine();
+    }
+
+    /// <summary>Prints the top-N type and stack pairs by sampled bytes.</summary>
+    /// <param name="stats">Aggregated stats to render.</param>
+    /// <param name="callStacks">Stack indexes from the same trace.</param>
+    /// <param name="topN">Maximum rows to emit.</param>
+    /// <param name="writer">Report output destination.</param>
+    internal static void WriteStackTable(AllocationSamples stats, TraceCallStacks callStacks, int topN, TextWriter writer)
+    {
+        writer.WriteLine($"## Top {topN} type and stack pairs by sampled bytes (first {StackDepth} frames)");
+        writer.WriteLine();
+        writer.WriteLine("| Type | Sampled bytes | % | Samples | Stack ID | Stack |");
+        writer.WriteLine("|---|---:|---:|---:|---:|---|");
+        KeyValuePair<(ApiCompatString Type, CallStackIndex Stack), AllocationSamples.Weight>[] stacks = [.. stats.ByStack];
+        Array.Sort(stacks, static (left, right) => right.Value.Bytes.CompareTo(left.Value.Bytes));
+        for (var i = 0; i < Math.Min(topN, stacks.Length); i++)
+        {
+            var ((type, index), stat) = stacks[i];
+            var pct = SamplePercentage(stat.Bytes, stats.TotalBytes);
+            ApiCompatString stack = index is CallStackIndex.Invalid ? "<no call stack>" : FormatStack(callStacks[index], StackDepth);
+            writer.WriteLine(
+                            $"| `{Escape(type)}` | {FormatBytes(stat.Bytes)} | {pct:F1}% | {stat.Samples:N0} | {(int)index} | {Escape(stack)} |");
+        }
+    }
+
+    /// <summary>Formats the resolved frame names in leaf-to-caller order.</summary>
+    /// <param name="stack">First frame to render, if present.</param>
+    /// <param name="depth">Maximum number of resolved frames to include.</param>
+    /// <returns>Formatted names, or an explicit empty-stack label.</returns>
+    internal static ApiCompatString FormatStack(TraceCallStack? stack, int depth)
+    {
+        List<string> frames = [with(depth)];
+        var current = stack;
+        while (current is not null && frames.Count < depth)
+        {
+            var name = GetFrameName(current.CodeAddress);
+            if (!name.IsEmpty)
+            {
+                frames.Add(ShortenFrame(name));
+            }
+
+            current = current.Caller;
+        }
+
+        return frames.Count == 0 ? "<no frames>" : string.Join(" <- ", frames);
+    }
+
+    /// <summary>Returns the method name of a stack address, or an empty name when absent.</summary>
+    /// <param name="address">Code address from the trace.</param>
+    /// <returns>The recorded method name.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ApiCompatString GetFrameName(TraceCodeAddress? address) => address?.FullMethodName;
+
+    /// <summary>Drops the parameter list from a frame name.</summary>
+    /// <param name="fullName">Method name from the trace.</param>
+    /// <returns>The shortened frame name.</returns>
+    internal static ApiCompatString ShortenFrame(ApiCompatString fullName)
+    {
+        var text = fullName.Value.AsSpan();
+        var paren = text.IndexOf('(');
+        return paren > 0 ? new string(text[..paren]) : fullName;
     }
 
     /// <summary>Reports the required command-line arguments.</summary>
@@ -103,117 +250,12 @@ internal static partial class Program
         Message = "trace contained no GC allocation tick events. Make sure the benchmark was instrumented with [EventPipeProfiler(EventPipeProfile.GcVerbose)].")]
     private static partial void LogNoAllocationSamples(ILogger logger);
 
-    /// <summary>Walks the trace, aggregating every <c>GCAllocationTick</c> by type name and managed call-stack key.</summary>
-    /// <param name="tracePath">Absolute path to the <c>.nettrace</c> file.</param>
-    /// <returns>The aggregated stats.</returns>
-    private static AggregatedStats AggregateAllocations(string tracePath)
-    {
-        Dictionary<string, AllocStat> byType = [with(StringComparer.Ordinal)];
-        Dictionary<string, StackStat> byStack = [with(StringComparer.Ordinal)];
-        long totalBytes = 0;
-        long totalSamples = 0;
-
-        // TraceLog needs the .etlx indexed form to expose CallStack data.
-        var etlxPath = TraceLog.CreateFromEventPipeDataFile(tracePath);
-        try
-        {
-            using TraceLog traceLog = new(etlxPath);
-            var source = traceLog.Events.GetSource();
-            source.Clr.GCAllocationTick += data =>
-            {
-                var typeName = data.TypeName ?? "<unknown>";
-                var bytes = data.AllocationAmount64 > 0 ? data.AllocationAmount64 : data.AllocationAmount;
-
-                ref var typeStat = ref CollectionsMarshal.GetValueRefOrAddDefault(byType, typeName, out _);
-                typeStat.Bytes += bytes;
-                typeStat.Samples++;
-                totalBytes += bytes;
-                totalSamples++;
-
-                var callStack = data.CallStack();
-                if (callStack is null)
-                {
-                    return;
-                }
-
-                var stackKey = FormatStack(callStack, StackDepth);
-                ref var stackStat = ref CollectionsMarshal.GetValueRefOrAddDefault(byStack, stackKey, out _);
-                stackStat.Bytes += bytes;
-                stackStat.Samples++;
-                stackStat.TopType ??= typeName;
-            };
-
-            _ = source.Process();
-        }
-        finally
-        {
-            // clean it up so repeat runs don't accumulate copies.
-            if (!string.Equals(etlxPath, tracePath, StringComparison.OrdinalIgnoreCase) && File.Exists(etlxPath))
-            {
-                File.Delete(etlxPath);
-            }
-        }
-
-        return new(byType, byStack, totalBytes, totalSamples);
-    }
-
-    /// <summary>Prints the markdown header + summary line.</summary>
-    /// <param name="tracePath">Trace file name surfaced in the title.</param>
-    /// <param name="stats">Aggregated stats whose totals are printed.</param>
-    /// <param name="writer">Report output destination.</param>
-    private static void WriteHeader(string tracePath, AggregatedStats stats, TextWriter writer)
-    {
-        writer.WriteLine($"# Allocation Report -- {Path.GetFileName(tracePath)}");
-        writer.WriteLine();
-        writer.WriteLine($"- Total sampled allocation bytes: **{FormatBytes(stats.TotalBytes)}**");
-        writer.WriteLine($"- Total sample events: **{stats.TotalSamples:N0}**");
-        writer.WriteLine(
-                    "- GCAllocationTick samples one allocation per ~100 KB allocated; absolute bytes are an estimate, *relative* ranking is accurate.");
-        writer.WriteLine();
-    }
-
-    /// <summary>Prints the top-N types-by-bytes table.</summary>
-    /// <param name="stats">Aggregated stats to render.</param>
-    /// <param name="topN">Maximum rows to emit.</param>
-    /// <param name="writer">Report output destination.</param>
-    private static void WriteTypeTable(AggregatedStats stats, int topN, TextWriter writer)
-    {
-        writer.WriteLine($"## Top {topN} types by sampled bytes");
-        writer.WriteLine();
-        writer.WriteLine("| Type | Sampled bytes | % | Samples |");
-        writer.WriteLine("|---|---:|---:|---:|");
-        KeyValuePair<string, AllocStat>[] types = [.. stats.ByType];
-        Array.Sort(types, static (left, right) => right.Value.Bytes.CompareTo(left.Value.Bytes));
-        for (var i = 0; i < Math.Min(topN, types.Length); i++)
-        {
-            var (type, stat) = types[i];
-            var pct = stats.TotalBytes == 0 ? 0D : stat.Bytes * PercentMultiplier / stats.TotalBytes;
-            writer.WriteLine($"| `{Escape(type)}` | {FormatBytes(stat.Bytes)} | {pct:F1}% | {stat.Samples:N0} |");
-        }
-
-        writer.WriteLine();
-    }
-
-    /// <summary>Prints the top-N stack-by-bytes table.</summary>
-    /// <param name="stats">Aggregated stats to render.</param>
-    /// <param name="topN">Maximum rows to emit.</param>
-    /// <param name="writer">Report output destination.</param>
-    private static void WriteStackTable(AggregatedStats stats, int topN, TextWriter writer)
-    {
-        writer.WriteLine($"## Top {topN} call stacks by sampled bytes (depth {StackDepth})");
-        writer.WriteLine();
-        writer.WriteLine("| Top type | Sampled bytes | % | Samples | Stack |");
-        writer.WriteLine("|---|---:|---:|---:|---|");
-        KeyValuePair<string, StackStat>[] stacks = [.. stats.ByStack];
-        Array.Sort(stacks, static (left, right) => right.Value.Bytes.CompareTo(left.Value.Bytes));
-        for (var i = 0; i < Math.Min(topN, stacks.Length); i++)
-        {
-            var (stack, stat) = stacks[i];
-            var pct = stats.TotalBytes == 0 ? 0D : stat.Bytes * PercentMultiplier / stats.TotalBytes;
-            writer.WriteLine(
-                            $"| `{Escape(stat.TopType ?? "<n/a>")}` | {FormatBytes(stat.Bytes)} | {pct:F1}% | {stat.Samples:N0} | {Escape(stack)} |");
-        }
-    }
+    /// <summary>Returns the share of sampled bytes represented by a row.</summary>
+    /// <param name="bytes">Byte weight across samples in a row.</param>
+    /// <param name="totalBytes">Byte weight across all samples.</param>
+    /// <returns>The percentage, or zero when the trace has no byte weights.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double SamplePercentage(long bytes, long totalBytes) => totalBytes is 0 ? 0D : bytes * PercentMultiplier / totalBytes;
 
     /// <summary>Formats <paramref name="bytes"/> as a human-readable size string.</summary>
     /// <param name="bytes">Byte count.</param>
@@ -226,37 +268,6 @@ internal static partial class Program
         _ => $"{bytes} B"
     };
 
-    /// <summary>Walks <paramref name="stack"/> top-down and formats it as a single line, truncated to <paramref name="depth"/> frames.</summary>
-    /// <param name="stack">Stack to render.</param>
-    /// <param name="depth">Maximum frame count to include.</param>
-    /// <returns>The formatted stack line.</returns>
-    private static string FormatStack(TraceCallStack stack, int depth)
-    {
-        List<string> frames = [with(depth)];
-        var current = stack;
-        while (current is not null && frames.Count < depth)
-        {
-            var name = current.CodeAddress?.FullMethodName;
-            if (!string.IsNullOrEmpty(name))
-            {
-                frames.Add(ShortenFrame(name));
-            }
-
-            current = current.Caller;
-        }
-
-        return frames.Count == 0 ? "<no frames>" : string.Join(" <- ", frames);
-    }
-
-    /// <summary>Drops the parameter list from a frame name so the table stays scannable.</summary>
-    /// <param name="fullName">Method name of the form <c>Type.Method(Params)</c>.</param>
-    /// <returns>The shortened frame name.</returns>
-    private static string ShortenFrame(string fullName)
-    {
-        var paren = fullName.IndexOf('(', StringComparison.Ordinal);
-        return paren > 0 ? fullName[..paren] : fullName;
-    }
-
     /// <summary>Escapes a value so it's safe to drop into a markdown table cell.</summary>
     /// <param name="value">Raw text.</param>
     /// <returns>Escaped text.</returns>
@@ -264,38 +275,4 @@ internal static partial class Program
     private static string Escape(string value) => value
         .Replace("|", "\\|", StringComparison.Ordinal)
         .Replace("\n", " ", StringComparison.Ordinal);
-
-    /// <summary>Per-type allocation accumulator (mutable struct held in dictionary).</summary>
-    private record struct AllocStat
-    {
-        /// <summary>Gets or sets total sampled bytes attributed to this type.</summary>
-        public long Bytes { get; set; }
-
-        /// <summary>Gets or sets number of GCAllocationTick samples that named this type.</summary>
-        public long Samples { get; set; }
-    }
-
-    /// <summary>Per-stack allocation accumulator (mutable struct held in dictionary).</summary>
-    private record struct StackStat
-    {
-        /// <summary>Gets or sets total sampled bytes attributed to this stack.</summary>
-        public long Bytes { get; set; }
-
-        /// <summary>Gets or sets number of samples that landed on this stack.</summary>
-        public long Samples { get; set; }
-
-        /// <summary>Gets or sets the first allocated type seen on this stack -- used as a label in the report.</summary>
-        public string? TopType { get; set; }
-    }
-
-    /// <summary>Result of the trace pass.</summary>
-    /// <param name="ByType">Per-type allocation accumulators.</param>
-    /// <param name="ByStack">Per-stack allocation accumulators (stack key -> stat).</param>
-    /// <param name="TotalBytes">Sum of every sampled allocation's byte count.</param>
-    /// <param name="TotalSamples">Total number of GCAllocationTick samples observed.</param>
-    private sealed record AggregatedStats(
-        Dictionary<string, AllocStat> ByType,
-        Dictionary<string, StackStat> ByStack,
-        long TotalBytes,
-        long TotalSamples);
 }

@@ -2,6 +2,9 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+using CsCheck;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using NuStreamDocs.Caching;
 
@@ -45,6 +48,9 @@ public class BoundedCacheTests
 
     /// <summary>Expired Entry Count used by the test cases.</summary>
     private const int ExpiredEntryCount = 2;
+
+    /// <summary>Separate capacity and compaction diagnostics expected in the same test.</summary>
+    private const int ExpectedEvictionEvents = 2;
 
     /// <summary>Refresh Age Seconds used by the test cases.</summary>
     private const int RefreshAgeSeconds = 4;
@@ -125,6 +131,74 @@ public class BoundedCacheTests
         await Assert.That(removed).IsEqualTo(ExpiredEntryCount);
         await Assert.That(cache.Count).IsEqualTo(1);
         await Assert.That(cache.TryGet("c", out _)).IsTrue();
+    }
+
+    /// <summary>Reading an older item changes recency, not its expiration time.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task CompactRemovesExpiredItemAfterARecentRead()
+    {
+        FakeTimeProvider time = new(DateTimeOffset.UnixEpoch);
+        BoundedCache<string, int> cache = new(PairCapacity, TimeSpan.FromSeconds(MaxAgeSeconds), null, time);
+        cache.Set("older", 1);
+        time.Advance(TimeSpan.FromSeconds(AdvanceIntervalSeconds));
+        cache.Set("fresh", SecondEntryValue);
+        await Assert.That(cache.TryGet("older", out _)).IsTrue();
+        time.Advance(TimeSpan.FromSeconds(AdvanceIntervalSeconds));
+
+        await Assert.That(cache.Compact(time.GetUtcNow())).IsEqualTo(1);
+        await Assert.That(cache.Count).IsEqualTo(1);
+        await Assert.That(cache.TryGet("fresh", out _)).IsTrue();
+    }
+
+    /// <summary>Aged entries are removed even when hits place them ahead of fresh entries.</summary>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void CompactKeepsOnlyFreshEntries() =>
+        Gen.Select(Gen.Int[1, 16], Gen.Int[1, 16]).Sample(
+            static sample =>
+            {
+                var (older, newer) = sample;
+                FakeTimeProvider time = new(DateTimeOffset.UnixEpoch);
+                BoundedCache<int, int> cache = new(older + newer, TimeSpan.FromSeconds(MaxAgeSeconds), null, time);
+                for (var key = 0; key < older; key++)
+                {
+                    cache.Set(key, key);
+                }
+
+                time.Advance(TimeSpan.FromSeconds(AdvanceIntervalSeconds));
+                for (var key = older; key < older + newer; key++)
+                {
+                    cache.Set(key, key);
+                }
+
+                for (var key = 0; key < older; key++)
+                {
+                    _ = cache.TryGet(key, out _);
+                }
+
+                time.Advance(TimeSpan.FromSeconds(AdvanceIntervalSeconds));
+                return cache.Compact(time.GetUtcNow()) == older && cache.Count == newer && cache.TryGet(older, out _);
+            },
+            iter: 256);
+
+    /// <summary>Capacity eviction and compaction report why an entry was removed.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task CapacityAndCompactionReportDistinctReasons()
+    {
+        FakeTimeProvider time = new(DateTimeOffset.UnixEpoch);
+        EvictionLogger logger = new();
+        BoundedCache<int, int> cache = new(1, TimeSpan.FromSeconds(MaxAgeSeconds), null, time, logger);
+        cache.Set(1, 1);
+        cache.Set(SecondEntryValue, SecondEntryValue);
+        time.Advance(TimeSpan.FromSeconds(ExpiredAgeSeconds));
+        var compacted = cache.Compact(time.GetUtcNow());
+
+        await Assert.That(compacted).IsEqualTo(1);
+        await Assert.That(logger.Messages.Count).IsEqualTo(ExpectedEvictionEvents);
+        await Assert.That(logger.Messages[0]).Contains("(capacity); 1 remaining");
+        await Assert.That(logger.Messages[1]).Contains("(compact); 0 remaining");
     }
 
     /// <summary><c>BoundedCache{TKey, TValue}.Set</c> on an existing key refreshes recency and timestamp.</summary>
@@ -241,5 +315,28 @@ public class BoundedCacheTests
         BoundedCache<string, int> cache = new(ConfiguredCapacity, TimeSpan.FromSeconds(ConfiguredMaxAgeSeconds));
         await Assert.That(cache.Capacity).IsEqualTo(ConfiguredCapacity);
         await Assert.That(cache.MaxAge).IsEqualTo(TimeSpan.FromSeconds(ConfiguredMaxAgeSeconds));
+    }
+
+    /// <summary>Records the formatted eviction diagnostics.</summary>
+    private sealed class EvictionLogger : ILogger
+    {
+        /// <summary>Gets the recorded diagnostics.</summary>
+        public List<string> Messages { get; } = [];
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool IsEnabled(LogLevel logLevel) => logLevel is LogLevel.Debug;
+
+        /// <inheritdoc/>
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            ArgumentNullException.ThrowIfNull(formatter);
+            Messages.Add(formatter(state, exception));
+        }
     }
 }

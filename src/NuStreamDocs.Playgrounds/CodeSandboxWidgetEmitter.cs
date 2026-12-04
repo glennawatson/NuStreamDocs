@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Text;
+using System.Text.Unicode;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Playgrounds;
@@ -17,11 +18,10 @@ internal static class CodeSandboxWidgetEmitter
     internal static void Render(ReadOnlySpan<byte> content, IBufferWriter<byte> writer)
     {
         ParseKeyValues(content, out var provider, out var id, out var title, out var customSrc);
-        var embedUrl = ResolveEmbedUrl(provider, id, customSrc);
-        var resolvedTitle = title.Length > 0 ? title : [.. "Interactive Code Playground"u8];
+        var resolvedTitle = title.IsEmpty ? "Interactive Code Playground"u8 : title;
 
         writer.Write("<figure class=\"nd-code-playground\"><iframe class=\"nd-code-playground-frame\" loading=\"lazy\" sandbox=\"allow-scripts allow-forms allow-same-origin\" src=\""u8);
-        XmlEntityEscaper.WriteEscaped(writer, embedUrl, XmlEntityEscaper.Mode.HtmlAttribute);
+        WriteEmbedUrl(writer, provider, id, customSrc);
         writer.Write("\" title=\""u8);
         XmlEntityEscaper.WriteEscaped(writer, resolvedTitle, XmlEntityEscaper.Mode.HtmlAttribute);
         writer.Write("\"></iframe><figcaption class=\"nd-code-playground-caption\">"u8);
@@ -37,15 +37,15 @@ internal static class CodeSandboxWidgetEmitter
     /// <param name="customSrc">Explicit embed URL override.</param>
     private static void ParseKeyValues(
         ReadOnlySpan<byte> content,
-        out string provider,
-        out string id,
-        out byte[] title,
-        out byte[] customSrc)
+        out ReadOnlySpan<byte> provider,
+        out ReadOnlySpan<byte> id,
+        out ReadOnlySpan<byte> title,
+        out ReadOnlySpan<byte> customSrc)
     {
-        provider = "dotnetfiddle";
-        id = string.Empty;
-        title = [];
-        customSrc = [];
+        provider = default;
+        id = default;
+        title = default;
+        customSrc = default;
 
         var cursor = 0;
         while (cursor < content.Length)
@@ -69,62 +69,74 @@ internal static class CodeSandboxWidgetEmitter
                 continue;
             }
 
-            AssignKeyValue(line[..eq].Trim(" \t"u8), line[(eq + 1)..].Trim(" \t"u8), ref provider, ref id, ref title, ref customSrc);
+            var key = line[..eq].Trim(" \t"u8);
+            var value = line[(eq + 1)..].Trim(" \t"u8);
+            if (key.SequenceEqual("provider"u8))
+            {
+                provider = value;
+            }
+            else if (key.SequenceEqual("id"u8))
+            {
+                id = value;
+            }
+            else if (key.SequenceEqual("title"u8))
+            {
+                title = value;
+            }
+            else if (key.SequenceEqual("src"u8))
+            {
+                customSrc = value;
+            }
         }
     }
 
-    /// <summary>Assigns a single <c>key=value</c> pair into the target fields.</summary>
-    /// <param name="key">Trimmed key bytes.</param>
-    /// <param name="val">Trimmed value bytes.</param>
-    /// <param name="provider">Provider slot.</param>
-    /// <param name="id">Identifier slot.</param>
-    /// <param name="title">Title slot.</param>
-    /// <param name="customSrc">Explicit URL slot.</param>
-    private static void AssignKeyValue(
-        ReadOnlySpan<byte> key,
-        ReadOnlySpan<byte> val,
-        ref string provider,
-        ref string id,
-        ref byte[] title,
-        ref byte[] customSrc)
-    {
-        if (key.SequenceEqual("provider"u8))
-        {
-            provider = Encoding.UTF8.GetString(val).ToLowerInvariant();
-        }
-        else if (key.SequenceEqual("id"u8))
-        {
-            id = Encoding.UTF8.GetString(val);
-        }
-        else if (key.SequenceEqual("title"u8))
-        {
-            title = val.ToArray();
-        }
-        else if (key.SequenceEqual("src"u8))
-        {
-            customSrc = val.ToArray();
-        }
-    }
-
-    /// <summary>Resolves the embed URL from <paramref name="provider"/>, <paramref name="id"/>, or <paramref name="customSrc"/>.</summary>
-    /// <param name="provider">Lowercase provider key.</param>
+    /// <summary>Writes the escaped embed URL attribute.</summary>
+    /// <param name="writer">Destination buffer.</param>
+    /// <param name="provider">Provider identifier.</param>
     /// <param name="id">Snippet identifier.</param>
     /// <param name="customSrc">Explicit URL override.</param>
-    /// <returns>UTF-8 embed URL bytes.</returns>
-    private static byte[] ResolveEmbedUrl(string provider, string id, byte[] customSrc)
+    private static void WriteEmbedUrl(IBufferWriter<byte> writer, ReadOnlySpan<byte> provider, ReadOnlySpan<byte> id, ReadOnlySpan<byte> customSrc)
     {
-        if (customSrc.Length > 0)
+        if (!customSrc.IsEmpty)
         {
-            return customSrc;
+            XmlEntityEscaper.WriteEscaped(writer, customSrc, XmlEntityEscaper.Mode.HtmlAttribute);
+            return;
         }
 
-        var url = provider switch
+        var prefix = GetEmbedUrlParts(provider, out var suffix);
+        writer.Write(prefix);
+
+        // Malformed identifiers have always used the UTF-8 decoder's replacement characters.
+        var normalizedId = Utf8.IsValid(id) ? id : Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(id));
+        XmlEntityEscaper.WriteEscaped(writer, normalizedId, XmlEntityEscaper.Mode.HtmlAttribute);
+        writer.Write(suffix);
+    }
+
+    /// <summary>Resolves the parts of the provider URL that surround the snippet identifier.</summary>
+    /// <param name="provider">Provider identifier.</param>
+    /// <param name="suffix">URL text after the identifier.</param>
+    /// <returns>URL text before the identifier.</returns>
+    private static ReadOnlySpan<byte> GetEmbedUrlParts(ReadOnlySpan<byte> provider, out ReadOnlySpan<byte> suffix)
+    {
+        // Preserve invariant Unicode casing for non-ASCII input such as a Kelvin sign in StackBlitz.
+        if (!Ascii.IsValid(provider))
         {
-            "stackblitz" => $"https://stackblitz.com/edit/{id}?embed=1",
-            "codepen" => $"https://codepen.io/embed/{id}",
-            "jsfiddle" => $"https://jsfiddle.net/{id}/embedded/",
-            _ => $"https://dotnetfiddle.net/Widget/{id}",
-        };
-        return Encoding.UTF8.GetBytes(url);
+            provider = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(provider).ToLowerInvariant());
+        }
+
+        if (AsciiByteHelpers.EqualsIgnoreAsciiCase(provider, "stackblitz"u8))
+        {
+            suffix = "?embed=1"u8;
+            return "https://stackblitz.com/edit/"u8;
+        }
+
+        if (AsciiByteHelpers.EqualsIgnoreAsciiCase(provider, "jsfiddle"u8))
+        {
+            suffix = "/embedded/"u8;
+            return "https://jsfiddle.net/"u8;
+        }
+
+        suffix = default;
+        return AsciiByteHelpers.EqualsIgnoreAsciiCase(provider, "codepen"u8) ? "https://codepen.io/embed/"u8 : "https://dotnetfiddle.net/Widget/"u8;
     }
 }

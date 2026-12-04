@@ -169,6 +169,7 @@
         <Project Path="tests/NuStreamDocs.Xrefs.Tests/NuStreamDocs.Xrefs.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Export.Tests/NuStreamDocs.Export.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.ParityCheck.Tests/NuStreamDocs.ParityCheck.Tests.csproj" />
+        <Project Path="tests/NuStreamDocs.TraceReports.Tests/NuStreamDocs.TraceReports.Tests.csproj" />
     </Folder>
     <Folder Name="/benchmarks/">
         <Project Path="benchmarks/NuStreamDocs.Benchmarks/NuStreamDocs.Benchmarks.csproj" />

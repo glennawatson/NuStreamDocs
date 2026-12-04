@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
@@ -35,7 +36,7 @@ public sealed class SnippetsPlugin : IBuildConfigurePlugin, IPagePreRenderPlugin
     private DirectoryPath _baseDirectory;
 
     /// <summary>Build-scoped cache of resolved snippet bytes, keyed by include-path bytes.</summary>
-    private Dictionary<byte[], byte[]> _fileCache = [with(ByteArrayComparer.Instance)];
+    private ConcurrentDictionary<byte[], byte[]> _fileCache = new(ByteArrayComparer.Instance);
 
     /// <summary>Initializes a new instance of the <see cref="SnippetsPlugin"/> class with no base-directory override (defaults to the build's docs root).</summary>
     public SnippetsPlugin()
@@ -73,7 +74,7 @@ public sealed class SnippetsPlugin : IBuildConfigurePlugin, IPagePreRenderPlugin
     public ValueTask ConfigureAsync(BuildConfigureContext context, CancellationToken cancellationToken)
     {
         _baseDirectory = _baseDirectoryOverride.IsEmpty ? context.InputRoot : _baseDirectoryOverride;
-        _fileCache = [with(ByteArrayComparer.Instance)];
+        _fileCache = new(ByteArrayComparer.Instance);
         _ = cancellationToken;
         return ValueTask.CompletedTask;
     }

@@ -30,16 +30,12 @@ public sealed class MaterialIconsPlugin : IPlugin, IHeadExtraProvider
     /// <inheritdoc/>
     public void WriteHeadExtra(IBufferWriter<byte> writer)
     {
-        var url = _options.ResolveStylesheetUrl();
-        if (url.Length is 0)
-        {
-            return;
-        }
+        var url = _options.BorrowStylesheetUrl();
 
         // Preconnect makes sense only when the URL actually points at
         // fonts.googleapis.com; a custom override URL probably points
         // somewhere else and the preconnect hint would be wasted.
-        if (_options.Preconnect && url.AsSpan().IndexOf("fonts.googleapis.com"u8) >= 0)
+        if (_options.Preconnect && url.IndexOf("fonts.googleapis.com"u8) >= 0)
         {
             HeadExtraWriter.WriteUtf8(writer, "<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n"u8);
             HeadExtraWriter.WriteUtf8(

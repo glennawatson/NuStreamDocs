@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\NuStreamDocs.Announcement\NuStreamDocs.Announcement.csproj"/>
+    <PackageReference Include="CsCheck"/>
   </ItemGroup>
 
 </Project>

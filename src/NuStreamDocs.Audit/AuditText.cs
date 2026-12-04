@@ -110,7 +110,7 @@ internal static class AuditText
             return false;
         }
 
-        return after == html.Length || html[after] is (byte)'>' or (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n';
+        return after == html.Length || html[after] is (byte)'>' || AsciiByteHelpers.IsAsciiWhitespace(html[after]);
     }
 
     /// <summary>True when <paramref name="innerHtml"/> contains a descendant that plausibly carries an accessible name.</summary>

@@ -6,6 +6,7 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
 using NuStreamDocs.Caching;
 using NuStreamDocs.Common;
 using NuStreamDocs.Logging;
@@ -64,11 +65,14 @@ internal static class BuildPipelinePageProcessor
         var sourceBuffer = ArrayPool<byte>.Shared.Rent(sourceLength);
         try
         {
-            await RandomAccess.ReadAsync(sourceHandle, sourceBuffer.AsMemory(0, sourceLength), 0, cancellationToken)
+            var source = sourceBuffer.AsMemory(0, sourceLength);
+            var firstRead = await RandomAccess.ReadAsync(sourceHandle, source, 0, cancellationToken)
                 .ConfigureAwait(false);
+            var read = await CompleteSourceReadAsync(sourceHandle, source, firstRead, cancellationToken).ConfigureAwait(false);
+
             return await ProcessSourceAsync(
                 item,
-                sourceBuffer.AsMemory(0, sourceLength),
+                source[..read],
                 outputRoot,
                 useDirectoryUrls,
                 dispatch,
@@ -80,7 +84,47 @@ internal static class BuildPipelinePageProcessor
         }
     }
 
-    /// <summary>Runs the cross-page resolve barrier sequentially, then drains buffered pages through PostResolve and writes them to disk.</summary>
+    /// <summary>Finishes a partial page read or returns the first read length if it was conclusive.</summary>
+    /// <param name="handle">Open source file.</param>
+    /// <param name="destination">Buffer receiving the page bytes.</param>
+    /// <param name="bytesRead">Length already read into the start of the buffer.</param>
+    /// <param name="cancellationToken">Cancellation for remaining reads.</param>
+    /// <returns>Total bytes present, which can be less than the length reported before the read.</returns>
+    internal static ValueTask<int> CompleteSourceReadAsync(
+        SafeFileHandle handle,
+        Memory<byte> destination,
+        int bytesRead,
+        CancellationToken cancellationToken) =>
+        bytesRead > 0 && bytesRead < destination.Length
+            ? ReadSourceTailAsync(handle, destination, bytesRead, cancellationToken)
+            : new(bytesRead);
+
+    /// <summary>Writes a rendered page, creating its output directory when needed.</summary>
+    /// <param name="outputRoot">Output directory created at the start of the build.</param>
+    /// <param name="outputPath">Destination file.</param>
+    /// <param name="contents">Rendered page bytes.</param>
+    internal static void WriteOutputPage(in DirectoryPath outputRoot, in FilePath outputPath, ReadOnlySpan<byte> contents)
+    {
+        var directory = Path.GetDirectoryName(outputPath.AsSpan());
+        var atOutputRoot = directory.SequenceEqual(Path.TrimEndingDirectorySeparator(outputRoot.AsSpan()));
+        if (!directory.IsEmpty && !atOutputRoot)
+        {
+            _ = Directory.CreateDirectory(directory.ToString());
+        }
+
+        try
+        {
+            File.WriteAllBytes(outputPath.Value, contents);
+        }
+        catch (DirectoryNotFoundException) when (atOutputRoot)
+        {
+            // A plugin or another process may have removed the root after the build started.
+            _ = Directory.CreateDirectory(outputRoot.Value);
+            File.WriteAllBytes(outputPath.Value, contents);
+        }
+    }
+
+    /// <summary>Drains buffered pages through post-resolve and writes them to disk.</summary>
     /// <param name="bufferedPages">Pages held back from immediate write because the build registered cross-page-state plugins.</param>
     /// <param name="postResolves">Sorted post-resolve participants.</param>
     /// <param name="fresh">Manifest queue receiving entries for buffered pages once written.</param>
@@ -97,35 +141,41 @@ internal static class BuildPipelinePageProcessor
         var pluginTiming = shell.PluginTiming;
         ParallelOptions parallelOptions = new() { CancellationToken = cancellationToken, MaxDegreeOfParallelism = shell.Options.Parallelism, };
 
-        await Parallel.ForEachAsync(bufferedPages, parallelOptions, (page, _) =>
+        try
         {
-            List<PageBuilderRental> scratch = [];
-            var owned = page.Rental;
-            try
+            await Parallel.ForEachAsync(DequeueBufferedPages(bufferedPages), parallelOptions, (page, _) =>
             {
-                var finalRental =
-                    ApplyPostResolves(page.Rental, scratch, postResolves, page.RelativePath, pluginTiming);
-                if (!finalRental.Equals(page.Rental))
+                PageBuilderRental scratch = default;
+                var owned = page.Rental;
+                try
                 {
-                    owned = finalRental;
+                    owned = ApplyPostResolves(page.Rental, out scratch, postResolves, page.RelativePath, pluginTiming);
+                    WriteOutputPage(shell.OutputRoot, page.OutputPath, owned.Writer.WrittenSpan);
+                    fresh.Enqueue(new(page.RelativePath, page.Hash, owned.Writer.WrittenCount));
+                }
+                finally
+                {
+                    scratch.Dispose();
+                    owned.Dispose();
                 }
 
-                EnsureDirectory(page.OutputPath);
-                File.WriteAllBytes(page.OutputPath, finalRental.Writer.WrittenSpan);
-                fresh.Enqueue(new(page.RelativePath, page.Hash, finalRental.Writer.WrittenCount));
-            }
-            finally
-            {
-                for (var i = 0; i < scratch.Count; i++)
-                {
-                    scratch[i].Dispose();
-                }
+                return ValueTask.CompletedTask;
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            DisposeBufferedPages(bufferedPages);
+        }
+    }
 
-                owned.Dispose();
-            }
-
-            return ValueTask.CompletedTask;
-        }).ConfigureAwait(false);
+    /// <summary>Returns buffers for pages that did not start post-resolve processing.</summary>
+    /// <param name="bufferedPages">Queue that still owns the page rentals.</param>
+    internal static void DisposeBufferedPages(ConcurrentQueue<BufferedPage> bufferedPages)
+    {
+        while (bufferedPages.TryDequeue(out var page))
+        {
+            page.Rental.Dispose();
+        }
     }
 
     /// <summary>Computes the on-disk output path for a relative source path.</summary>
@@ -161,7 +211,7 @@ internal static class BuildPipelinePageProcessor
         SyntheticPageSink syntheticPages,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var pages = shell.PageOutputs ?? new PageOutputRegistry(shell.OutputRoot);
+        var pages = shell.PageOutputs;
         await foreach (var page in syntheticPages.DrainAsync(cancellationToken).ConfigureAwait(false))
         {
             var flags = FrontmatterFlagReader.ReadFlags(page.MarkdownBytes);
@@ -180,6 +230,106 @@ internal static class BuildPipelinePageProcessor
             {
                 yield return item;
             }
+        }
+    }
+
+    /// <summary>Applies post-render plugins in order and transfers the unused rental to the caller.</summary>
+    /// <param name="input">Rendered page rental owned by the caller.</param>
+    /// <param name="scratch">Unused rental when a plugin rewrites the page; otherwise default.</param>
+    /// <param name="source">Original UTF-8 Markdown.</param>
+    /// <param name="plugins">Sorted post-render participants.</param>
+    /// <param name="stableNames">Snapshot of plugin names, or empty to read names when the hooks run.</param>
+    /// <param name="relativePath">Source-relative page path.</param>
+    /// <param name="pluginTiming">Per-plugin time accumulator.</param>
+    /// <returns>Rental containing the final HTML.</returns>
+    internal static PageBuilderRental ApplyPostRenders(
+        in PageBuilderRental input,
+        out PageBuilderRental scratch,
+        ReadOnlySpan<byte> source,
+        IPagePostRenderPlugin[] plugins,
+        ReadOnlySpan<byte[]> stableNames,
+        in FilePath relativePath,
+        PluginTimingTable pluginTiming)
+    {
+        PageBuilderRental spare = default;
+        PageBuilderRental? back = null;
+        var front = input;
+        scratch = default;
+        try
+        {
+            for (var i = 0; i < plugins.Length; i++)
+            {
+                var plugin = plugins[i];
+                if (!plugin.NeedsRewrite(front.Writer.WrittenSpan))
+                {
+                    continue;
+                }
+
+                if (back is null)
+                {
+                    var capacity = Math.Max(input.Writer.WrittenCount, source.Length) * PreprocessorScratchMultiplier;
+                    spare = PageBuilderPool.Rent(capacity);
+                    back = spare;
+                }
+
+                var swap = back.Value;
+                swap.Writer.ResetWrittenCount();
+                PagePostRenderContext context = new(relativePath, source, front.Writer.WrittenSpan, swap.Writer);
+                using (stableNames.IsEmpty ? pluginTiming.MeasureHook(plugin.Name) : pluginTiming.MeasureStable(stableNames[i]))
+                {
+                    plugin.PostRender(in context);
+                }
+
+                back = front;
+                front = swap;
+            }
+        }
+        catch
+        {
+            // The caller still owns the original input if the rewrite does not return.
+            spare.Dispose();
+            throw;
+        }
+
+        scratch = back.GetValueOrDefault();
+        return front;
+    }
+
+    /// <summary>Continues a partial page read until the destination is full or the file ends.</summary>
+    /// <param name="handle">Open source file.</param>
+    /// <param name="destination">Buffer receiving the page bytes.</param>
+    /// <param name="bytesRead">Length already read into the start of the buffer.</param>
+    /// <param name="cancellationToken">Cancellation for remaining reads.</param>
+    /// <returns>Total bytes present, which can be less than the length reported before the read.</returns>
+    private static async ValueTask<int> ReadSourceTailAsync(
+        SafeFileHandle handle,
+        Memory<byte> destination,
+        int bytesRead,
+        CancellationToken cancellationToken)
+    {
+        while (bytesRead < destination.Length)
+        {
+            var read = await RandomAccess.ReadAsync(handle, destination[bytesRead..], bytesRead, cancellationToken)
+                .ConfigureAwait(false);
+            if (read is 0)
+            {
+                break;
+            }
+
+            bytesRead += read;
+        }
+
+        return bytesRead;
+    }
+
+    /// <summary>Transfers one buffered page at a time to a post-resolve worker.</summary>
+    /// <param name="bufferedPages">Queue that still owns the page rentals.</param>
+    /// <returns>Pages transferred to workers.</returns>
+    private static IEnumerable<BufferedPage> DequeueBufferedPages(ConcurrentQueue<BufferedPage> bufferedPages)
+    {
+        while (bufferedPages.TryDequeue(out var page))
+        {
+            yield return page;
         }
     }
 
@@ -217,26 +367,24 @@ internal static class BuildPipelinePageProcessor
         }
 
         var rental = PageBuilderPool.Rent(source.Length * PreprocessorScratchMultiplier);
-        List<PageBuilderRental> scratchRentals = [];
+        PageBuilderRental firstPreRenderScratch = default;
+        PageBuilderRental secondPreRenderScratch = default;
+        PageBuilderRental postRenderScratch = default;
         PageBuilderRental? owned = rental;
         try
         {
-            var processedSource =
-                ApplyPreRenders(source, phases.PreRenders, scratchRentals, item.RelativePath, pluginTiming);
+            var processedSource = ApplyPreRenders(source, phases.PreRenders, out firstPreRenderScratch, out secondPreRenderScratch, item.RelativePath, pluginTiming);
             MarkdownRenderer.Render(processedSource.Span, rental.Writer);
 
             var finalRental = ApplyPostRenders(
                 rental,
-                scratchRentals,
+                out postRenderScratch,
                 source.Span,
                 phases.PostRenders,
+                [],
                 item.RelativePath,
                 pluginTiming);
-            if (!finalRental.Equals(rental))
-            {
-                // ApplyPostRenders moved `rental` into scratch (it's now stale). Track final instead.
-                owned = finalRental;
-            }
+            owned = finalRental;
 
             FireScans(phases.Scans, item.RelativePath, source.Span, finalRental.Writer.WrittenSpan, pluginTiming);
 
@@ -253,16 +401,17 @@ internal static class BuildPipelinePageProcessor
                 return (default, false, true);
             }
 
-            EnsureDirectory(outputPath);
-
             // Sync write skips the BufferedFileStreamStrategy + ThreadPoolValueTaskSource
             // alloc chain. Page bytes are already in memory; nothing to overlap with.
-            File.WriteAllBytes(outputPath, finalRental.Writer.WrittenSpan);
+            WriteOutputPage(outputRoot, outputPath, finalRental.Writer.WrittenSpan);
             return (new(item.RelativePath, contentDigest, finalRental.Writer.WrittenCount), false, false);
         }
         finally
         {
-            DisposeRenderRentals(scratchRentals, owned);
+            postRenderScratch.Dispose();
+            firstPreRenderScratch.Dispose();
+            secondPreRenderScratch.Dispose();
+            owned?.Dispose();
         }
     }
 
@@ -280,7 +429,7 @@ internal static class BuildPipelinePageProcessor
         PerPageDispatch dispatch,
         CancellationToken cancellationToken)
     {
-        if (dispatch.Phases.Scans is [])
+        if (dispatch.Phases.Scans.Length is 0)
         {
             return;
         }
@@ -289,30 +438,19 @@ internal static class BuildPipelinePageProcessor
         FireScans(dispatch.Phases.Scans, relativePath, source.Span, cachedHtml, dispatch.PluginTiming);
     }
 
-    /// <summary>Returns scratch and owned render buffers.</summary>
-    /// <param name="scratch">Scratch buffers to return.</param>
-    /// <param name="owned">Final buffer when ownership was not transferred.</param>
-    private static void DisposeRenderRentals(List<PageBuilderRental> scratch, PageBuilderRental? owned)
-    {
-        for (var i = 0; i < scratch.Count; i++)
-        {
-            scratch[i].Dispose();
-        }
-
-        owned?.Dispose();
-    }
-
     /// <summary>Threads <paramref name="source"/> through every <see cref="IPagePreRenderPlugin"/> sorted by priority.</summary>
     /// <param name="source">UTF-8 markdown bytes as read from disk.</param>
     /// <param name="plugins">Sorted pre-render participants.</param>
-    /// <param name="scratch">Output rental list — the caller disposes every entry.</param>
+    /// <param name="firstScratch">First scratch rental, or default when no rewrite runs. The caller disposes it.</param>
+    /// <param name="secondScratch">Second scratch rental, or default when rewrites need only one buffer. The caller disposes it.</param>
     /// <param name="relativePath">Page path relative to the input root.</param>
     /// <param name="pluginTiming">Per-plugin time accumulator.</param>
     /// <returns>The rewritten bytes, or <paramref name="source"/> unchanged when no participant rewrites.</returns>
     private static ReadOnlyMemory<byte> ApplyPreRenders(
         in ReadOnlyMemory<byte> source,
         IPagePreRenderPlugin[] plugins,
-        List<PageBuilderRental> scratch,
+        out PageBuilderRental firstScratch,
+        out PageBuilderRental secondScratch,
         in FilePath relativePath,
         PluginTimingTable pluginTiming)
     {
@@ -320,10 +458,16 @@ internal static class BuildPipelinePageProcessor
         // before any preprocessor sees the source so plugins like Tables (which inline-renders
         // each cell at emission time) get already-inlined `[text](url)` links and emit proper
         // anchors rather than the literal `[text][label]` text.
+        firstScratch = default;
+        secondScratch = default;
         var current = source;
+        PageBuilderRental? front = null;
         if (LinkReferenceRewriter.MayContainReferences(current.Span))
         {
-            current = LinkReferenceRewriter.Rewrite(current.Span);
+            firstScratch = PageBuilderPool.Rent(source.Length);
+            LinkReferenceRewriter.Rewrite(current.Span, firstScratch.Writer);
+            current = firstScratch.Writer.WrittenMemory;
+            front = firstScratch;
         }
 
         if (plugins.Length is 0)
@@ -331,7 +475,6 @@ internal static class BuildPipelinePageProcessor
             return current;
         }
 
-        PageBuilderRental? front = null;
         PageBuilderRental? back = null;
         for (var i = 0; i < plugins.Length; i++)
         {
@@ -346,33 +489,29 @@ internal static class BuildPipelinePageProcessor
             // out 99%+ of pages.
             if (front is null)
             {
-                var capacity = source.Length * PreprocessorScratchMultiplier;
-                front = PageBuilderPool.Rent(capacity);
-                scratch.Add(front.Value);
-                var fr = front.Value;
-                fr.Writer.ResetWrittenCount();
-                PagePreRenderContext ctx0 = new(relativePath, current.Span, fr.Writer);
-                using (pluginTiming.Measure(plugin.Name))
+                firstScratch = PageBuilderPool.Rent(source.Length * PreprocessorScratchMultiplier);
+                front = firstScratch;
+                PagePreRenderContext ctx0 = new(relativePath, current.Span, firstScratch.Writer);
+                using (pluginTiming.MeasureHook(plugin.Name))
                 {
                     plugin.PreRender(in ctx0);
                 }
 
-                current = fr.Writer.WrittenMemory;
+                current = firstScratch.Writer.WrittenMemory;
                 continue;
             }
 
             // Subsequent-rewrite path: lazy-rent back once, ping-pong each iteration.
             if (back is null)
             {
-                var capacity = source.Length * PreprocessorScratchMultiplier;
-                back = PageBuilderPool.Rent(capacity);
-                scratch.Add(back.Value);
+                secondScratch = PageBuilderPool.Rent(source.Length * PreprocessorScratchMultiplier);
+                back = secondScratch;
             }
 
             var target = back.Value;
             target.Writer.ResetWrittenCount();
             PagePreRenderContext ctx = new(relativePath, current.Span, target.Writer);
-            using (pluginTiming.Measure(plugin.Name))
+            using (pluginTiming.MeasureHook(plugin.Name))
             {
                 plugin.PreRender(in ctx);
             }
@@ -384,130 +523,59 @@ internal static class BuildPipelinePageProcessor
         return current;
     }
 
-    /// <summary>Runs every <see cref="IPagePostRenderPlugin"/> in priority order, ping-ponging buffers when a participant rewrites.</summary>
-    /// <param name="input">Rental holding the rendered HTML.</param>
-    /// <param name="scratch">Output rental list — the caller disposes every entry. <paramref name="input"/> is added here when a swap moves it out of the active position.</param>
-    /// <param name="source">Original UTF-8 markdown bytes (passed to plugins via context).</param>
-    /// <param name="plugins">Sorted post-render participants.</param>
-    /// <param name="relativePath">Page path relative to the input root.</param>
-    /// <param name="pluginTiming">Per-plugin time accumulator.</param>
-    /// <returns>The rental whose writer holds the final post-render HTML — may differ from <paramref name="input"/>.</returns>
-    private static PageBuilderRental ApplyPostRenders(
-        in PageBuilderRental input,
-        List<PageBuilderRental> scratch,
-        ReadOnlySpan<byte> source,
-        IPagePostRenderPlugin[] plugins,
-        in FilePath relativePath,
-        PluginTimingTable pluginTiming)
-    {
-        if (plugins.Length is 0)
-        {
-            return input;
-        }
-
-        // Single-pass loop: ask each plugin in order whether it wants to rewrite, and only
-        // rent the swap rental on the first rewrite that actually fires. The previous shape
-        // had a separate "any rewrites?" pre-check which doubled the NeedsRewrite count on
-        // the marker-free hot path (and the WithNav benchmark hit it on every page).
-        PageBuilderRental? back = null;
-        var front = input;
-        for (var i = 0; i < plugins.Length; i++)
-        {
-            var plugin = plugins[i];
-            if (!plugin.NeedsRewrite(front.Writer.WrittenSpan))
-            {
-                continue;
-            }
-
-            if (back is null)
-            {
-                var capacity = Math.Max(input.Writer.WrittenCount, source.Length) * PreprocessorScratchMultiplier;
-                back = PageBuilderPool.Rent(capacity);
-            }
-
-            var swap = back.Value;
-            swap.Writer.ResetWrittenCount();
-            PagePostRenderContext ctx = new(relativePath, source, front.Writer.WrittenSpan, swap.Writer);
-            using (pluginTiming.Measure(plugin.Name))
-            {
-                plugin.PostRender(in ctx);
-            }
-
-            back = front;
-            front = swap;
-        }
-
-        // After the loop, `back` is the rental NOT holding the final bytes — always stale
-        // when at least one plugin rewrote. The caller's owned-rental tracking points at
-        // `front` for disposal; everything else (the original input or the rented swap,
-        // whichever isn't `front`) goes through scratch.
-        if (back is { } stale)
-        {
-            scratch.Add(stale);
-        }
-
-        return front;
-    }
-
     /// <summary>Runs every <see cref="IPagePostResolvePlugin"/> in priority order, ping-ponging buffers when a participant rewrites.</summary>
     /// <param name="input">Rental holding the post-render HTML.</param>
-    /// <param name="scratch">Output rental list — caller disposes every entry.</param>
+    /// <param name="scratch">Unused rental when a plugin rewrites the page; otherwise default.</param>
     /// <param name="plugins">Sorted post-resolve participants.</param>
     /// <param name="relativePath">Page path relative to the input root.</param>
     /// <param name="pluginTiming">Per-plugin time accumulator.</param>
     /// <returns>The rental whose writer holds the final post-resolve HTML.</returns>
     private static PageBuilderRental ApplyPostResolves(
         in PageBuilderRental input,
-        List<PageBuilderRental> scratch,
+        out PageBuilderRental scratch,
         IPagePostResolvePlugin[] plugins,
         in FilePath relativePath,
         PluginTimingTable pluginTiming)
     {
-        if (plugins.Length is 0)
-        {
-            return input;
-        }
-
-        var anyRewrites = false;
-        for (var i = 0; i < plugins.Length; i++)
-        {
-            if (!plugins[i].NeedsRewrite(input.Writer.WrittenSpan))
-            {
-                continue;
-            }
-
-            anyRewrites = true;
-            break;
-        }
-
-        if (!anyRewrites)
-        {
-            return input;
-        }
-
-        var capacity = input.Writer.WrittenCount * PreprocessorScratchMultiplier;
-        var back = PageBuilderPool.Rent(capacity);
-
+        PageBuilderRental spare = default;
+        PageBuilderRental? back = null;
         var front = input;
-        for (var i = 0; i < plugins.Length; i++)
+        scratch = default;
+        try
         {
-            var plugin = plugins[i];
-            if (!plugin.NeedsRewrite(front.Writer.WrittenSpan))
+            for (var i = 0; i < plugins.Length; i++)
             {
-                continue;
-            }
+                var plugin = plugins[i];
+                if (!plugin.NeedsRewrite(front.Writer.WrittenSpan))
+                {
+                    continue;
+                }
 
-            back.Writer.ResetWrittenCount();
-            PagePostResolveContext ctx = new(relativePath, front.Writer.WrittenSpan, back.Writer);
-            using (pluginTiming.Measure(plugin.Name))
-            {
-                plugin.Rewrite(in ctx);
-            }
+                if (back is null)
+                {
+                    spare = PageBuilderPool.Rent(input.Writer.WrittenCount * PreprocessorScratchMultiplier);
+                    back = spare;
+                }
 
-            (front, back) = (back, front);
+                var swap = back.Value;
+                swap.Writer.ResetWrittenCount();
+                PagePostResolveContext ctx = new(relativePath, front.Writer.WrittenSpan, swap.Writer);
+                using (pluginTiming.MeasureHook(plugin.Name))
+                {
+                    plugin.Rewrite(in ctx);
+                }
+
+                back = front;
+                front = swap;
+            }
+        }
+        catch
+        {
+            spare.Dispose();
+            throw;
         }
 
-        scratch.Add(back);
+        scratch = back.GetValueOrDefault();
         return front;
     }
 
@@ -533,7 +601,7 @@ internal static class BuildPipelinePageProcessor
         for (var i = 0; i < scans.Length; i++)
         {
             var plugin = scans[i];
-            using (pluginTiming.Measure(plugin.Name))
+            using (pluginTiming.MeasureHook(plugin.Name))
             {
                 plugin.Scan(in scanContext);
             }
@@ -567,18 +635,5 @@ internal static class BuildPipelinePageProcessor
         }
 
         return false;
-    }
-
-    /// <summary>Ensures the directory containing <paramref name="outputPath"/> exists.</summary>
-    /// <param name="outputPath">Absolute output path.</param>
-    private static void EnsureDirectory(string outputPath)
-    {
-        var dirSpan = Path.GetDirectoryName(outputPath.AsSpan());
-        if (dirSpan.IsEmpty)
-        {
-            return;
-        }
-
-        _ = Directory.CreateDirectory(dirSpan.ToString());
     }
 }

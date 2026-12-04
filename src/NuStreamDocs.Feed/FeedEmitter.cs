@@ -28,14 +28,16 @@ internal static class FeedEmitter
     /// <param name="options">Feed options (must already be valid).</param>
     /// <param name="posts">Posts to render.</param>
     /// <param name="generatedAt">Generation timestamp.</param>
+    /// <param name="useDirectoryUrls">Whether published posts use trailing-slash URLs.</param>
     /// <returns>UTF-8 XML.</returns>
-    private delegate byte[] FeedWriterDelegate(FeedOptions options, BlogPost[] posts, in DateTimeOffset generatedAt);
+    private delegate byte[] FeedWriterDelegate(FeedOptions options, BlogPost[] posts, in DateTimeOffset generatedAt, bool useDirectoryUrls);
 
     /// <summary>Writes whichever feed formats are enabled in <paramref name="options"/> into <paramref name="outputDir"/>.</summary>
     /// <param name="options">Feed options (must already be valid).</param>
     /// <param name="outputDir">Absolute output directory (already created by the caller).</param>
     /// <param name="posts">Posts to render.</param>
     /// <param name="generatedAt">Generation timestamp.</param>
+    /// <param name="useDirectoryUrls">Whether published posts use trailing-slash URLs.</param>
     /// <param name="logger">Logger for per-format diagnostics.</param>
     /// <returns>The set of formats actually written.</returns>
     internal static FeedFormats WriteEnabledFormats(
@@ -43,17 +45,18 @@ internal static class FeedEmitter
         string outputDir,
         BlogPost[] posts,
         in DateTimeOffset generatedAt,
+        bool useDirectoryUrls,
         ILogger logger)
     {
         ArgumentException.ThrowIfNullOrEmpty(outputDir);
 
         var written = FeedFormats.None;
-        if (WriteIfRequested(options, outputDir, posts, generatedAt, logger, RssRequest))
+        if (WriteIfRequested(options, outputDir, posts, generatedAt, useDirectoryUrls, logger, RssRequest))
         {
             written |= FeedFormats.Rss;
         }
 
-        if (WriteIfRequested(options, outputDir, posts, generatedAt, logger, AtomRequest))
+        if (WriteIfRequested(options, outputDir, posts, generatedAt, useDirectoryUrls, logger, AtomRequest))
         {
             written |= FeedFormats.Atom;
         }
@@ -66,6 +69,7 @@ internal static class FeedEmitter
     /// <param name="outputDir">Output directory.</param>
     /// <param name="posts">Posts list.</param>
     /// <param name="generatedAt">Generation timestamp.</param>
+    /// <param name="useDirectoryUrls">Whether published posts use trailing-slash URLs.</param>
     /// <param name="logger">Logger for diagnostics.</param>
     /// <param name="request">Per-format request (filename, label, flag, renderer).</param>
     /// <returns>True when the format was written.</returns>
@@ -74,6 +78,7 @@ internal static class FeedEmitter
         string outputDir,
         BlogPost[] posts,
         in DateTimeOffset generatedAt,
+        bool useDirectoryUrls,
         ILogger logger,
         in FeedFormatRequest request)
     {
@@ -84,7 +89,7 @@ internal static class FeedEmitter
 
         var path = Path.Combine(outputDir, request.FileName);
         FeedLoggingHelper.LogFeedWriteStart(logger, request.FormatName, path);
-        var bytes = request.Render(options, posts, generatedAt);
+        var bytes = request.Render(options, posts, generatedAt, useDirectoryUrls);
         File.WriteAllBytes(path, bytes);
         FeedLoggingHelper.LogFeedWriteComplete(logger, request.FormatName, posts.Length, bytes.Length);
         return true;

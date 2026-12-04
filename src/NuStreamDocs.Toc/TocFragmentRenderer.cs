@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Toc;
@@ -14,6 +15,17 @@ namespace NuStreamDocs.Toc;
 /// </summary>
 internal static class TocFragmentRenderer
 {
+    /// <summary>Maximum number of nested items for HTML headings h1 through h6.</summary>
+    private const int MaxNestingDepth = 6;
+
+    /// <summary>Receives the same emitted fragments for sizing and writing.</summary>
+    private interface IFragmentSink
+    {
+        /// <summary>Consumes the next fragment.</summary>
+        /// <param name="bytes">Fragment bytes.</param>
+        void Write(ReadOnlySpan<byte> bytes);
+    }
+
     /// <summary>Gets the UTF-8 entity for the <c>&amp;gt;</c> replacement.</summary>
     private static ReadOnlySpan<byte> EntityGt => "&gt;"u8;
 
@@ -56,26 +68,78 @@ internal static class TocFragmentRenderer
     /// <param name="headings">Headings (already slug-assigned).</param>
     /// <param name="options">Plugin options (filters by min/max level).</param>
     /// <param name="writer">Output sink.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void Render(
         ReadOnlySpan<byte> snapshot,
         Heading[] headings,
         in TocOptions options,
+        IBufferWriter<byte> writer) =>
+        RenderBetween(snapshot, headings, in options, [], [], writer);
+
+    /// <summary>Renders the TOC between the parts of the page on either side of its marker.</summary>
+    /// <param name="snapshot">Original HTML used to read heading titles.</param>
+    /// <param name="headings">Headings with assigned slugs.</param>
+    /// <param name="options">Heading level filter.</param>
+    /// <param name="prefix">Page bytes before the fragment.</param>
+    /// <param name="suffix">Page bytes after the fragment.</param>
+    /// <param name="writer">Output sink.</param>
+    internal static void RenderBetween(
+        ReadOnlySpan<byte> snapshot,
+        ReadOnlySpan<Heading> headings,
+        in TocOptions options,
+        ReadOnlySpan<byte> prefix,
+        ReadOnlySpan<byte> suffix,
         IBufferWriter<byte> writer)
     {
-        var filtered = Filter(headings, options.MinLevel, options.MaxLevel);
-        if (filtered.Length is 0)
+        var capacity = EstimateCapacity(headings, in options);
+        var buffer = writer as ArrayBufferWriter<byte>;
+        if (buffer is not null)
         {
-            return;
+            var bodyBytes = checked(prefix.Length + suffix.Length);
+            var reservation = checked(bodyBytes + capacity);
+            if (reservation > buffer.FreeCapacity)
+            {
+                // Count the fragment only when the estimate would grow the writer.
+                // Stripped tags can make an apparently too-small buffer fit.
+                SizeSink counter = default;
+                if (capacity is not 0)
+                {
+                    RenderFragment(snapshot, headings, in options, ref counter);
+                }
+
+                Utf8StringWriter.ReserveContiguousAppend(buffer, checked(bodyBytes + counter.Length));
+            }
         }
 
-        // Pre-grow the writer once based on heading count so the per-heading writes never
-        // trigger an Array.Resize doubling chain. Average emitted bytes per heading ≈ 96
-        // (`<li><a href="#slug">title</a>` plus the wrapper tags + closing).
-        const int AverageBytesPerHeading = 96;
-        const int FixedNavOverhead = 32;
-        _ = writer.GetSpan(FixedNavOverhead + (filtered.Length * AverageBytesPerHeading));
+        Utf8StringWriter.Write(writer, prefix);
+        if (capacity is not 0)
+        {
+            if (buffer is null)
+            {
+                _ = writer.GetSpan(capacity);
+            }
 
-        Utf8StringWriter.Write(writer, NavOpen);
+            var sink = new WriterSink(writer);
+            RenderFragment(snapshot, headings, in options, ref sink);
+        }
+
+        Utf8StringWriter.Write(writer, suffix);
+    }
+
+    /// <summary>Writes the navigation fragment for a page with at least one included heading.</summary>
+    /// <typeparam name="TSink">Type of sink that receives the fragment bytes.</typeparam>
+    /// <param name="snapshot">Original HTML used to read heading titles.</param>
+    /// <param name="headings">Headings with assigned slugs.</param>
+    /// <param name="options">Heading level filter.</param>
+    /// <param name="sink">Fragment sink.</param>
+    private static void RenderFragment<TSink>(
+        ReadOnlySpan<byte> snapshot,
+        ReadOnlySpan<Heading> headings,
+        in TocOptions options,
+        ref TSink sink)
+        where TSink : struct, IFragmentSink
+    {
+        sink.Write(NavOpen);
 
         // Stack tracks the levels of currently-open <li> items (parent chain).
         // Invariants:
@@ -83,49 +147,53 @@ internal static class TocFragmentRenderer
         //   - Between consecutive same-level siblings we close </li> then open <li>.
         //   - When level deepens we open <ul> inside the still-open parent <li>.
         //   - When level shallows we close </li></ul> for each level dropped.
-        Stack<int> stack = new();
-        for (var i = 0; i < filtered.Length; i++)
+        Span<int> levels = stackalloc int[MaxNestingDepth];
+        var depth = 0;
+        for (var i = 0; i < headings.Length; i++)
         {
-            EmitHeading(snapshot, filtered[i], stack, writer);
-        }
-
-        // Drain. The first (deepest) pop is just </li>; each subsequent
-        // pop closes the surrounding </ul> first (we're leaving a nested
-        // level back to its parent's still-open <li>).
-        var first = true;
-        while (stack.TryPop(out _))
-        {
-            if (!first)
+            ref readonly var heading = ref headings[i];
+            if (heading.Level < options.MinLevel || heading.Level > options.MaxLevel)
             {
-                Utf8StringWriter.Write(writer, UlClose);
+                continue;
             }
 
-            Utf8StringWriter.Write(writer, LiClose);
-            first = false;
+            EmitHeading(snapshot, in heading, levels, ref depth, ref sink);
         }
 
-        Utf8StringWriter.Write(writer, NavClose);
+        sink.Write(LiClose);
+        for (var i = 1; i < depth; i++)
+        {
+            sink.Write(UlClose);
+            sink.Write(LiClose);
+        }
+
+        sink.Write(NavClose);
     }
 
     /// <summary>Closes/opens nesting around <paramref name="heading"/> and emits its list item.</summary>
+    /// <typeparam name="TSink">Type of sink that receives the fragment bytes.</typeparam>
     /// <param name="snapshot">Original HTML.</param>
     /// <param name="heading">Heading to emit.</param>
-    /// <param name="stack">Stack of currently-open levels (mutated).</param>
-    /// <param name="writer">Output sink.</param>
-    private static void EmitHeading(
+    /// <param name="levels">Stack of currently-open heading levels.</param>
+    /// <param name="depth">Number of open items, updated as items are closed or opened.</param>
+    /// <param name="sink">Fragment sink.</param>
+    private static void EmitHeading<TSink>(
         ReadOnlySpan<byte> snapshot,
         in Heading heading,
-        Stack<int> stack,
-        IBufferWriter<byte> writer)
+        Span<int> levels,
+        ref int depth,
+        ref TSink sink)
+        where TSink : struct, IFragmentSink
     {
         // Close any siblings/deeper that should not contain this heading.
         // Track whether we popped a same-level sibling: when we did, the parent's
         // child <ul> is still open and we must not emit another UlOpen below.
         var poppedSibling = false;
-        while (stack.TryPeek(out var top) && top >= heading.Level)
+        while (depth > 0 && levels[depth - 1] >= heading.Level)
         {
-            _ = stack.Pop();
-            Utf8StringWriter.Write(writer, LiClose);
+            depth--;
+            var top = levels[depth];
+            sink.Write(LiClose);
 
             if (top == heading.Level)
             {
@@ -135,41 +203,46 @@ internal static class TocFragmentRenderer
             // Only close a nested <ul> when we're leaving a level that
             // was actually nested under another <li>. The outer <ul>
             // is owned by NavOpen / NavClose.
-            if (top > heading.Level && stack.Count is not 0)
+            if (top > heading.Level && depth > 0)
             {
-                Utf8StringWriter.Write(writer, UlClose);
+                sink.Write(UlClose);
             }
         }
 
         // If we're deeper than the current parent, open a child <ul> inside its <li>.
         // Skip when we just popped a sibling — the surrounding <ul> is still open.
-        if (!poppedSibling && stack.TryPeek(out var parentLevel) && parentLevel < heading.Level)
+        if (!poppedSibling && depth > 0)
         {
-            Utf8StringWriter.Write(writer, UlOpen);
+            sink.Write(UlOpen);
         }
 
-        EmitItem(snapshot, in heading, writer);
-        stack.Push(heading.Level);
+        EmitItem(snapshot, in heading, ref sink);
+        levels[depth] = heading.Level;
+        depth++;
     }
 
     /// <summary>Emits a single <c>&lt;li&gt;&lt;a/&gt;</c> for <paramref name="heading"/>.</summary>
+    /// <typeparam name="TSink">Type of sink that receives the fragment bytes.</typeparam>
     /// <param name="snapshot">Original HTML.</param>
     /// <param name="heading">Heading record.</param>
-    /// <param name="writer">Sink.</param>
-    private static void EmitItem(ReadOnlySpan<byte> snapshot, in Heading heading, IBufferWriter<byte> writer)
+    /// <param name="sink">Fragment sink.</param>
+    private static void EmitItem<TSink>(ReadOnlySpan<byte> snapshot, in Heading heading, ref TSink sink)
+        where TSink : struct, IFragmentSink
     {
-        Utf8StringWriter.Write(writer, LiOpen);
-        Utf8StringWriter.Write(writer, AnchorOpenStart);
-        Utf8StringWriter.Write(writer, heading.Slug);
-        Utf8StringWriter.Write(writer, AnchorOpenEnd);
-        WriteEscapedTitle(writer, snapshot[heading.TextStart..heading.TextEnd]);
-        Utf8StringWriter.Write(writer, AnchorClose);
+        sink.Write(LiOpen);
+        sink.Write(AnchorOpenStart);
+        sink.Write(heading.Slug);
+        sink.Write(AnchorOpenEnd);
+        WriteEscapedTitle(ref sink, snapshot[heading.TextStart..heading.TextEnd]);
+        sink.Write(AnchorClose);
     }
 
-    /// <summary>Streams the heading inner text into <paramref name="writer"/>, stripping nested tags and escaping HTML-special bytes inline.</summary>
-    /// <param name="writer">Sink.</param>
+    /// <summary>Emits the heading inner text, stripping tags and escaping HTML-special bytes.</summary>
+    /// <typeparam name="TSink">Type of sink that receives the fragment bytes.</typeparam>
+    /// <param name="sink">Fragment sink.</param>
     /// <param name="inner">Bytes between the heading open and close tags.</param>
-    private static void WriteEscapedTitle(IBufferWriter<byte> writer, ReadOnlySpan<byte> inner)
+    private static void WriteEscapedTitle<TSink>(ref TSink sink, ReadOnlySpan<byte> inner)
+        where TSink : struct, IFragmentSink
     {
         var i = 0;
         var runStart = 0;
@@ -180,15 +253,16 @@ internal static class TocFragmentRenderer
             // Nested tag — flush text-so-far, then skip past the close angle.
             if (b is (byte)'<')
             {
-                FlushEscaped(writer, inner[runStart..i]);
-                var closeRel = inner[i..].IndexOf((byte)'>');
+                FlushEscaped(ref sink, inner[runStart..i]);
+                var tagTail = i + 1;
+                var closeRel = Utf8HtmlScanner.FindTagEnd(inner[tagTail..]);
                 if (closeRel < 0)
                 {
                     runStart = inner.Length;
                     break;
                 }
 
-                i += closeRel + 1;
+                i = tagTail + closeRel + 1;
                 runStart = i;
                 continue;
             }
@@ -201,13 +275,15 @@ internal static class TocFragmentRenderer
             return;
         }
 
-        FlushEscaped(writer, inner[runStart..]);
+        FlushEscaped(ref sink, inner[runStart..]);
     }
 
-    /// <summary>Writes <paramref name="text"/> into <paramref name="writer"/>, expanding the four HTML-special bytes to their entities.</summary>
-    /// <param name="writer">Sink.</param>
+    /// <summary>Emits a run of text with HTML-special bytes replaced by entities.</summary>
+    /// <typeparam name="TSink">Type of sink that receives the fragment bytes.</typeparam>
+    /// <param name="sink">Fragment sink.</param>
     /// <param name="text">A run of UTF-8 bytes containing no <c>&lt;</c>.</param>
-    private static void FlushEscaped(IBufferWriter<byte> writer, ReadOnlySpan<byte> text)
+    private static void FlushEscaped<TSink>(ref TSink sink, ReadOnlySpan<byte> text)
+        where TSink : struct, IFragmentSink
     {
         var runStart = 0;
         for (var i = 0; i < text.Length; i++)
@@ -220,10 +296,10 @@ internal static class TocFragmentRenderer
 
             if (i > runStart)
             {
-                Utf8StringWriter.Write(writer, text[runStart..i]);
+                sink.Write(text[runStart..i]);
             }
 
-            Utf8StringWriter.Write(writer, entity);
+            sink.Write(entity);
             runStart = i + 1;
         }
 
@@ -232,7 +308,7 @@ internal static class TocFragmentRenderer
             return;
         }
 
-        Utf8StringWriter.Write(writer, text[runStart..]);
+        sink.Write(text[runStart..]);
     }
 
     /// <summary>Returns the entity span for a special byte; an empty span when the byte is plain.</summary>
@@ -246,40 +322,53 @@ internal static class TocFragmentRenderer
         _ => default
     };
 
-    /// <summary>Filters headings by level range.</summary>
+    /// <summary>Estimates the space needed for the included headings before escaping titles.</summary>
     /// <param name="headings">Source list.</param>
-    /// <param name="min">Minimum level.</param>
-    /// <param name="max">Maximum level.</param>
-    /// <returns>Filtered subset (new array).</returns>
-    private static Heading[] Filter(Heading[] headings, int min, int max)
+    /// <param name="options">Heading level filter.</param>
+    /// <returns>Suggested writer capacity, or zero if no headings pass the filter.</returns>
+    private static int EstimateCapacity(ReadOnlySpan<Heading> headings, in TocOptions options)
     {
-        var count = 0;
+        var itemOverhead = LiOpen.Length + LiClose.Length + AnchorOpenStart.Length + AnchorOpenEnd.Length + AnchorClose.Length;
+        var listOverhead = UlOpen.Length + UlClose.Length;
+        var capacity = 0;
+        var previousLevel = 0;
         for (var i = 0; i < headings.Length; i++)
         {
-            if (headings[i].Level >= min && headings[i].Level <= max)
-            {
-                count++;
-            }
-        }
-
-        if (count is 0)
-        {
-            return [];
-        }
-
-        var result = new Heading[count];
-        var idx = 0;
-        for (var i = 0; i < headings.Length; i++)
-        {
-            if (headings[i].Level < min || headings[i].Level > max)
+            ref readonly var heading = ref headings[i];
+            if (heading.Level < options.MinLevel || heading.Level > options.MaxLevel)
             {
                 continue;
             }
 
-            var headingIndex = idx++;
-            result[headingIndex] = headings[i];
+            capacity += itemOverhead + heading.Slug.AsSpan().Length + (heading.TextEnd - heading.TextStart);
+            if (previousLevel is not 0 && previousLevel != heading.Level)
+            {
+                capacity += listOverhead;
+            }
+
+            previousLevel = heading.Level;
         }
 
-        return result;
+        return capacity is 0 ? 0 : capacity + NavOpen.Length + NavClose.Length;
+    }
+
+    /// <summary>Counts the bytes that the navigation fragment requires.</summary>
+    private struct SizeSink : IFragmentSink
+    {
+        /// <summary>Gets the number of bytes seen.</summary>
+        public int Length { get; private set; }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Write(ReadOnlySpan<byte> bytes) => Length = checked(Length + bytes.Length);
+    }
+
+    /// <summary>Writes the fragments to the caller's sink.</summary>
+    /// <param name="writer">Destination for navigation HTML.</param>
+    private readonly struct WriterSink(IBufferWriter<byte> writer) : IFragmentSink
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Write(ReadOnlySpan<byte> bytes) => Utf8StringWriter.Write(writer, bytes);
     }
 }

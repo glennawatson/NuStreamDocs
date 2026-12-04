@@ -4,7 +4,6 @@
 
 using System.Buffers;
 using NuStreamDocs.Common;
-using NuStreamDocs.Markdown.Common;
 
 namespace NuStreamDocs.MarkdownExtensions.CheckList;
 
@@ -50,8 +49,7 @@ internal static class CheckListRewriter
         var i = 0;
         while (i < source.Length)
         {
-            if (MarkdownCodeScanner.AtLineStart(source, i)
-                && TryParseTaskMarker(
+            if (TryParseTaskMarker(
                     source,
                     i,
                     out var afterIndent,

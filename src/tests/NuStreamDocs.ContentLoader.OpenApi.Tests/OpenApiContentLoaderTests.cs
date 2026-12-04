@@ -68,10 +68,11 @@ public class OpenApiContentLoaderTests
         }
     }
 
-    /// <summary>Reads an equivalent YAML spec.</summary>
+    /// <summary>Resolves a relative YAML specification against the input root.</summary>
+    /// <param name="cancellationToken">Token that cancels the test.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task ReadsYamlSpecFile()
+    public async Task ReadsRelativeYamlSpecFile(CancellationToken cancellationToken)
     {
         var dir = Directory.CreateTempSubdirectory("nstd-oas-");
         try
@@ -79,10 +80,10 @@ public class OpenApiContentLoaderTests
             var path = Path.Combine(dir.FullName, "api.yaml");
             const string Yaml = "openapi: 3.0.0\npaths:\n  /ping:\n    get:\n      tags:\n        - Health\n"
                                 + "      summary: Ping\n      responses:\n        '200':\n          description: OK\n";
-            await File.WriteAllTextAsync(path, Yaml);
-            var loader = new OpenApiContentLoader(new FilePath(path), (PathSegment)"api");
+            await File.WriteAllTextAsync(path, Yaml, cancellationToken);
+            var loader = new OpenApiContentLoader(new FilePath("api.yaml"), (PathSegment)"api");
 
-            var pages = await loader.LoadAsync(new(default), CancellationToken.None);
+            var pages = await loader.LoadAsync(new(dir.FullName), cancellationToken);
 
             await Assert.That(pages.Length).IsEqualTo(1);
             await Assert.That(pages[0].RelativePath.Value).IsEqualTo("api/health.md");
@@ -92,6 +93,57 @@ public class OpenApiContentLoaderTests
         {
             dir.Delete(true);
         }
+    }
+
+    /// <summary>An empty source or JSON array has no paths and yields no pages.</summary>
+    /// <param name="contents">Specification contents.</param>
+    /// <param name="cancellationToken">Token that cancels the test.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("")]
+    [Arguments(" \t\n")]
+    [Arguments("[]")]
+    public async Task LoadAsync_SourceWithoutSpecObject_ReturnsEmpty(string contents, CancellationToken cancellationToken)
+    {
+        var dir = Directory.CreateTempSubdirectory("nstd-oas-empty-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "openapi");
+            await File.WriteAllTextAsync(path, contents, cancellationToken);
+            var loader = new OpenApiContentLoader(new FilePath(path), default);
+
+            await Assert.That(await loader.LoadAsync(new(default), cancellationToken)).IsEmpty();
+        }
+        finally
+        {
+            dir.Delete(true);
+        }
+    }
+
+    /// <summary>A missing relative specification reports the filename without requiring an input root.</summary>
+    /// <param name="cancellationToken">Token that cancels the test.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task LoadAsync_MissingRelativeSpec_ReportsFilename(CancellationToken cancellationToken)
+    {
+        var missing = $"missing-openapi-{Guid.NewGuid():N}.json";
+        var loader = new OpenApiContentLoader(new FilePath(missing), default);
+
+        var error = await Assert.That(async () => _ = await loader.LoadAsync(new(default), cancellationToken)).Throws<ContentLoaderException>();
+
+        await Assert.That(error!.Message).Contains(missing);
+    }
+
+    /// <summary>The default HTTP transport rejects a non-HTTP scheme without making a request.</summary>
+    /// <param name="cancellationToken">Token that cancels the test.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task LoadAsync_DefaultTransport_RejectsUnsupportedScheme(CancellationToken cancellationToken)
+    {
+        var loader = new OpenApiContentLoader(new UrlPath("file:///unused-openapi.json"), default);
+
+        await Assert.That(loader.Name.SequenceEqual("openapi"u8)).IsTrue();
+        await Assert.That(async () => _ = await loader.LoadAsync(new(default), cancellationToken)).Throws<NotSupportedException>();
     }
 
     /// <summary>A spec with no paths yields no pages.</summary>

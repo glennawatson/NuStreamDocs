@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\NuStreamDocs.Macros\NuStreamDocs.Macros.csproj"/>
+    <PackageReference Include="CsCheck"/>
   </ItemGroup>
 
 </Project>

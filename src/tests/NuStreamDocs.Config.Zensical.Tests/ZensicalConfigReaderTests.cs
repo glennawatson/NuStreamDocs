@@ -4,6 +4,7 @@
 
 using System.Text;
 using NuStreamDocs.Building;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Config.Zensical.Tests;
 
@@ -20,6 +21,7 @@ public class ZensicalConfigReaderTests
 
         var config = reader.Read(toml);
 
+        await Assert.That(reader.FormatName.SequenceEqual("zensical"u8)).IsTrue();
         await Assert.That(config.SiteName).IsEqualTo("Hi");
         await Assert.That(config.SiteUrl).IsEqualTo("https://example.test");
         await Assert.That(config.ThemeName).IsEqualTo("material");
@@ -61,5 +63,27 @@ public class ZensicalConfigReaderTests
 
         await Assert.That(Encoding.UTF8.GetString(builder.SiteName())).IsEqualTo("From-Toml");
         await Assert.That(Encoding.UTF8.GetString(builder.SiteUrl())).IsEqualTo("https://x.test/");
+    }
+
+    /// <summary>Reads and applies a config file whose final value has no line terminator.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task UseZensicalConfigReadsTheConfiguredFile(CancellationToken cancellationToken)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            FilePath path = Path.Combine(directory.FullName, "zensical.toml");
+            await File.WriteAllBytesAsync(path, "site_name = 'File config'"u8.ToArray(), cancellationToken);
+            var builder = new DocBuilder();
+
+            await Assert.That(builder.UseZensicalConfig(path)).IsSameReferenceAs(builder);
+            await Assert.That(builder.SiteName().SequenceEqual("File config"u8)).IsTrue();
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
     }
 }

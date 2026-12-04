@@ -2,6 +2,8 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
+using System.Text;
 using NuStreamDocs.Building;
 using NuStreamDocs.Plugins;
 
@@ -86,5 +88,59 @@ public class NavNeighboursTests
 
         var neighbours = plugin.GetNeighbours("guide/next.md");
         await Assert.That(neighbours.PreviousPath).IsEqualTo("guide/index.md");
+    }
+
+    /// <summary>Root and unknown pages have no neighbors, and singleton sections stay isolated.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task RootAndSingletonSectionHaveNoSectionNeighbours()
+    {
+        const string home = "index.md";
+        const string single = "guide/only.md";
+        using var fixture = TempDocsTree.Create();
+        var curated = NavOptions.Default.WithCuratedEntries(
+            [
+                NavEntryFactory.Leaf("Home", home),
+                NavEntryFactory.Section("Guide", [NavEntryFactory.Leaf("Only", single)])
+            ]);
+        NavPlugin plugin = new(curated);
+        await plugin.DiscoverAsync(new(fixture.Root, fixture.Output, [], new()), CancellationToken.None);
+
+        await Assert.That(plugin.GetNeighbours(home)).IsEqualTo(NavNeighbours.None);
+        await Assert.That(plugin.GetSectionNeighbours(home)).IsEqualTo(NavNeighbours.None);
+        await Assert.That(plugin.GetSectionNeighbours("missing.md")).IsEqualTo(NavNeighbours.None);
+        await Assert.That(plugin.GetSectionNeighbours(single)).IsEqualTo(NavNeighbours.None);
+        await Assert.That(plugin.GetNeighbours(single).PreviousPath.Value).IsEqualTo(home);
+        await Assert.That(plugin.GetNeighbours(home).NextPath.IsEmpty).IsTrue();
+    }
+
+    /// <summary>Long and non-Markdown curated paths support active lookups without truncation or file extension changes.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task LongCuratedPathsStayActive()
+    {
+        const int nameLength = 120;
+        const string ordinaryPath = "article.md";
+        var longName = new string('é', nameLength);
+        var download = $"{longName}.pdf";
+        using var fixture = TempDocsTree.Create();
+        var options = NavOptions.Default.WithCuratedEntries(
+            [
+                NavEntryFactory.Leaf("Download", download),
+                NavEntryFactory.Leaf("Article", ordinaryPath)
+            ]);
+        NavPlugin plugin = new(options with { UseDirectoryUrls = true });
+        await plugin.DiscoverAsync(new(fixture.Root, fixture.Output, [], new()), CancellationToken.None);
+
+        ArrayBufferWriter<byte> writer = new();
+        plugin.PostRender(new(download, default, NavPlugin.NavMarker, writer));
+        var markup = Encoding.UTF8.GetString(writer.WrittenSpan);
+        await Assert.That(markup).Contains($"aria-current=\"page\" href=\"/{download}\"");
+        writer.ResetWrittenCount();
+        plugin.PostRender(new(ordinaryPath, default, NavPlugin.NavMarker, writer));
+        await Assert.That(Encoding.UTF8.GetString(writer.WrittenSpan)).Contains("aria-current=\"page\" href=\"/article/\"");
+        var neighbours = plugin.GetNeighbours(download);
+        await Assert.That(neighbours.PreviousPath.IsEmpty).IsTrue();
+        await Assert.That(neighbours.NextPath.Value).IsEqualTo(ordinaryPath);
     }
 }

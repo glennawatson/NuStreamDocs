@@ -4,7 +4,9 @@
 
 using System.Buffers;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
+using Microsoft.Extensions.Logging;
 using NuStreamDocs.Building;
 using NuStreamDocs.Plugins;
 using SQLitePCL;
@@ -20,6 +22,9 @@ public class SqliteSearchPluginTests
     /// <summary>Names the search output directory.</summary>
     private const string SearchDirectory = "search";
 
+    /// <summary>Names the index written by the plugin.</summary>
+    private const string DatabaseFileName = "search.db";
+
     /// <summary>Default mode writes a single search.db under the search subdirectory.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -34,7 +39,7 @@ public class SqliteSearchPluginTests
             .UseSqliteSearch()
             .BuildAsync();
 
-        var dbPath = Path.Combine(fixture.Site, SearchDirectory, "search.db");
+        var dbPath = Path.Combine(fixture.Site, SearchDirectory, DatabaseFileName);
         await Assert.That(File.Exists(dbPath)).IsTrue();
         await Assert.That(PageCount(dbPath)).IsGreaterThanOrEqualTo(1);
     }
@@ -129,9 +134,30 @@ public class SqliteSearchPluginTests
         ScanPage(plugin, "api/Foo.md", default, "<h1>Foo</h1><p>indexed body text</p>"u8);
         await plugin.FinalizeAsync(new(fixture.Root, []), CancellationToken.None);
 
-        var dbPath = Path.Combine(fixture.Root, SearchDirectory, "search.db");
+        var dbPath = Path.Combine(fixture.Root, SearchDirectory, DatabaseFileName);
         await Assert.That(File.Exists(dbPath)).IsTrue();
         await Assert.That(PageCount(dbPath)).IsEqualTo(1);
+    }
+
+    /// <summary>Logs an actual written database, but not an empty path or missing file.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task LogsSizeOfWrittenDatabase()
+    {
+        using var fixture = TempBuildFixture.Create();
+        var logger = new RecordingLogger();
+        SqliteSearchPlugin.LogDatabaseWrittenIfPresent(default, logger);
+        SqliteSearchPlugin.LogDatabaseWrittenIfPresent(Path.Combine(fixture.Root, "missing.db"), logger);
+        await Assert.That(logger.Messages).IsEmpty();
+
+        var plugin = new SqliteSearchPlugin(SqliteOptions.Default, logger);
+        await plugin.ConfigureAsync(new(fixture.Root, fixture.Root, [], new()), CancellationToken.None);
+        ScanPage(plugin, PageFileName, default, "<h1>Guide</h1><p>indexed body text</p>"u8);
+        await plugin.FinalizeAsync(new(fixture.Root, []), CancellationToken.None);
+
+        var database = Path.Combine(fixture.Root, SearchDirectory, DatabaseFileName);
+        var bytes = new FileInfo(database).Length;
+        await Assert.That(logger.Messages).Contains($"SQLite search index written: {database} ({bytes} bytes)");
     }
 
     /// <summary>Name returns "search".</summary>
@@ -188,6 +214,27 @@ public class SqliteSearchPluginTests
         {
             _ = raw.sqlite3_close_v2(db);
         }
+    }
+
+    /// <summary>Captures formatted diagnostics.</summary>
+    private sealed class RecordingLogger : ILogger
+    {
+        /// <summary>Gets the formatted messages.</summary>
+        public List<string> Messages { get; } = [];
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Messages.Add(formatter(state, exception));
     }
 
     /// <summary>Disposable fixture: writable temp docs/site directories that auto-clean.</summary>

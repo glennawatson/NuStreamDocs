@@ -78,6 +78,12 @@ public class ExternalUrlScannerTests
     public async Task PreFilterRejectsHtmlWithNoUrls() =>
         await Assert.That(ExternalUrlScanner.MayHaveExternalUrls("<p>no urls here</p>"u8)).IsFalse();
 
+    /// <summary>Verifies a truncated HTTP scheme at the end is not an external URL.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task MayHaveExternalUrls_TruncatedScheme_Declines() =>
+        await Assert.That(ExternalUrlScanner.MayHaveExternalUrls("end H"u8)).IsFalse();
+
     /// <summary>A <c>&lt;link rel="canonical"&gt;</c> URL is left untouched — canonical URLs point AT the canonical site by design.</summary>
     /// <returns>Async test.</returns>
     [Test]

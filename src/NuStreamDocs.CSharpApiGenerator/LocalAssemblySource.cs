@@ -20,6 +20,9 @@ internal sealed record LocalAssemblySource(
     FilePath[] AssemblyPaths,
     DirectoryPath[] FallbackSearchPaths) : IAssemblySource
 {
+    /// <summary>Buffer for PE header reads during a fallback assembly probe.</summary>
+    private const int PeProbeBufferSize = 512;
+
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public IAsyncEnumerable<AssemblyGroup> DiscoverAsync() => DiscoverAsync(CancellationToken.None);
@@ -63,7 +66,7 @@ internal sealed record LocalAssemblySource(
     /// <returns>True when the file contains a managed assembly manifest.</returns>
     private static bool HasManagedMetadata(in FilePath path)
     {
-        using var stream = File.OpenRead(path);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, PeProbeBufferSize);
         try
         {
             using var reader = new PEReader(stream, PEStreamOptions.LeaveOpen);

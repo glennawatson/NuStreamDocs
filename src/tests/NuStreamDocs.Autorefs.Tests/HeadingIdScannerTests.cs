@@ -2,11 +2,16 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Text;
+
 namespace NuStreamDocs.Autorefs.Tests;
 
 /// <summary>Behavior tests for <c>HeadingIdScanner</c>.</summary>
 public class HeadingIdScannerTests
 {
+    /// <summary>Gets the page URL used in scanner edge cases.</summary>
+    private static ReadOnlySpan<byte> PageUrl => "page.html"u8;
+
     /// <summary>Each heading-with-id contributes one entry to the registry.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -56,7 +61,46 @@ public class HeadingIdScannerTests
     public async Task SkipsHeadingsWithoutId()
     {
         AutorefsRegistry registry = new();
-        HeadingIdScanner.ScanAndRegister("<p>just a paragraph</p>"u8, [.. "page.html"u8], registry);
+        HeadingIdScanner.ScanAndRegister("<p>just a paragraph</p>"u8, [.. PageUrl], registry);
         await Assert.That(registry.Count).IsEqualTo(0);
     }
+
+    /// <summary>Tag-name lookalikes and trailing truncated tags cannot register bogus IDs.</summary>
+    /// <param name="trailer">HTML after the valid anchor.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("<a")]
+    [Arguments("<a id=\"truncated\"")]
+    [Arguments("<article id=\"unrelated\"></article>")]
+    public async Task MalformedAnchor_PreservesOnlyKnownIds(string trailer)
+    {
+        const int KnownAnchorCount = 3;
+        var registry = new AutorefsRegistry();
+        var html = Encoding.UTF8.GetBytes($"<a>plain</a><a/><a\tid=\"known\"></a><a\rid=\"cr\"></a><a\nid=\"lf\"></a>{trailer}");
+
+        HeadingIdScanner.ScanAndRegister(html, [.. PageUrl], registry);
+
+        await Assert.That(registry.Count).IsEqualTo(KnownAnchorCount);
+        await Assert.That(registry.TryResolve("known"u8, out _)).IsTrue();
+        await Assert.That(registry.TryResolve("cr"u8, out _)).IsTrue();
+        await Assert.That(registry.TryResolve("lf"u8, out _)).IsTrue();
+    }
+
+    /// <summary>A heading opener ending at the final byte still has a usable ID.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task LastHeadingAtEndOfInput_RegistersItsId()
+    {
+        var registry = new AutorefsRegistry();
+
+        HeadingIdScanner.ScanAndRegister("<h1 id=\"last\">"u8, [.. PageUrl], registry);
+
+        await Assert.That(registry.TryResolve("last"u8, out _)).IsTrue();
+    }
+
+    /// <summary>The scanner requires a URL before publishing heading IDs.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyPageUrl_IsRejected() =>
+        await Assert.That(static () => HeadingIdScanner.ScanAndRegister("<h1 id=\"first\">"u8, [], new())).Throws<ArgumentException>();
 }

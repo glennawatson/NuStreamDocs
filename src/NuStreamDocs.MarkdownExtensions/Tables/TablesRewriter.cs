@@ -5,7 +5,6 @@
 using System.Buffers;
 using NuStreamDocs.Common;
 using NuStreamDocs.Markdown;
-using NuStreamDocs.Markdown.Common;
 
 namespace NuStreamDocs.MarkdownExtensions.Tables;
 
@@ -31,47 +30,54 @@ internal static class TablesRewriter
         Center = 3,
     }
 
+    /// <summary>Gets the whitespace that surrounds table cells.</summary>
+    private static ReadOnlySpan<byte> HorizontalWhitespace => " \t"u8;
+
     /// <summary>Rewrites <paramref name="source"/> into <paramref name="writer"/>.</summary>
     /// <param name="source">UTF-8 markdown bytes.</param>
     /// <param name="writer">UTF-8 sink.</param>
     internal static void Rewrite(ReadOnlySpan<byte> source, IBufferWriter<byte> writer)
     {
+        var pending = 0;
         var i = 0;
         while (i < source.Length)
         {
-            if (MarkdownCodeScanner.AtLineStart(source, i)
-                && TryEmitTable(source, i, writer, out var consumed))
+            if (LineHasPipe(source, i, out var lineEnd) && TryEmitTable(source, pending, i, lineEnd, writer, out var consumed))
             {
                 i = consumed;
+                pending = consumed;
                 continue;
             }
 
-            var lineEnd = Utf8LineSpan.LfLineEnd(source, i);
-            writer.Write(source[i..lineEnd]);
             i = lineEnd;
         }
+
+        Utf8StringWriter.Write(writer, source[pending..], hasContinuation: false);
     }
 
     /// <summary>Detects and emits one <c>&lt;table&gt;</c> block starting at <paramref name="start"/>; the body rows are walked exactly once.</summary>
     /// <param name="source">UTF-8 source bytes.</param>
+    /// <param name="pending">Start of the unchanged bytes before the candidate.</param>
     /// <param name="start">Candidate line-start offset.</param>
+    /// <param name="headerEnd">Exclusive end of the candidate header line.</param>
     /// <param name="writer">UTF-8 sink; only written to once header + separator are confirmed.</param>
     /// <param name="end">Set to the byte after the consumed table block on success.</param>
     /// <returns>True when a table was emitted.</returns>
-    private static bool TryEmitTable(ReadOnlySpan<byte> source, int start, IBufferWriter<byte> writer, out int end)
+    private static bool TryEmitTable(ReadOnlySpan<byte> source, int pending, int start, int headerEnd, IBufferWriter<byte> writer, out int end)
     {
         end = start;
-        if (!LineHasPipe(source, start, out var headerEnd) || !IsSeparatorLine(source, headerEnd, out var separatorEnd))
+        if (!IsSeparatorLine(source, headerEnd, out var separatorEnd))
         {
             return false;
         }
 
         Span<Align> alignBuffer = stackalloc Align[MaxColumns];
-        var alignCount = ParseAlignments(TrimTerminator(source[headerEnd..separatorEnd]), alignBuffer);
+        var alignCount = ParseAlignments(AsciiByteHelpers.TrimTrailingNewline(source[headerEnd..separatorEnd]), alignBuffer);
         var aligns = alignBuffer[..alignCount];
 
+        Utf8StringWriter.Write(writer, source[pending..start], hasContinuation: true);
         writer.Write("\n<table>\n<thead>\n<tr>"u8);
-        EmitRow(TrimTerminator(source[start..headerEnd]), aligns, "th"u8, writer);
+        EmitRow(AsciiByteHelpers.TrimTrailingNewline(source[start..headerEnd]), aligns, writer, isHeader: true);
         writer.Write("</tr>\n</thead>\n"u8);
 
         end = EmitBodyRows(source, separatorEnd, aligns, writer);
@@ -102,7 +108,7 @@ internal static class TablesRewriter
             }
 
             writer.Write("<tr>"u8);
-            EmitRow(TrimTerminator(source[p..rowEnd]), aligns, "td"u8, writer);
+            EmitRow(AsciiByteHelpers.TrimTrailingNewline(source[p..rowEnd]), aligns, writer, isHeader: false);
             writer.Write("</tr>\n"u8);
             p = rowEnd;
         }
@@ -124,7 +130,7 @@ internal static class TablesRewriter
     {
         lineEnd = Utf8LineSpan.LfLineEnd(source, offset);
         var line = source[offset..lineEnd];
-        return !AsciiByteHelpers.IsAllAsciiWhitespace(line) && line.IndexOf((byte)'|') >= 0;
+        return line.IndexOf((byte)'|') >= 0;
     }
 
     /// <summary>Returns true when the line at <paramref name="offset"/> is a GFM separator (<c>| --- | :---: |</c>).</summary>
@@ -135,22 +141,13 @@ internal static class TablesRewriter
     private static bool IsSeparatorLine(ReadOnlySpan<byte> source, int offset, out int lineEnd)
     {
         lineEnd = Utf8LineSpan.LfLineEnd(source, offset);
-        var line = TrimTerminator(source[offset..lineEnd]);
+        var line = AsciiByteHelpers.TrimTrailingNewline(source[offset..lineEnd]);
         if (line.IndexOf((byte)'|') < 0)
         {
             return false;
         }
 
-        for (var i = 0; i < line.Length; i++)
-        {
-            var b = line[i];
-            if (b is not ((byte)'|' or (byte)'-' or (byte)':' or (byte)' ' or (byte)'\t'))
-            {
-                return false;
-            }
-        }
-
-        return line.IndexOf((byte)'-') >= 0;
+        return line.IndexOfAnyExcept("|-: \t"u8) < 0 && line.IndexOf((byte)'-') >= 0;
     }
 
     /// <summary>Parses alignment tokens out of a separator line into <paramref name="aligns"/>.</summary>
@@ -185,67 +182,21 @@ internal static class TablesRewriter
     /// <returns>Number of cells populated; capped at <paramref name="cells"/>.Length with the overflow rolled into the final range.</returns>
     private static int SplitCellsInto(ReadOnlySpan<byte> row, in Span<CellRange> cells)
     {
-        TrimRowBounds(row, out var leading, out var trailing);
+        // Each caller has already confirmed at least one pipe.
+        var leading = row.IndexOfAnyExcept(HorizontalWhitespace);
+        var trailing = row.LastIndexOfAnyExcept(HorizontalWhitespace) + 1;
+        if (row[leading] is (byte)'|')
+        {
+            leading++;
+        }
+
+        if (trailing > leading && row[trailing - 1] is (byte)'|')
+        {
+            trailing--;
+        }
+
         return CollectCellRanges(row, leading, trailing, cells);
     }
-
-    /// <summary>Computes the inner row bounds after stripping leading/trailing horizontal whitespace and optional outer pipes.</summary>
-    /// <param name="row">UTF-8 row bytes.</param>
-    /// <param name="leading">Inclusive inner start.</param>
-    /// <param name="trailing">Exclusive inner end.</param>
-    private static void TrimRowBounds(ReadOnlySpan<byte> row, out int leading, out int trailing)
-    {
-        leading = SkipLeadingWhitespace(row, 0, row.Length);
-        trailing = SkipTrailingWhitespace(row, leading, row.Length);
-        leading = StripLeadingPipe(row, leading, trailing);
-        trailing = StripTrailingPipe(row, leading, trailing);
-    }
-
-    /// <summary>Advances <paramref name="from"/> past leading horizontal whitespace within [from, to).</summary>
-    /// <param name="row">UTF-8 row bytes.</param>
-    /// <param name="from">Inclusive start.</param>
-    /// <param name="to">Exclusive end.</param>
-    /// <returns>First non-whitespace offset, or <paramref name="to"/> when the range is all whitespace.</returns>
-    private static int SkipLeadingWhitespace(ReadOnlySpan<byte> row, int from, int to)
-    {
-        while (from < to && AsciiByteHelpers.IsAsciiHorizontalWhitespace(row[from]))
-        {
-            from++;
-        }
-
-        return from;
-    }
-
-    /// <summary>Walks <paramref name="to"/> back past trailing horizontal whitespace within [from, to).</summary>
-    /// <param name="row">UTF-8 row bytes.</param>
-    /// <param name="from">Inclusive start.</param>
-    /// <param name="to">Exclusive end.</param>
-    /// <returns>Trimmed exclusive end.</returns>
-    private static int SkipTrailingWhitespace(ReadOnlySpan<byte> row, int from, int to)
-    {
-        while (to > from && AsciiByteHelpers.IsAsciiHorizontalWhitespace(row[to - 1]))
-        {
-            to--;
-        }
-
-        return to;
-    }
-
-    /// <summary>Strips one optional <c>|</c> from the leading edge of [from, to).</summary>
-    /// <param name="row">UTF-8 row bytes.</param>
-    /// <param name="from">Inclusive start.</param>
-    /// <param name="to">Exclusive end.</param>
-    /// <returns>Updated leading offset.</returns>
-    private static int StripLeadingPipe(ReadOnlySpan<byte> row, int from, int to) =>
-        from < to && row[from] is (byte)'|' ? from + 1 : from;
-
-    /// <summary>Strips one optional <c>|</c> from the trailing edge of [from, to).</summary>
-    /// <param name="row">UTF-8 row bytes.</param>
-    /// <param name="from">Inclusive start.</param>
-    /// <param name="to">Exclusive end.</param>
-    /// <returns>Updated trailing offset.</returns>
-    private static int StripTrailingPipe(ReadOnlySpan<byte> row, int from, int to) =>
-        to > from && row[to - 1] is (byte)'|' ? to - 1 : to;
 
     /// <summary>Records every <c>|</c>-bounded cell between <paramref name="leading"/> and <paramref name="trailing"/> as a range into <paramref name="cells"/>.</summary>
     /// <param name="row">UTF-8 row bytes.</param>
@@ -274,60 +225,48 @@ internal static class TablesRewriter
             cellStart = i + 1;
         }
 
-        if (count < cells.Length)
-        {
-            cells[count] = new(cellStart, trailing - cellStart);
-            count++;
-        }
-
-        return count;
+        cells[count] = new(cellStart, trailing - cellStart);
+        return count + 1;
     }
 
     /// <summary>Emits the cells of one row.</summary>
     /// <param name="row">UTF-8 row bytes (no terminator).</param>
     /// <param name="aligns">Column alignments.</param>
-    /// <param name="tag">Cell element name (<c>th</c> or <c>td</c>).</param>
     /// <param name="writer">UTF-8 sink.</param>
+    /// <param name="isHeader">Whether this row contains header cells.</param>
     private static void EmitRow(
         ReadOnlySpan<byte> row,
         in ReadOnlySpan<Align> aligns,
-        ReadOnlySpan<byte> tag,
-        IBufferWriter<byte> writer)
+        IBufferWriter<byte> writer,
+        bool isHeader)
     {
         Span<CellRange> cellBuffer = stackalloc CellRange[MaxColumns];
         var count = SplitCellsInto(row, cellBuffer);
+        var closeTag = isHeader ? "</th>"u8 : "</td>"u8;
         for (var i = 0; i < count; i++)
         {
-            writer.Write("<"u8);
-            writer.Write(tag);
             var align = i < aligns.Length ? aligns[i] : Align.None;
-            WriteAlignAttr(align, writer);
-            writer.Write(">"u8);
+            writer.Write(GetOpenCellTag(align, isHeader));
 
             // Cells render as inline markdown — `[label](href)`, emphasis, code spans, autolinks —
             // so links inside table cells resolve to anchor tags instead of staying literal.
             InlineRenderer.Render(Trim(row.Slice(cellBuffer[i].Start, cellBuffer[i].Length)), writer);
-            writer.Write("</"u8);
-            writer.Write(tag);
-            writer.Write(">"u8);
+            writer.Write(closeTag);
         }
     }
 
-    /// <summary>Writes the <c>style="text-align:…"</c> attribute when <paramref name="align"/> is non-default.</summary>
+    /// <summary>Gets the opening tag for a table cell.</summary>
     /// <param name="align">Column alignment.</param>
-    /// <param name="writer">UTF-8 sink.</param>
-    private static void WriteAlignAttr(Align align, IBufferWriter<byte> writer)
-    {
-        var attr = align switch
+    /// <param name="isHeader">Whether the cell is in the header.</param>
+    /// <returns>The opening tag with its alignment, if set.</returns>
+    private static ReadOnlySpan<byte> GetOpenCellTag(Align align, bool isHeader) =>
+        align switch
         {
-            Align.Left => " style=\"text-align:left\""u8,
-            Align.Right => " style=\"text-align:right\""u8,
-            Align.Center => " style=\"text-align:center\""u8,
-            _ => default
+            Align.Left => isHeader ? "<th style=\"text-align:left\">"u8 : "<td style=\"text-align:left\">"u8,
+            Align.Right => isHeader ? "<th style=\"text-align:right\">"u8 : "<td style=\"text-align:right\">"u8,
+            Align.Center => isHeader ? "<th style=\"text-align:center\">"u8 : "<td style=\"text-align:center\">"u8,
+            _ => isHeader ? "<th>"u8 : "<td>"u8,
         };
-
-        writer.Write(attr);
-    }
 
     /// <summary>Strips leading/trailing horizontal whitespace.</summary>
     /// <param name="value">UTF-8 input.</param>
@@ -347,24 +286,6 @@ internal static class TablesRewriter
         }
 
         return value[start..end];
-    }
-
-    /// <summary>Strips a trailing CRLF or LF.</summary>
-    /// <param name="line">UTF-8 line bytes.</param>
-    /// <returns>Slice without the terminator.</returns>
-    private static ReadOnlySpan<byte> TrimTerminator(ReadOnlySpan<byte> line)
-    {
-        if (!line.IsEmpty && line[^1] == (byte)'\n')
-        {
-            line = line[..^1];
-        }
-
-        if (!line.IsEmpty && line[^1] == (byte)'\r')
-        {
-            line = line[..^1];
-        }
-
-        return line;
     }
 
     /// <summary>One cell's slice into the row span.</summary>

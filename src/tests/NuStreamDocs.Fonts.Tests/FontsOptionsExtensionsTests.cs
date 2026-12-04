@@ -97,4 +97,32 @@ public class FontsOptionsExtensionsTests
         await Assert.That(o.OutputSubdirectory.Value).IsEqualTo("assets/webfonts");
         await Assert.That(o.ClearFaces().Faces.Length).IsEqualTo(0);
     }
+
+    /// <summary>Face-scoped settings preserve prior faces and do not mutate the source options.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task UpdatesOnlyTheMostRecentlyAddedFace()
+    {
+        var source = FontsOptions.Default.AddFontsourceFont("First"u8).AddGoogleFont("Second"u8);
+        var configured = source.WithoutPreload().WithDisplay(FontDisplay.Block).WithFallback(GenericFontFamily.Serif)
+            .WithSubsets("cyrillic"u8.ToArray()).WithThemeVariables("--docs-font"u8.ToArray());
+
+        await Assert.That(source.Faces[1].Preload).IsTrue();
+        await Assert.That(configured.Faces[0]).IsEqualTo(source.Faces[0]);
+        await Assert.That(configured.Faces[1].Preload).IsFalse();
+        await Assert.That(configured.Faces[1].Display).IsEqualTo(FontDisplay.Block);
+        await Assert.That(configured.Faces[1].Fallback).IsEqualTo(GenericFontFamily.Serif);
+        await Assert.That(Encoding.UTF8.GetString(configured.Faces[1].Subsets[0])).IsEqualTo("cyrillic");
+        await Assert.That(Encoding.UTF8.GetString(configured.Faces[1].ThemeVariables[0])).IsEqualTo("--docs-font");
+        await Assert.That(configured.WithSubsets().Faces[1].Subsets.Length).IsEqualTo(ExpectedCount);
+    }
+
+    /// <summary>Face-scoped settings leave an empty options value unchanged.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task AnEmptyFaceListStaysEmpty()
+    {
+        var source = FontsOptions.Default.ClearFaces();
+        await Assert.That(source.WithoutPreload().WithDisplay(FontDisplay.Optional).WithSubsets().Faces).IsEmpty();
+    }
 }

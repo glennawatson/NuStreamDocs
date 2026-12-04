@@ -13,6 +13,8 @@ namespace NuStreamDocs.Config.Zensical;
 /// <remarks>
 /// Recognized: top-level <c>key = value</c> entries (string, int, bool),
 /// <c>[table]</c> and <c>[table.subtable]</c> headers, and <c>#</c> comments.
+/// Consecutive table declarations share their common path prefix. A closed
+/// table must not be reopened later.
 /// Arrays-of-tables, inline tables, arrays, multi-line strings, and dates
 /// are not supported.
 /// </remarks>
@@ -45,6 +47,9 @@ public static class TomlToJson
     /// <summary>Single-quote byte.</summary>
     private const byte SQuote = (byte)'\'';
 
+    /// <summary>Escape byte inside a basic TOML string.</summary>
+    private const byte Backslash = (byte)'\\';
+
     /// <summary>Carriage-return byte.</summary>
     private const byte Cr = (byte)'\r';
 
@@ -58,12 +63,17 @@ public static class TomlToJson
     {
         json.WriteStartObject();
         var openTables = 0;
+        ReadOnlySpan<byte> openPath = [];
 
         var pos = 0;
         while (pos < toml.Length)
         {
             ReadLine(toml, pos, out var contentEnd, out var nextLine);
-            ProcessLine(toml[pos..contentEnd], json, ref openTables);
+            if (ProcessLine(toml[pos..contentEnd], json, openPath, ref openTables, out var nextPath))
+            {
+                openPath = nextPath;
+            }
+
             pos = nextLine;
         }
 
@@ -80,15 +90,22 @@ public static class TomlToJson
         json.WriteStartObject();
         var openTables = 0;
         using Utf8LineReader reader = new(utf8Stream, true);
-
-        var read = await reader.TryReadLineAsync(cancellationToken).ConfigureAwait(false);
-        while (read.HasLine)
+        PageBuilderRental openPath = default;
+        try
         {
-            ProcessLine(read.Line.Span, json, ref openTables);
-            read = await reader.TryReadLineAsync(cancellationToken).ConfigureAwait(false);
-        }
+            var read = await reader.TryReadLineAsync(cancellationToken).ConfigureAwait(false);
+            while (read.HasLine)
+            {
+                ProcessStreamLine(read.Line.Span, json, ref openTables, ref openPath);
+                read = await reader.TryReadLineAsync(cancellationToken).ConfigureAwait(false);
+            }
 
-        Finalize(json, openTables);
+            Finalize(json, openTables);
+        }
+        finally
+        {
+            openPath.Dispose();
+        }
     }
 
     /// <summary>Closes any tables left open and writes the root close.</summary>
@@ -127,61 +144,119 @@ public static class TomlToJson
     /// <summary>Routes one TOML line to a header or key/value handler.</summary>
     /// <param name="line">Line bytes.</param>
     /// <param name="json">JSON sink.</param>
+    /// <param name="openPath">Path of the currently open tables.</param>
     /// <param name="openTables">Number of currently-open table objects.</param>
-    private static void ProcessLine(ReadOnlySpan<byte> line, Utf8JsonWriter json, ref int openTables)
+    /// <param name="nextPath">New open path when this line is a table header.</param>
+    /// <returns>True when the line changes the table path.</returns>
+    private static bool ProcessLine(ReadOnlySpan<byte> line, Utf8JsonWriter json, ReadOnlySpan<byte> openPath, scoped ref int openTables, out ReadOnlySpan<byte> nextPath)
     {
         var trimmed = TrimLeading(line);
+        nextPath = default;
         if (trimmed.IsEmpty || trimmed[0] == Hash)
         {
-            return;
+            return false;
         }
 
-        if (trimmed[0] == OpenBracket)
+        if (trimmed[0] is not OpenBracket)
         {
-            HandleTableHeader(trimmed, json, ref openTables);
-            return;
+            HandleKeyValue(trimmed, json);
+            return false;
         }
 
-        HandleKeyValue(trimmed, json);
-    }
-
-    /// <summary>Handles a <c>[table.path]</c> header.</summary>
-    /// <param name="line">Trimmed line, first byte is <c>[</c>.</param>
-    /// <param name="json">JSON sink.</param>
-    /// <param name="openTables">Number of currently-open table objects.</param>
-    private static void HandleTableHeader(ReadOnlySpan<byte> line, Utf8JsonWriter json, ref int openTables)
-    {
-        var close = line.IndexOf(CloseBracket);
+        var close = trimmed.IndexOf(CloseBracket);
         if (close < 0)
         {
+            return false;
+        }
+
+        nextPath = trimmed[1..close];
+        openTables = WriteTablePath(json, openPath, nextPath, openTables);
+        return true;
+    }
+
+    /// <summary>Processes a stream line and preserves the next table path across line reads.</summary>
+    /// <param name="line">Line bytes.</param>
+    /// <param name="json">JSON sink.</param>
+    /// <param name="openTables">Number of currently open table objects.</param>
+    /// <param name="openPath">Rental holding the current table path, if there is one.</param>
+    private static void ProcessStreamLine(ReadOnlySpan<byte> line, Utf8JsonWriter json, ref int openTables, ref PageBuilderRental openPath)
+    {
+        var previous = openPath.Writer;
+        if (!ProcessLine(line, json, previous is null ? [] : previous.WrittenSpan, ref openTables, out var nextPath))
+        {
             return;
         }
 
-        // Close any tables left open by the previous header.
-        for (var i = 0; i < openTables; i++)
+        if (previous is null)
+        {
+            openPath = PageBuilderPool.Rent(Math.Max(1, nextPath.Length));
+            previous = openPath.Writer;
+        }
+
+        previous.ResetWrittenCount();
+        Utf8StringWriter.Write(previous, nextPath);
+    }
+
+    /// <summary>Closes tables outside the next path and opens only the path segments that changed.</summary>
+    /// <param name="json">JSON sink.</param>
+    /// <param name="previous">Previous table path.</param>
+    /// <param name="next">New table path.</param>
+    /// <param name="openTables">Number of currently open table objects.</param>
+    /// <returns>The new number of open table objects.</returns>
+    private static int WriteTablePath(Utf8JsonWriter json, ReadOnlySpan<byte> previous, ReadOnlySpan<byte> next, int openTables)
+    {
+        var previousOffset = 0;
+        var nextOffset = 0;
+        var shared = 0;
+        for (; shared < openTables; shared++)
+        {
+            var savedOffset = nextOffset;
+            var prior = ReadTableSegment(previous, ref previousOffset);
+            var candidate = ReadTableSegment(next, ref nextOffset);
+            if (prior.SequenceEqual(candidate))
+            {
+                continue;
+            }
+
+            nextOffset = savedOffset;
+            break;
+        }
+
+        for (var i = shared; i < openTables; i++)
         {
             json.WriteEndObject();
         }
 
-        var path = line[1..close];
-
-        var depth = 0;
-        while (!path.IsEmpty)
+        var depth = shared;
+        for (var name = ReadTableSegment(next, ref nextOffset); !name.IsEmpty; name = ReadTableSegment(next, ref nextOffset))
         {
-            var dot = path.IndexOf(Dot);
-            var segment = dot < 0 ? path : path[..dot];
-            var trimmed = Trim(segment);
-            if (!trimmed.IsEmpty)
-            {
-                json.WritePropertyName(trimmed);
-                json.WriteStartObject();
-                depth++;
-            }
-
-            path = dot < 0 ? default : path[(dot + 1)..];
+            json.WritePropertyName(name);
+            json.WriteStartObject();
+            depth++;
         }
 
-        openTables = depth;
+        return depth;
+    }
+
+    /// <summary>Reads the next nonempty, dot-separated part of a table path.</summary>
+    /// <param name="path">Table path bytes.</param>
+    /// <param name="offset">Offset, updated to the next part.</param>
+    /// <returns>Next table name, or an empty span at the end.</returns>
+    private static ReadOnlySpan<byte> ReadTableSegment(ReadOnlySpan<byte> path, scoped ref int offset)
+    {
+        while (offset < path.Length)
+        {
+            var remaining = path[offset..];
+            var dot = remaining.IndexOf(Dot);
+            var segment = Trim(dot < 0 ? remaining : remaining[..dot]);
+            offset = dot < 0 ? path.Length : offset + dot + 1;
+            if (!segment.IsEmpty)
+            {
+                return segment;
+            }
+        }
+
+        return [];
     }
 
     /// <summary>Handles a <c>key = value</c> entry.</summary>
@@ -279,13 +354,49 @@ public static class TomlToJson
     /// <returns>Bytes with any comment removed.</returns>
     private static ReadOnlySpan<byte> StripTrailingComment(ReadOnlySpan<byte> raw)
     {
-        if (!raw.IsEmpty && raw[0] is DQuote or SQuote)
+        var hash = raw.IndexOf(Hash);
+        if (hash < 0)
         {
             return raw;
         }
 
-        var hash = raw.IndexOf(Hash);
-        return hash < 0 ? raw : Trim(raw[..hash]);
+        var quote = raw[0];
+        if (quote is not (DQuote or SQuote))
+        {
+            return Trim(raw[..hash]);
+        }
+
+        var close = FindQuotedScalarEnd(raw, quote);
+        if (close < 0)
+        {
+            return raw;
+        }
+
+        var valueEnd = close + 1;
+        var commentStart = AsciiByteHelpers.SkipWhitespace(raw, valueEnd);
+        return commentStart < raw.Length && raw[commentStart] is Hash ? raw[..valueEnd] : raw;
+    }
+
+    /// <summary>Finds the end of a TOML string without mistaking an escaped basic-string quote for a closing quote.</summary>
+    /// <param name="raw">Value bytes beginning with a quote.</param>
+    /// <param name="quote">Opening quote.</param>
+    /// <returns>Index of the closing quote, or -1.</returns>
+    private static int FindQuotedScalarEnd(ReadOnlySpan<byte> raw, byte quote)
+    {
+        for (var i = 1; i < raw.Length; i++)
+        {
+            if (raw[i] == quote)
+            {
+                return i;
+            }
+
+            if (quote is DQuote && raw[i] is Backslash)
+            {
+                i++;
+            }
+        }
+
+        return -1;
     }
 
     /// <summary>Removes wrapping quotes from a key span.</summary>

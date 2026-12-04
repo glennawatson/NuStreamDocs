@@ -4,8 +4,8 @@
 
 using System.Buffers;
 using System.Runtime.CompilerServices;
-using System.Text;
 using NuStreamDocs.Common;
+using NuStreamDocs.Html;
 
 namespace NuStreamDocs.Plugins.ExtraAssets;
 
@@ -13,20 +13,20 @@ namespace NuStreamDocs.Plugins.ExtraAssets;
 [System.Diagnostics.DebuggerDisplay("ExtraAssetsPlugin: {Name}")]
 public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvider, IHeadExtraProvider
 {
+    /// <summary>Initial capacity estimate for one stylesheet or script tag.</summary>
+    private const int HeadBytesPerAsset = 80;
+
+    /// <summary>Published output before any assets have been resolved.</summary>
+    private static readonly ResolvedAssets EmptyResolvedAssets = new([], []);
+
     /// <summary>CSS sources accumulated through the builder API.</summary>
     private readonly List<ExtraAssetSource> _cssSources = [];
 
     /// <summary>JS sources accumulated through the builder API.</summary>
     private readonly List<ExtraAssetSource> _jsSources = [];
 
-    /// <summary>Resolved CSS assets ready to be shipped (file/inline/embedded only).</summary>
-    private readonly List<(FilePath Path, byte[] Bytes)> _cssAssets = [];
-
-    /// <summary>Resolved JS assets ready to be shipped (file/inline/embedded only).</summary>
-    private readonly List<(FilePath Path, byte[] Bytes)> _jsAssets = [];
-
-    /// <summary>UTF-8 head fragment composed once during <see cref="ConfigureAsync"/>.</summary>
-    private byte[] _headFragment = [];
+    /// <summary>The assets and head fragment from the last successful configuration.</summary>
+    private ResolvedAssets _resolved = EmptyResolvedAssets;
 
     /// <inheritdoc/>
     public ReadOnlySpan<byte> Name => "extra-assets"u8;
@@ -35,7 +35,7 @@ public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvi
     public PluginPriority ConfigurePriority => PluginPriority.Normal;
 
     /// <inheritdoc/>
-    public (FilePath Path, byte[] Bytes)[] StaticAssets => [.. _cssAssets, .. _jsAssets];
+    public (FilePath Path, byte[] Bytes)[] StaticAssets => [.. Volatile.Read(ref _resolved).Assets];
 
     /// <summary>Gets the UTF-8 leading-slash + asset directory + trailing slash for site-relative URL byte emit.</summary>
     private static ReadOnlySpan<byte> AssetDirectoryUrlPrefixUtf8 => "/assets/extra/"u8;
@@ -54,10 +54,17 @@ public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvi
     public ValueTask ConfigureAsync(BuildConfigureContext context, CancellationToken cancellationToken)
     {
         _ = context;
-        _ = cancellationToken;
-        Resolve(_cssSources, _cssAssets);
-        Resolve(_jsSources, _jsAssets);
-        _headFragment = ComposeHead();
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_cssSources.Count is 0 && _jsSources.Count is 0)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        var assetCount = CountLocal(_cssSources) + CountLocal(_jsSources);
+        (FilePath Path, byte[] Bytes)[] assets = assetCount is 0 ? [] : new (FilePath, byte[])[assetCount];
+        var scriptStart = Resolve(_cssSources, assets, 0, cancellationToken);
+        _ = Resolve(_jsSources, assets, scriptStart, cancellationToken);
+        Volatile.Write(ref _resolved, new(assets, ComposeHead()));
 
         return ValueTask.CompletedTask;
     }
@@ -65,21 +72,47 @@ public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvi
     /// <inheritdoc/>
     public void WriteHeadExtra(IBufferWriter<byte> writer)
     {
-        if (_headFragment.Length is 0)
+        var fragment = Volatile.Read(ref _resolved).Head;
+        if (fragment.Length is 0)
         {
             return;
         }
 
-        writer.Write(_headFragment);
+        writer.Write(fragment);
+    }
+
+    /// <summary>Counts registered assets that must be shipped with the site.</summary>
+    /// <param name="sources">Registered sources.</param>
+    /// <returns>Count of files, embedded resources, and inline assets.</returns>
+    private static int CountLocal(List<ExtraAssetSource> sources)
+    {
+        var count = 0;
+        for (var i = 0; i < sources.Count; i++)
+        {
+            if (sources[i].Kind is not ExtraAssetSourceKind.Url)
+            {
+                count++;
+            }
+        }
+
+        return count;
     }
 
     /// <summary>Resolves the bytes for every shippable source into <paramref name="assets"/>.</summary>
     /// <param name="sources">Source list.</param>
-    /// <param name="assets">Output list of <c>(relativePath, bytes)</c> pairs.</param>
-    private static void Resolve(List<ExtraAssetSource> sources, List<(FilePath Path, byte[] Bytes)> assets)
+    /// <param name="assets">Output array of path and byte pairs.</param>
+    /// <param name="index">Position to write the first asset.</param>
+    /// <param name="cancellationToken">Cancellation for loading assets.</param>
+    /// <returns>Position after the last resolved asset.</returns>
+    private static int Resolve(
+        List<ExtraAssetSource> sources,
+        (FilePath Path, byte[] Bytes)[] assets,
+        int index,
+        CancellationToken cancellationToken)
     {
         for (var i = 0; i < sources.Count; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var src = sources[i];
             if (src.Kind is ExtraAssetSourceKind.Url)
             {
@@ -87,20 +120,21 @@ public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvi
             }
 
             var bytes = ReadBytes(src);
-            assets.Add((new(ComposeAssetPath(src.OutputName!)), bytes));
+            assets[index] = (new(ComposeAssetPath(src.OutputName!)), bytes);
+            index++;
         }
+
+        return index;
     }
 
     /// <summary>Reads the bytes for one shippable source.</summary>
     /// <param name="source">Source to resolve.</param>
     /// <returns>UTF-8 asset bytes.</returns>
-    /// <exception cref="InvalidOperationException">The source has no shippable content.</exception>
     private static byte[] ReadBytes(ExtraAssetSource source) => source.Kind switch
     {
         ExtraAssetSourceKind.File => File.ReadAllBytes(source.FilePath.Value),
-        ExtraAssetSourceKind.Inline => source.InlineBytes!,
         ExtraAssetSourceKind.Embedded => ReadEmbedded(source),
-        _ => throw new InvalidOperationException($"Source kind {source.Kind} cannot be resolved to bytes.")
+        _ => source.InlineBytes! // Resolve skips external URLs; inline is the only remaining source kind.
     };
 
     /// <summary>Reads an embedded resource into a fresh byte array.</summary>
@@ -133,19 +167,19 @@ public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvi
         writer.Write(source.IsModule ? "\" type=\"module\"></script>"u8 : "\" defer></script>"u8);
     }
 
-    /// <summary>Writes the site-relative or absolute URL for <paramref name="source"/> as UTF-8 bytes — no intermediate string.</summary>
+    /// <summary>Writes the asset URL as escaped UTF-8 for an HTML attribute.</summary>
     /// <param name="source">Asset source.</param>
     /// <param name="writer">UTF-8 sink.</param>
     private static void WriteAssetHref(ExtraAssetSource source, IBufferWriter<byte> writer)
     {
         if (source.Kind is ExtraAssetSourceKind.Url)
         {
-            writer.Write(Encoding.UTF8.GetBytes(source.Url!));
+            HtmlEscape.EscapeText(source.Url.AsSpan(), writer);
             return;
         }
 
         writer.Write(AssetDirectoryUrlPrefixUtf8);
-        writer.Write(Encoding.UTF8.GetBytes(source.OutputName!));
+        HtmlEscape.EscapeText(source.OutputName.AsSpan(), writer);
     }
 
     /// <summary>Composes the asset's site-relative file path (<c>assets/extra/&lt;outputName&gt;</c>) via the project's <see cref="StringCompose"/> helper.</summary>
@@ -158,12 +192,8 @@ public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvi
     /// <returns>UTF-8 head fragment bytes.</returns>
     private byte[] ComposeHead()
     {
-        if (_cssSources.Count is 0 && _jsSources.Count is 0)
-        {
-            return [];
-        }
-
-        ArrayBufferWriter<byte> writer = new();
+        using var rental = PageBuilderPool.Rent((_cssSources.Count + _jsSources.Count) * HeadBytesPerAsset);
+        var writer = rental.Writer;
         for (var i = 0; i < _cssSources.Count; i++)
         {
             WriteCssLink(_cssSources[i], writer);
@@ -175,5 +205,17 @@ public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvi
         }
 
         return [.. writer.WrittenSpan];
+    }
+
+    /// <summary>Assets and document-head content published together after configuration.</summary>
+    /// <param name="assets">Files to copy to the site.</param>
+    /// <param name="head">UTF-8 head content for these assets.</param>
+    private sealed class ResolvedAssets((FilePath Path, byte[] Bytes)[] assets, byte[] head)
+    {
+        /// <summary>Gets the files to copy to the site.</summary>
+        public (FilePath Path, byte[] Bytes)[] Assets { get; } = assets;
+
+        /// <summary>Gets the UTF-8 content for the document head.</summary>
+        public byte[] Head { get; } = head;
     }
 }

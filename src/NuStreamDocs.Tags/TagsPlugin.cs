@@ -5,7 +5,6 @@
 using System.Buffers;
 using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
-using NuStreamDocs.Yaml;
 
 namespace NuStreamDocs.Tags;
 
@@ -106,7 +105,7 @@ public sealed class TagsPlugin : IBuildDiscoverPlugin
             }
 
             var bytes = await path.ReadAllBytesAsync(cancellationToken).ConfigureAwait(false);
-            var tags = TagsFrontmatterReader.Read(bytes);
+            var tags = TagsFrontmatterReader.Read(bytes, out var bodyStart);
             if (tags.Length is 0)
             {
                 continue;
@@ -114,7 +113,7 @@ public sealed class TagsPlugin : IBuildDiscoverPlugin
 
             var relative = (FilePath)Path.GetRelativePath(inputRoot.Value, path.Value);
             var url = Utf8MarkdownUrl.FromRelativePath(relative, useDirectoryUrls);
-            var title = ExtractMarkdownTitle(bytes, url);
+            var title = ExtractMarkdownTitle(bytes.AsSpan(bodyStart), url);
 
             for (var t = 0; t < tags.Length; t++)
             {
@@ -142,11 +141,6 @@ public sealed class TagsPlugin : IBuildDiscoverPlugin
     /// <returns>True for descendants; false otherwise.</returns>
     private static bool IsUnder(in FilePath path, in DirectoryPath directory)
     {
-        if (directory.IsEmpty)
-        {
-            return false;
-        }
-
         var dirSpan = directory.AsSpan();
         var pathSpan = path.AsSpan();
         if (pathSpan.Length <= dirSpan.Length)
@@ -160,22 +154,17 @@ public sealed class TagsPlugin : IBuildDiscoverPlugin
         }
 
         var next = pathSpan[dirSpan.Length];
-        return next == Path.DirectorySeparatorChar || next == Path.AltDirectorySeparatorChar;
+        ReadOnlySpan<char> separators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
+        return separators.Contains(next);
     }
 
     /// <summary>Pulls the first ATX <c>#</c> heading text out of <paramref name="markdownBytes"/> for use as the page title; falls back to <paramref name="fallback"/>.</summary>
-    /// <param name="markdownBytes">UTF-8 markdown source (frontmatter + body).</param>
+    /// <param name="markdownBytes">UTF-8 markdown body without its frontmatter.</param>
     /// <param name="fallback">Default UTF-8 title bytes when no heading is found.</param>
     /// <returns>The page title bytes.</returns>
     private static byte[] ExtractMarkdownTitle(ReadOnlySpan<byte> markdownBytes, byte[] fallback)
     {
-        var bodyStart = 0;
-        if (YamlByteScanner.TryFindFrontmatter(markdownBytes, out _, out var afterFrontmatter))
-        {
-            bodyStart = afterFrontmatter;
-        }
-
-        var cursor = bodyStart;
+        var cursor = 0;
         while (cursor < markdownBytes.Length)
         {
             var lineEnd = Utf8LineSpan.LfLineEnd(markdownBytes, cursor);
@@ -183,8 +172,7 @@ public sealed class TagsPlugin : IBuildDiscoverPlugin
             var trimmed = AsciiByteHelpers.TrimAsciiWhitespace(line);
             if (trimmed is [(byte)'#', (byte)' ', ..])
             {
-                var titleSpan = AsciiByteHelpers.TrimAsciiWhitespace(trimmed[HeadingPrefixLength..]);
-                return titleSpan.IsEmpty ? fallback : titleSpan.ToArray();
+                return AsciiByteHelpers.TrimAsciiWhitespace(trimmed[HeadingPrefixLength..]).ToArray();
             }
 
             cursor = lineEnd;

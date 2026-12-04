@@ -86,7 +86,27 @@ public sealed class MermaidPlugin : IPagePostRenderPlugin, IHeadExtraProvider, I
     void ICustomFenceHandler.Render(ReadOnlySpan<byte> content, IBufferWriter<byte> writer)
     {
         writer.Write("<pre class=\"mermaid\">"u8);
-        writer.Write(content);
+        WriteDiagramText(content, writer);
         writer.Write("</pre>"u8);
+    }
+
+    /// <summary>Writes diagram source as literal element text.</summary>
+    /// <param name="content">Unescaped diagram source.</param>
+    /// <param name="writer">Destination.</param>
+    private static void WriteDiagramText(ReadOnlySpan<byte> content, IBufferWriter<byte> writer)
+    {
+        while (!content.IsEmpty)
+        {
+            var special = content.IndexOfAny((byte)'&', (byte)'<');
+            if (special < 0)
+            {
+                writer.Write(content);
+                return;
+            }
+
+            writer.Write(content[..special]);
+            writer.Write(content[special] is (byte)'&' ? "&amp;"u8 : "&lt;"u8);
+            content = content[(special + 1)..];
+        }
     }
 }

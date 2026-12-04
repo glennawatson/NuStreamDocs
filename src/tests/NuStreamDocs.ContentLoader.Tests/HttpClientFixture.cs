@@ -14,8 +14,15 @@ internal sealed class HttpClientFixture : IDisposable
     /// <param name="status">Status returned by every request.</param>
     /// <param name="body">Body returned by every request.</param>
     internal HttpClientFixture(HttpStatusCode status, string body)
+        : this(_ => (status, body))
     {
-        Handler = new(_ => (status, body));
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="HttpClientFixture"/> class.</summary>
+    /// <param name="respond">Maps a request to its response.</param>
+    internal HttpClientFixture(Func<HttpRequestMessage, (HttpStatusCode Status, string Body)> respond)
+    {
+        Handler = new(respond);
         Client = new(Handler);
     }
 

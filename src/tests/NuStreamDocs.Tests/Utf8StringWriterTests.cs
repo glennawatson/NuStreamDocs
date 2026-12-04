@@ -60,6 +60,25 @@ public class Utf8StringWriterTests
         await Assert.That(sink.WrittenCount).IsEqualTo(0);
     }
 
+    /// <summary>Bulk writes preserve bytes and skip empty runs with either sink shape.</summary>
+    /// <param name="useGenericSink">Whether to hide the contiguous buffer behind a generic writer.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task WriteRunsThroughBothSinkPaths(bool useGenericSink)
+    {
+        const int InitialCapacity = 2;
+        var buffer = new ArrayBufferWriter<byte>(InitialCapacity);
+        IBufferWriter<byte> sink = useGenericSink ? new ForwardingByteWriter(buffer) : buffer;
+        Utf8StringWriter.Write(sink, "before"u8, hasContinuation: true);
+        var capacityAfterPrefix = buffer.Capacity;
+        Utf8StringWriter.Write(sink, [], hasContinuation: true);
+        await Assert.That(buffer.Capacity).IsEqualTo(capacityAfterPrefix);
+        Utf8StringWriter.Write(sink, "-after"u8, hasContinuation: false);
+        await Assert.That(buffer.WrittenSpan.SequenceEqual("before-after"u8)).IsTrue();
+    }
+
     /// <summary>Sequential byte-span writes concatenate without intermediate transcoding.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -70,6 +89,23 @@ public class Utf8StringWriterTests
         Utf8StringWriter.Write(sink, "href=\"#x\""u8);
         Utf8StringWriter.Write(sink, ">"u8);
         await Assert.That(sink.WrittenSpan.SequenceEqual("<a href=\"#x\">"u8)).IsTrue();
+    }
+
+    /// <summary>Leaves a fitting write alone and returns doubling headroom when growth is needed.</summary>
+    /// <param name="size">Requested byte count.</param>
+    /// <param name="expected">Expected size hint.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(0, 0)]
+    [Arguments(64, 64)]
+    [Arguments(500_000, 524_032)]
+    public async Task ContinuationSizeHintDoesNotGrowTheWriter(int size, int expected)
+    {
+        const int InitialCapacity = 256;
+        var sink = new ArrayBufferWriter<byte>(InitialCapacity);
+        var hint = Utf8StringWriter.GetContinuationSizeHint(sink, size);
+        await Assert.That(hint).IsEqualTo(expected);
+        await Assert.That(sink.Capacity).IsEqualTo(InitialCapacity);
     }
 
     /// <summary>WriteByte advances by exactly one byte and writes the literal value.</summary>

@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
-using System.Buffers.Text;
 using NuStreamDocs.Common;
 using NuStreamDocs.Markdown;
 using NuStreamDocs.Markdown.Common;
@@ -16,19 +15,28 @@ internal static class FootnotesRewriter
     /// <summary>Length of the <c>"[^"</c> reference prefix.</summary>
     private const int ReferencePrefixLength = 2;
 
+    /// <summary>Number of definitions a small document can track without renting storage.</summary>
+    private const int InlineDefinitionCapacity = 8;
+
     /// <summary>Rewrites <paramref name="source"/> into <paramref name="writer"/>.</summary>
     /// <param name="source">UTF-8 markdown bytes.</param>
     /// <param name="writer">UTF-8 sink.</param>
     internal static void Rewrite(ReadOnlySpan<byte> source, IBufferWriter<byte> writer)
     {
-        List<Definition> defs = [];
-        CollectAndStripDefs(source, defs, writer);
-        if (defs.Count is 0)
+        Span<Definition> inline = stackalloc Definition[InlineDefinitionCapacity];
+        DefinitionBuffer defs = new(inline);
+        try
         {
-            return;
+            CollectAndStripDefs(source, ref defs, writer);
+            if (defs.Count is not 0)
+            {
+                EmitSection(source, defs.Written, writer);
+            }
         }
-
-        EmitSection(defs, writer);
+        finally
+        {
+            defs.Dispose();
+        }
     }
 
     /// <summary>Walks <paramref name="source"/>, collecting definitions and rewriting references. Code spans pass through verbatim.</summary>
@@ -37,7 +45,7 @@ internal static class FootnotesRewriter
     /// <param name="writer">UTF-8 sink for the body output.</param>
     private static void CollectAndStripDefs(
         ReadOnlySpan<byte> source,
-        List<Definition> defs,
+        scoped ref DefinitionBuffer defs,
         IBufferWriter<byte> writer)
     {
         var i = 0;
@@ -49,13 +57,13 @@ internal static class FootnotesRewriter
                 continue;
             }
 
-            if (TryConsumeDefinition(source, i, defs, out var afterDef))
+            if (TryConsumeDefinition(source, i, ref defs, out var afterDef))
             {
                 i = afterDef;
                 continue;
             }
 
-            if (TryEmitInlineReference(source, i, defs, writer, out var afterRef))
+            if (TryEmitInlineReference(source, i, ref defs, writer, out var afterRef))
             {
                 i = afterRef;
                 continue;
@@ -109,7 +117,7 @@ internal static class FootnotesRewriter
     private static bool TryConsumeDefinition(
         ReadOnlySpan<byte> source,
         int offset,
-        List<Definition> defs,
+        scoped ref DefinitionBuffer defs,
         out int afterDef)
     {
         afterDef = offset;
@@ -126,9 +134,18 @@ internal static class FootnotesRewriter
             return false;
         }
 
-        defs.Add(new(
-            source.Slice(idStart, idLen).ToArray(),
-            [.. source[bodyStart..bodyEnd]]));
+        var idRange = idStart..(idStart + idLen);
+        var body = bodyStart..bodyEnd;
+        var index = IndexOf(source, defs.Written, source[idRange]);
+        if (index < 0)
+        {
+            defs.Add(new(idRange, body, false));
+        }
+        else if (defs[index].Body.Equals(default))
+        {
+            defs[index] = defs[index] with { Body = body };
+        }
+
         afterDef = blockEnd;
         return true;
     }
@@ -143,7 +160,7 @@ internal static class FootnotesRewriter
     private static bool TryEmitInlineReference(
         ReadOnlySpan<byte> source,
         int offset,
-        List<Definition> defs,
+        scoped ref DefinitionBuffer defs,
         IBufferWriter<byte> writer,
         out int afterRef)
     {
@@ -156,7 +173,7 @@ internal static class FootnotesRewriter
             return false;
         }
 
-        EmitReference(source.Slice(refIdStart, refIdLen), defs, writer);
+        EmitReference(source, refIdStart..(refIdStart + refIdLen), ref defs, writer);
         afterRef = refEnd;
         return true;
     }
@@ -280,59 +297,76 @@ internal static class FootnotesRewriter
     }
 
     /// <summary>Emits a superscript link to the matching definition (or a one-based ordinal when the id isn't yet known).</summary>
-    /// <param name="id">UTF-8 id bytes.</param>
+    /// <param name="source">UTF-8 source bytes.</param>
+    /// <param name="idRange">Range of the reference identifier.</param>
     /// <param name="defs">Definition list collected so far.</param>
     /// <param name="writer">UTF-8 sink.</param>
-    private static void EmitReference(ReadOnlySpan<byte> id, List<Definition> defs, IBufferWriter<byte> writer)
+    private static void EmitReference(ReadOnlySpan<byte> source, Range idRange, scoped ref DefinitionBuffer defs, IBufferWriter<byte> writer)
     {
-        var index = IndexOf(defs, id);
+        var id = source[idRange];
+        var index = IndexOf(source, defs.Written, id);
         if (index < 0)
         {
             // Forward reference: keep order by registering a placeholder.
-            defs.Add(new(id.ToArray(), []));
+            defs.Add(new(idRange, default, false));
             index = defs.Count - 1;
         }
 
-        var ordinal = index + 1;
-        writer.Write("<sup id=\"fnref-"u8);
-        writer.Write(id);
-        writer.Write("\"><a href=\"#fn-"u8);
+        writer.Write("<sup"u8);
+        ref var definition = ref defs[index];
+        if (!definition.Referenced)
+        {
+            writer.Write(" id=\"fnref-"u8);
+            writer.Write(id);
+            writer.Write("\""u8);
+            definition = definition with { Referenced = true };
+        }
+
+        writer.Write("><a href=\"#fn-"u8);
         writer.Write(id);
         writer.Write("\">"u8);
-        WriteInt(ordinal, writer);
+        Utf8StringWriter.WriteInt32(writer, index + 1);
         writer.Write("</a></sup>"u8);
     }
 
     /// <summary>Emits the trailing <c>&lt;section class="footnotes"&gt;</c>.</summary>
+    /// <param name="source">UTF-8 source bytes.</param>
     /// <param name="defs">Collected definitions.</param>
     /// <param name="writer">UTF-8 sink.</param>
-    private static void EmitSection(List<Definition> defs, IBufferWriter<byte> writer)
+    private static void EmitSection(ReadOnlySpan<byte> source, ReadOnlySpan<Definition> defs, IBufferWriter<byte> writer)
     {
         writer.Write("\n\n<section class=\"footnotes\">\n<ol>\n"u8);
-        for (var i = 0; i < defs.Count; i++)
+        for (var i = 0; i < defs.Length; i++)
         {
             var def = defs[i];
+            var id = source[def.Id];
             writer.Write("<li id=\"fn-"u8);
-            writer.Write(def.Id);
+            writer.Write(id);
             writer.Write("\">"u8);
-            InlineRenderer.Render(def.Body, writer);
-            writer.Write(" <a href=\"#fnref-"u8);
-            writer.Write(def.Id);
-            writer.Write("\">↩</a></li>\n"u8);
+            InlineRenderer.Render(source[def.Body], writer);
+            if (def.Referenced)
+            {
+                writer.Write(" <a href=\"#fnref-"u8);
+                writer.Write(id);
+                writer.Write("\">↩</a>"u8);
+            }
+
+            writer.Write("</li>\n"u8);
         }
 
         writer.Write("</ol>\n</section>\n"u8);
     }
 
     /// <summary>Linear-search for a definition by id.</summary>
+    /// <param name="source">UTF-8 source bytes.</param>
     /// <param name="defs">Definition list.</param>
     /// <param name="id">Id bytes to find.</param>
     /// <returns>Index, or -1 when absent.</returns>
-    private static int IndexOf(List<Definition> defs, ReadOnlySpan<byte> id)
+    private static int IndexOf(ReadOnlySpan<byte> source, ReadOnlySpan<Definition> defs, ReadOnlySpan<byte> id)
     {
-        for (var i = 0; i < defs.Count; i++)
+        for (var i = 0; i < defs.Length; i++)
         {
-            if (id.SequenceEqual(defs[i].Id))
+            if (id.SequenceEqual(source[defs[i].Id]))
             {
                 return i;
             }
@@ -341,22 +375,59 @@ internal static class FootnotesRewriter
         return -1;
     }
 
-    /// <summary>Writes <paramref name="value"/> as decimal ASCII bytes.</summary>
-    /// <param name="value">Non-negative integer.</param>
-    /// <param name="writer">UTF-8 sink.</param>
-    private static void WriteInt(int value, IBufferWriter<byte> writer)
+    /// <summary>One footnote definition record.</summary>
+    /// <param name="Id">Range of the identifier in the original source.</param>
+    /// <param name="Body">Range of the definition body in the original source.</param>
+    /// <param name="Referenced">Whether a reference has emitted its backlink anchor.</param>
+    private readonly record struct Definition(Range Id, Range Body, bool Referenced);
+
+    /// <summary>Collects footnote definitions in source order.</summary>
+    /// <param name="initial">Storage for small sets of definitions.</param>
+    private ref struct DefinitionBuffer(Span<Definition> initial)
     {
-        Span<byte> buf = stackalloc byte[16];
-        if (!Utf8Formatter.TryFormat(value, buf, out var written))
+        /// <summary>Factor by which a full definition buffer grows.</summary>
+        private const int GrowthFactor = 2;
+
+        /// <summary>Storage for the active definitions.</summary>
+        private Span<Definition> _items = initial;
+
+        /// <summary>Rented storage for all definitions after inline capacity is exceeded.</summary>
+        private Definition[]? _rental;
+
+        /// <summary>Gets the number of collected definitions.</summary>
+        public int Count { readonly get; private set; }
+
+        /// <summary>Gets the definitions in source order.</summary>
+        public readonly ReadOnlySpan<Definition> Written => _items[..Count];
+
+        /// <summary>Gets the definition at the given position.</summary>
+        /// <param name="index">Zero-based definition index.</param>
+        public readonly ref Definition this[int index] => ref _items[index];
+
+        /// <summary>Adds a definition to the end.</summary>
+        /// <param name="definition">Next definition.</param>
+        public void Add(Definition definition)
         {
-            return;
+            if (Count == _items.Length)
+            {
+                var larger = ArrayPool<Definition>.Shared.Rent(checked(Count * GrowthFactor));
+                _items.CopyTo(larger);
+                Dispose();
+                _rental = larger;
+                _items = larger;
+            }
+
+            _items[Count] = definition;
+            Count++;
         }
 
-        writer.Write(buf[..written]);
+        /// <summary>Returns storage held by this buffer.</summary>
+        public readonly void Dispose()
+        {
+            if (_rental is not null)
+            {
+                ArrayPool<Definition>.Shared.Return(_rental);
+            }
+        }
     }
-
-    /// <summary>One footnote definition record.</summary>
-    /// <param name="Id">UTF-8 footnote id bytes (the token between <c>[^</c> and <c>]</c>).</param>
-    /// <param name="Body">UTF-8 definition body bytes.</param>
-    private sealed record Definition(byte[] Id, byte[] Body);
 }

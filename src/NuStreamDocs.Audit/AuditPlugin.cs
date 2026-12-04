@@ -92,7 +92,7 @@ public sealed class AuditPlugin : IBuildConfigurePlugin, IBuildFinalizePlugin
 
         AuditLoggingHelper.LogAuditComplete(_logger, pageCount, diagnostics.Length);
 
-        if (_options.Strict && diagnostics is [_, ..])
+        if (_options.Strict && diagnostics.Length > 0)
         {
             Environment.ExitCode = StrictFailureExitCode;
         }

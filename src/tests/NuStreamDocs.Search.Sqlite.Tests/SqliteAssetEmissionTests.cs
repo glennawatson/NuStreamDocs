@@ -28,4 +28,15 @@ public class SqliteAssetEmissionTests
         await Assert.That(SqliteAssets.PinnedRuntimeVersion).IsNotNull();
         await Assert.That(SqliteAssets.PinnedRuntimeVersion).IsNotEmpty();
     }
+
+    /// <summary>Identifies both the missing resource and available resources when packaging is incomplete.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task MissingResourceIsReported()
+    {
+        const string unknown = "missing.sqlite.asset";
+        var error = await Assert.That(static () => SqliteAssets.ReadEmbeddedResource(unknown)).Throws<InvalidOperationException>();
+        await Assert.That(error!.Message).Contains(unknown);
+        await Assert.That(error.Message).Contains("sql-wasm.wasm");
+    }
 }

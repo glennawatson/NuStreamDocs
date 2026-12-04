@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Text;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Blog.Common;
@@ -12,12 +13,6 @@ public static class BlogPagesFileEmitter
 {
     /// <summary>Initial byte capacity for the rendered <c>.pages</c> file.</summary>
     private const int InitialCapacity = 1024;
-
-    /// <summary>Gets the generated index filename rendered ahead of every post.</summary>
-    private static ReadOnlySpan<byte> IndexEntry => "index.md"u8;
-
-    /// <summary>Gets the <c>nav:</c> key prefix.</summary>
-    private static ReadOnlySpan<byte> NavHeader => "nav:\n"u8;
 
     /// <summary>Gets the YAML list-item prefix (two spaces, dash, space).</summary>
     private static ReadOnlySpan<byte> ListItemPrefix => "  - "u8;
@@ -37,62 +32,21 @@ public static class BlogPagesFileEmitter
     /// <param name="posts">Posts already ordered newest-first by the scanner.</param>
     public static void Write(IBufferWriter<byte> writer, BlogPost[] posts)
     {
-        WriteSpan(writer, NavHeader);
-        WriteListItem(writer, IndexEntry);
+        writer.Write("nav:\n  - index.md\n"u8);
 
         for (var i = 0; i < posts.Length; i++)
         {
-            var fileName = ExtractFileName(posts[i].RelativePath.Value);
-            if (fileName.Length is 0)
+            var path = posts[i].RelativePath.AsSpan();
+            var fileName = path[(path.LastIndexOfAny('/', '\\') + 1)..];
+            if (fileName.IsEmpty)
             {
                 continue;
             }
 
-            WriteListItem(writer, fileName);
+            writer.Write(ListItemPrefix);
+            var target = writer.GetSpan(Encoding.UTF8.GetByteCount(fileName));
+            writer.Advance(Encoding.UTF8.GetBytes(fileName, target));
+            writer.Write("\n"u8);
         }
-    }
-
-    /// <summary>Returns the trailing path segment (filename) of <paramref name="relativePath"/> as ASCII bytes.</summary>
-    /// <param name="relativePath">Forward-or-backslash separated relative path.</param>
-    /// <returns>Filename bytes; empty when the path is empty.</returns>
-    private static byte[] ExtractFileName(string relativePath)
-    {
-        if (string.IsNullOrEmpty(relativePath))
-        {
-            return [];
-        }
-
-        var span = relativePath.AsSpan();
-        var lastSlash = span.LastIndexOfAny('/', '\\');
-        var name = lastSlash < 0 ? span : span[(lastSlash + 1)..];
-        var dst = new byte[name.Length];
-        for (var i = 0; i < name.Length; i++)
-        {
-            dst[i] = (byte)name[i];
-        }
-
-        return dst;
-    }
-
-    /// <summary>Appends one <c>"  - {entry}\n"</c> list item to <paramref name="writer"/>.</summary>
-    /// <param name="writer">Target buffer.</param>
-    /// <param name="entry">Entry filename bytes.</param>
-    private static void WriteListItem(IBufferWriter<byte> writer, ReadOnlySpan<byte> entry)
-    {
-        WriteSpan(writer, ListItemPrefix);
-        WriteSpan(writer, entry);
-        var span = writer.GetSpan(1);
-        span[0] = (byte)'\n';
-        writer.Advance(1);
-    }
-
-    /// <summary>Copies <paramref name="value"/> into <paramref name="writer"/>.</summary>
-    /// <param name="writer">Target buffer.</param>
-    /// <param name="value">Bytes to append.</param>
-    private static void WriteSpan(IBufferWriter<byte> writer, ReadOnlySpan<byte> value)
-    {
-        var span = writer.GetSpan(value.Length);
-        value.CopyTo(span);
-        writer.Advance(value.Length);
     }
 }

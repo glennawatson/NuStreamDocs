@@ -37,6 +37,27 @@ public class MagicLinkShortrefTests
         await Assert.That(Rewrite("thanks @oliverw!", true))
             .IsEqualTo("thanks [@oliverw](https://github.com/oliverw)!");
 
+    /// <summary>Invalid and reserved mention shapes remain literal.</summary>
+    /// <param name="source">Markdown input.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("@")]
+    [Arguments("@-alice")]
+    [Arguments("@team:chat")]
+    [Arguments("@équipe")]
+    [Arguments("#377abc")]
+    public async Task InvalidShortrefsAreNotExpanded(string source) =>
+        await Assert.That(Rewrite(source, true)).IsEqualTo(source);
+
+    /// <summary>Valid names preserve case and leave sentence-ending hyphens outside the link.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task UserNamesAtEndOfInputAndBeforePunctuation()
+    {
+        await Assert.That(Rewrite("@Ada9", true)).IsEqualTo("[@Ada9](https://github.com/Ada9)");
+        await Assert.That(Rewrite("@ada--", true)).IsEqualTo("[@ada](https://github.com/ada)--");
+    }
+
     /// <summary>An <c>@</c> immediately following a word character is left untouched (avoids email rewrites).</summary>
     /// <returns>Async test.</returns>
     [Test]

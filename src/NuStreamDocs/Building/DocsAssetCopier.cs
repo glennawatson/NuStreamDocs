@@ -12,9 +12,6 @@ internal static class DocsAssetCopier
     /// <summary>Markdown extension; pages are emitted by the render pipeline so we skip them here.</summary>
     private const string MarkdownExtension = ".md";
 
-    /// <summary>Nav override file name; consumed by <c>NuStreamDocs.Nav</c>, not user content.</summary>
-    private const string PagesFileName = ".pages";
-
     /// <summary>Walks <paramref name="inputRoot"/> and copies every non-page file to the matching path under <paramref name="outputRoot"/>.</summary>
     /// <param name="inputRoot">Absolute docs input root.</param>
     /// <param name="outputRoot">Absolute site output root.</param>
@@ -31,17 +28,23 @@ internal static class DocsAssetCopier
         }
 
         var copied = 0;
-        var rootLength = inputRoot.Value.Length + (inputRoot.Value.EndsWith(Path.DirectorySeparatorChar) ? 0 : 1);
+        var rootLength = inputRoot.Value.Length + (Path.EndsInDirectorySeparator(inputRoot.Value) ? 0 : 1);
         var sourceFiles = Directory.GetFiles(inputRoot.Value, "*", SearchOption.AllDirectories);
         for (var i = 0; i < sourceFiles.Length; i++)
         {
             var sourcePath = sourceFiles[i];
-            if (!ShouldCopy(sourcePath, rootLength, filter, out var relative))
+            var relative = sourcePath.AsSpan(rootLength);
+            if (IsHiddenPath(relative) || Path.GetExtension(relative).Equals(MarkdownExtension, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            var destPath = Path.Combine(outputRoot.Value, relative.Replace(Path.DirectorySeparatorChar, '/'));
+            if (filter.HasRules && !filter.MatchesEnumeratedPath(relative))
+            {
+                continue;
+            }
+
+            var destPath = Path.Join(outputRoot.Value.AsSpan(), relative);
             _ = Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
 
             // Kernel-level copy (CopyFile / copy_file_range) — same primitive the privacy
@@ -53,53 +56,24 @@ internal static class DocsAssetCopier
         return copied;
     }
 
-    /// <summary>Decides whether <paramref name="sourcePath"/> is eligible for copy and emits the input-relative path on success.</summary>
-    /// <param name="sourcePath">Absolute file path under <paramref name="rootLength"/>.</param>
-    /// <param name="rootLength">Length (including trailing separator) of the docs input root prefix.</param>
-    /// <param name="filter">Path filter.</param>
-    /// <param name="relative">Forward-slash-able relative path on success.</param>
-    /// <returns>True when the file should be copied.</returns>
-    private static bool ShouldCopy(string sourcePath, int rootLength, PathFilter filter, out string relative)
-    {
-        relative = sourcePath[rootLength..];
-        if (IsHiddenPath(relative))
-        {
-            return false;
-        }
-
-        var fileName = Path.GetFileName(sourcePath.AsSpan());
-        if (fileName.Equals(PagesFileName, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var extension = Path.GetExtension(sourcePath.AsSpan());
-        return !extension.Equals(MarkdownExtension, StringComparison.OrdinalIgnoreCase)
-               && (!filter.HasRules || filter.Matches(relative.Replace(Path.DirectorySeparatorChar, '/')));
-    }
-
-    /// <summary>True when any segment of <paramref name="relative"/> begins with <c>.</c> — skips dotfiles and dot-prefixed directories like <c>.git</c> / <c>.cache</c>.</summary>
+    /// <summary>Checks whether any component of the relative path begins with a dot.</summary>
     /// <param name="relative">Input-relative path.</param>
     /// <returns>True for hidden paths.</returns>
-    private static bool IsHiddenPath(string relative)
+    private static bool IsHiddenPath(ReadOnlySpan<char> relative)
     {
-        var span = relative.AsSpan();
-        var segmentStart = 0;
-        for (var i = 0; i < span.Length; i++)
+        if (relative.StartsWith(".", StringComparison.Ordinal))
         {
-            if (span[i] is not ('/' or '\\'))
-            {
-                continue;
-            }
+            return true;
+        }
 
-            if (i > segmentStart && span[segmentStart] is '.')
+        for (var i = 1; i < relative.Length; i++)
+        {
+            if (relative[i] is '.' && relative[i - 1] is '/' or '\\')
             {
                 return true;
             }
-
-            segmentStart = i + 1;
         }
 
-        return segmentStart < span.Length && span[segmentStart] is '.';
+        return false;
     }
 }

@@ -74,9 +74,8 @@ public static class HtmlEmitter
     /// <returns>Trimmed info string bytes; empty when none.</returns>
     public static ReadOnlySpan<byte> ExtractInfoString(ReadOnlySpan<byte> source, in BlockSpan opener)
     {
-        var rest = ExtractFenceInfoLine(source, opener);
-        var space = rest.IndexOf((byte)' ');
-        return space < 0 ? rest : rest[..space];
+        SplitFenceInfo(ExtractFenceInfoLine(source, opener), out var language, out _);
+        return language;
     }
 
     /// <summary>Returns the trailing info-string content (after the language word) for a fenced-code opener — the per-block attribute payload.</summary>
@@ -85,9 +84,19 @@ public static class HtmlEmitter
     /// <returns>Trailing info string bytes; empty when there is only a language word or no info string.</returns>
     public static ReadOnlySpan<byte> ExtractInfoStringTail(ReadOnlySpan<byte> source, in BlockSpan opener)
     {
-        var rest = ExtractFenceInfoLine(source, opener);
-        var space = rest.IndexOf((byte)' ');
-        return space < 0 ? [] : rest[(space + 1)..].TrimStart((byte)' ');
+        SplitFenceInfo(ExtractFenceInfoLine(source, opener), out _, out var metadata);
+        return metadata;
+    }
+
+    /// <summary>Removes any list marker and its surrounding indentation from a source line.</summary>
+    /// <param name="line">UTF-8 line, with or without a list marker.</param>
+    /// <returns>The item text without a trailing line ending.</returns>
+    internal static ReadOnlySpan<byte> StripListMarker(ReadOnlySpan<byte> line)
+    {
+        var i = SkipSpaces(line, 0);
+        i = IsOrderedItemLine(line) ? SkipOrderedMarker(line, i) : SkipMarker(line, i);
+        i = SkipSpaces(line, i);
+        return AsciiByteHelpers.TrimTrailingNewline(line[i..]);
     }
 
     /// <summary>Renders every block in <paramref name="blocks"/>.</summary>
@@ -161,15 +170,13 @@ public static class HtmlEmitter
 
             case BlockKind.FencedCodeContent:
                 {
-                    // Reached only when fences are unbalanced (no opener seen yet); treat as paragraph
-                    // so the content still surfaces in the output.
-                    EmitParagraph(source, blocks, index, tight, writer);
+                    EmitFallbackParagraph(source, block, writer);
                     return index + 1;
                 }
 
             default:
                 {
-                    return EmitDispatch(source, blocks, index, tight, writer) + 1;
+                    return EmitDispatch(source, blocks, index, writer) + 1;
                 }
         }
     }
@@ -183,13 +190,26 @@ public static class HtmlEmitter
         var line = source.Slice(opener.Start, opener.Length);
         line = line[SkipSpaces(line, 0)..];
         var marker = !line.IsEmpty && line[0] == (byte)'~' ? (byte)'~' : (byte)'`';
-        var i = 0;
-        while (i < line.Length && line[i] == marker)
+        var length = AsciiByteHelpers.RunLength(line, 0, marker);
+        return AsciiByteHelpers.TrimHorizontalWhitespace(line[length..]);
+    }
+
+    /// <summary>Separates an opener's language token from its optional metadata.</summary>
+    /// <param name="info">Trimmed info string.</param>
+    /// <param name="language">Language token, or empty if none was provided.</param>
+    /// <param name="metadata">Trailing content without the separating whitespace.</param>
+    private static void SplitFenceInfo(ReadOnlySpan<byte> info, out ReadOnlySpan<byte> language, out ReadOnlySpan<byte> metadata)
+    {
+        var split = info.IndexOfAny((byte)' ', (byte)'\t');
+        if (split < 0)
         {
-            i++;
+            language = info;
+            metadata = [];
+            return;
         }
 
-        return line[i..].TrimStart((byte)' ').TrimEnd((byte)' ');
+        language = info[..split];
+        metadata = info[AsciiByteHelpers.SkipHorizontalWhitespace(info, split + 1)..];
     }
 
     /// <summary>Writes an <c>&lt;hN&gt;</c> element using the block's level.</summary>
@@ -243,15 +263,13 @@ public static class HtmlEmitter
         int openerIndex,
         IBufferWriter<byte> writer)
     {
-        var opener = blocks[openerIndex];
-        var info = ExtractInfoString(source, opener);
-        var infoTail = ExtractInfoStringTail(source, opener);
+        SplitFenceInfo(ExtractFenceInfoLine(source, blocks[openerIndex]), out var info, out var infoTail);
 
         Write("<pre><code"u8, writer);
         if (!info.IsEmpty)
         {
             Write(" class=\"language-"u8, writer);
-            Write(info, writer);
+            HtmlEscape.EscapeAttribute(info, writer);
             Write("\""u8, writer);
         }
 
@@ -311,27 +329,66 @@ public static class HtmlEmitter
         Write("\n"u8, writer);
     }
 
-    /// <summary>Writes a paragraph-wrapped, HTML-escaped block; a tight paragraph is written without the wrapper.</summary>
-    /// <param name="source">Original UTF-8 source buffer.</param>
-    /// <param name="blocks">Block descriptors.</param>
-    /// <param name="index">Index of the paragraph block.</param>
-    /// <param name="tight">True to omit the <c>&lt;p&gt;</c> wrapper.</param>
-    /// <param name="writer">UTF-8 sink.</param>
-    private static void EmitParagraph(
+    /// <summary>Writes consecutive raw HTML lines with normalized line endings.</summary>
+    /// <param name="source">UTF-8 source.</param>
+    /// <param name="blocks">Block descriptors for the source.</param>
+    /// <param name="index">First raw HTML descriptor.</param>
+    /// <param name="writer">In-memory output buffer.</param>
+    /// <returns>Index of the last raw HTML descriptor written.</returns>
+    private static int EmitHtmlBlockLines(
         ReadOnlySpan<byte> source,
-        in ReadOnlySpan<BlockSpan> blocks,
+        ReadOnlySpan<BlockSpan> blocks,
         int index,
-        bool tight,
-        IBufferWriter<byte> writer)
+        ArrayBufferWriter<byte> writer)
     {
-        var block = blocks[index];
-        if (tight)
+        var end = index;
+        var size = 0;
+        do
         {
-            InlineRenderer.Render(source.Slice(block.Start, block.Length), writer);
-            EmitTightBreak(blocks, index + 1, writer);
-            return;
+            size = checked(size + blocks[end].Length + 1);
+            end++;
+        }
+        while (end < blocks.Length && blocks[end].Kind is BlockKind.HtmlBlock or BlockKind.HtmlBlockContent);
+
+        // The destination already holds the whole page. Reserve once to avoid copying
+        // the emitted prefix every time a long run of short lines grows the buffer.
+        var sizeHint = size;
+        if (size > writer.FreeCapacity)
+        {
+            var next = end;
+            while (next < blocks.Length && (uint)blocks[next].Kind <= (uint)BlockKind.Blank)
+            {
+                next++;
+            }
+
+            if (next < blocks.Length)
+            {
+                sizeHint = Utf8StringWriter.GetContinuationSizeHint(writer, size);
+            }
         }
 
+        var remaining = writer.GetSpan(sizeHint);
+        for (var i = index; i < end; i++)
+        {
+            var block = blocks[i];
+            source.Slice(block.Start, block.Length).CopyTo(remaining);
+            remaining[block.Length] = (byte)'\n';
+            remaining = remaining[(block.Length + 1)..];
+        }
+
+        writer.Advance(size);
+        return end - 1;
+    }
+
+    /// <summary>Emits a standalone paragraph for content whose enclosing block is absent.</summary>
+    /// <param name="source">Original UTF-8 source buffer.</param>
+    /// <param name="block">Content block passed without its enclosing descriptor.</param>
+    /// <param name="writer">UTF-8 sink.</param>
+    private static void EmitFallbackParagraph(
+        ReadOnlySpan<byte> source,
+        in BlockSpan block,
+        IBufferWriter<byte> writer)
+    {
         Write("<p>"u8, writer);
         InlineRenderer.Render(source.Slice(block.Start, block.Length), writer);
         Write(ParagraphClose, writer);
@@ -421,21 +478,31 @@ public static class HtmlEmitter
     /// <param name="source">UTF-8 source buffer.</param>
     /// <param name="blocks">Block descriptors.</param>
     /// <param name="i">Current block index.</param>
-    /// <param name="tight">True to emit paragraph text without <c>&lt;p&gt;</c> wrappers.</param>
     /// <param name="writer">UTF-8 sink.</param>
     /// <returns>Index of the last block this call consumed.</returns>
     private static int EmitDispatch(
         ReadOnlySpan<byte> source,
         in ReadOnlySpan<BlockSpan> blocks,
         int i,
-        bool tight,
         IBufferWriter<byte> writer)
     {
         var block = blocks[i];
+
+        // Blank and None are the first two kinds. Neither emits HTML.
+        if ((uint)block.Kind <= (uint)BlockKind.Blank)
+        {
+            return i;
+        }
+
         switch (block.Kind)
         {
             case BlockKind.HtmlBlock or BlockKind.HtmlBlockContent:
                 {
+                    if (writer is ArrayBufferWriter<byte> buffer)
+                    {
+                        return EmitHtmlBlockLines(source, blocks, i, buffer);
+                    }
+
                     EmitHtmlBlockLine(source, block, writer);
                     return i;
                 }
@@ -461,14 +528,9 @@ public static class HtmlEmitter
                     return EmitIndentedCode(source, blocks, i, writer);
                 }
 
-            case BlockKind.Blank or BlockKind.None:
-                {
-                    return i;
-                }
-
             default:
                 {
-                    EmitParagraph(source, blocks, i, tight, writer);
+                    EmitFallbackParagraph(source, block, writer);
                     return i;
                 }
         }
@@ -496,44 +558,27 @@ public static class HtmlEmitter
         var pendingBlanks = 0;
         for (var j = openerIndex; j < blocks.Length; j++)
         {
-            switch (blocks[j].Kind)
+            var kind = blocks[j].Kind;
+            if (kind is BlockKind.Blank)
             {
-                case BlockKind.IndentedCode:
-                    {
-                        while (pendingBlanks > 0)
-                        {
-                            Write("\n"u8, writer);
-                            pendingBlanks--;
-                        }
-
-                        EmitIndentedCodeLine(source, blocks[j], writer);
-                        lastConsumed = j;
-                        continue;
-                    }
-
-                case BlockKind.Blank:
-                    {
-                        pendingBlanks++;
-                        continue;
-                    }
-
-                case BlockKind.None:
-                case BlockKind.AtxHeading:
-                case BlockKind.SetextHeading:
-                case BlockKind.ThematicBreak:
-                case BlockKind.FencedCode:
-                case BlockKind.FencedCodeContent:
-                case BlockKind.BlockQuote:
-                case BlockKind.ListItem:
-                case BlockKind.ListItemContent:
-                case BlockKind.Paragraph:
-                case BlockKind.HtmlBlock:
-                case BlockKind.HtmlBlockContent:
-                    break;
+                pendingBlanks++;
+                continue;
             }
 
-            // Any other block ends the run; trailing blanks are ignored (CommonMark trims trailing blank lines).
-            break;
+            if (kind is not BlockKind.IndentedCode)
+            {
+                // Blank lines at the end of a code block are not part of its content.
+                break;
+            }
+
+            while (pendingBlanks > 0)
+            {
+                Write("\n"u8, writer);
+                pendingBlanks--;
+            }
+
+            EmitIndentedCodeLine(source, blocks[j], writer);
+            lastConsumed = j;
         }
 
         Write("</code></pre>\n"u8, writer);
@@ -558,7 +603,7 @@ public static class HtmlEmitter
     private static ReadOnlySpan<byte> StripIndentPrefix(ReadOnlySpan<byte> line)
     {
         const int IndentColumn = 4;
-        if (!line.IsEmpty && line[0] is (byte)'\t')
+        if (line.StartsWith("\t"u8))
         {
             return line[1..];
         }
@@ -1144,17 +1189,6 @@ public static class HtmlEmitter
         }
 
         return line[i..];
-    }
-
-    /// <summary>Strips a bullet (<c>-</c>, <c>*</c>, <c>+</c>) or ordered (<c>1.</c>, <c>1)</c>) marker and the run of whitespace that follows it from the start of <paramref name="line"/>.</summary>
-    /// <param name="line">UTF-8 list-item line.</param>
-    /// <returns>The post-marker content span, with the trailing newline (if any) stripped.</returns>
-    private static ReadOnlySpan<byte> StripListMarker(ReadOnlySpan<byte> line)
-    {
-        var i = SkipSpaces(line, 0);
-        i = IsOrderedItemLine(line) ? SkipOrderedMarker(line, i) : SkipMarker(line, i);
-        i = SkipSpaces(line, i);
-        return AsciiByteHelpers.TrimTrailingNewline(line[i..]);
     }
 
     /// <summary>Advances <paramref name="index"/> past any run of ASCII spaces / tabs in <paramref name="line"/>.</summary>

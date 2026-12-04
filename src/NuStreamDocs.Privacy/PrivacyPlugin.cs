@@ -125,33 +125,22 @@ public sealed class PrivacyPlugin : IBuildConfigurePlugin, IPagePostRenderPlugin
         var hasLinks = ExternalLinkPolisher.MayHaveExternalLinks(rendered);
         var hasInlineBlocks = _options.GenerateCspManifest && CspHashCollector.MayHaveInlineBlocks(rendered);
 
+        (ConcurrentDictionary<byte[], byte> Styles, ConcurrentDictionary<byte[], byte> Scripts)? csp =
+            hasInlineBlocks ? (_styleHashes, _scriptHashes) : null;
+        if (_options.AuditOnly)
+        {
+            ExternalUrlScanner.Audit(rendered, _filter, _auditedUrls);
+        }
+        else if ((hasUrls || hasLinks) && PrivacyRewriter.TryRewriteInto(rendered, _options, _registry, _filter, context.Output, csp))
+        {
+            return;
+        }
+
         if (hasInlineBlocks)
         {
             CspHashCollector.Collect(rendered, _styleHashes, _scriptHashes);
         }
 
-        if (_options.AuditOnly)
-        {
-            ExternalUrlScanner.Audit(rendered, _filter, _auditedUrls);
-
-            // Audit mode never mutates the HTML — pass the bytes through verbatim.
-            context.Output.Write(rendered);
-            return;
-        }
-
-        if (!hasUrls && !hasLinks)
-        {
-            // Inline-block CSP collection only — no HTML rewrite.
-            context.Output.Write(rendered);
-            return;
-        }
-
-        if (PrivacyRewriter.TryRewriteInto(rendered, _options, _registry, _filter, context.Output))
-        {
-            return;
-        }
-
-        // No pass changed the input — emit the original bytes verbatim.
         context.Output.Write(rendered);
     }
 
@@ -237,8 +226,8 @@ public sealed class PrivacyPlugin : IBuildConfigurePlugin, IPagePostRenderPlugin
     /// <param name="outputRoot">Absolute output root.</param>
     private void WriteManifestIfRequested(in DirectoryPath outputRoot)
     {
-        var pathBytes = _options.AuditManifestPath;
-        if (pathBytes is [])
+        var pathBytes = _options.AuditManifestPath.AsSpan();
+        if (pathBytes.IsEmpty)
         {
             return;
         }
@@ -268,8 +257,8 @@ public sealed class PrivacyPlugin : IBuildConfigurePlugin, IPagePostRenderPlugin
     /// <param name="outputRoot">Absolute output root.</param>
     private void WriteCspManifestIfRequested(in DirectoryPath outputRoot)
     {
-        var pathBytes = _options.CspManifestPath;
-        if (!_options.GenerateCspManifest || pathBytes is [])
+        var pathBytes = _options.CspManifestPath.AsSpan();
+        if (!_options.GenerateCspManifest || pathBytes.IsEmpty)
         {
             return;
         }

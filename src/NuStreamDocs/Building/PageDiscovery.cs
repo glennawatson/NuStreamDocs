@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Runtime.CompilerServices;
+using NuStreamDocs.Common;
 using NuStreamDocs.Yaml;
 
 namespace NuStreamDocs.Building;
@@ -50,7 +51,7 @@ public static class PageDiscovery
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>An async stream of <see cref="PageWorkItem"/>s.</returns>
     private static async IAsyncEnumerable<PageWorkItem> EnumerateCoreAsync(
-        string inputRoot,
+        DirectoryPath inputRoot,
         PathFilter filter,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -58,12 +59,6 @@ public static class PageDiscovery
         {
             yield break;
         }
-
-        // On Linux/macOS the relative path comes back already separated by
-        // '/', so the `.Replace('\\', '/')` allocates a fresh string for
-        // nothing. Branch once at the top so the hot loop stays alloc-free
-        // on Unix and only pays the swap on Windows.
-        var needsSeparatorSwap = Path.DirectorySeparatorChar != '/';
 
         var enumerator = Directory.EnumerateFiles(
             inputRoot,
@@ -74,11 +69,8 @@ public static class PageDiscovery
             while (enumerator.MoveNext())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var path = enumerator.Current;
-                var rawRelative = Path.GetRelativePath(inputRoot, path);
-                var relative = needsSeparatorSwap
-                    ? rawRelative.Replace('\\', '/')
-                    : rawRelative;
+                FilePath path = enumerator.Current;
+                var relative = inputRoot.Relative(path);
 
                 // Hot-path short-circuit: when the builder didn't
                 // configure any globs, skip the matcher entirely.

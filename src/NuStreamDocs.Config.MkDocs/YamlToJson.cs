@@ -22,6 +22,9 @@ public static class YamlToJson
     /// <summary>Initial number of nested YAML containers supported by the rented stack.</summary>
     private const int InitialContainerCapacity = 16;
 
+    /// <summary>Growth factor when a document opens more containers than the stack holds.</summary>
+    private const int StackGrowthFactor = 2;
+
     /// <summary>Tab byte.</summary>
     private const byte Tab = (byte)'\t';
 
@@ -46,6 +49,9 @@ public static class YamlToJson
     /// <summary>Single-quote byte.</summary>
     private const byte SQuote = (byte)'\'';
 
+    /// <summary>Escape byte inside a double-quoted scalar.</summary>
+    private const byte Backslash = (byte)'\\';
+
     /// <summary>Carriage-return byte.</summary>
     private const byte Cr = (byte)'\r';
 
@@ -58,22 +64,22 @@ public static class YamlToJson
     public static void Convert(ReadOnlySpan<byte> yaml, Utf8JsonWriter json)
     {
         var stack = ArrayPool<ContainerFrame>.Shared.Rent(InitialContainerCapacity);
-        var depth = OpenRoot(json, stack);
+        var depth = 0;
 
         try
         {
+            depth = OpenRoot(json, stack);
             var pos = 0;
             while (pos < yaml.Length)
             {
                 ReadLine(yaml, pos, out var contentEnd, out var nextLine);
-                ProcessLine(yaml[pos..contentEnd], json, stack, ref depth);
+                ProcessLine(yaml[pos..contentEnd], json, ref stack, ref depth);
                 pos = nextLine;
             }
         }
         finally
         {
-            CloseRemaining(json, stack, depth);
-            ArrayPool<ContainerFrame>.Shared.Return(stack, true);
+            CloseAndReturnStack(json, stack, depth);
         }
     }
 
@@ -85,22 +91,22 @@ public static class YamlToJson
     public static async Task ConvertAsync(Stream utf8Stream, Utf8JsonWriter json, CancellationToken cancellationToken)
     {
         var stack = ArrayPool<ContainerFrame>.Shared.Rent(InitialContainerCapacity);
-        var depth = OpenRoot(json, stack);
-        using Utf8LineReader reader = new(utf8Stream, true);
+        var depth = 0;
 
         try
         {
+            depth = OpenRoot(json, stack);
+            using Utf8LineReader reader = new(utf8Stream, true);
             var read = await reader.TryReadLineAsync(cancellationToken).ConfigureAwait(false);
             while (read.HasLine)
             {
-                ProcessLine(read.Line.Span, json, stack, ref depth);
+                ProcessLine(read.Line.Span, json, ref stack, ref depth);
                 read = await reader.TryReadLineAsync(cancellationToken).ConfigureAwait(false);
             }
         }
         finally
         {
-            CloseRemaining(json, stack, depth);
-            ArrayPool<ContainerFrame>.Shared.Return(stack, true);
+            CloseAndReturnStack(json, stack, depth);
         }
     }
 
@@ -143,10 +149,10 @@ public static class YamlToJson
     private static void ProcessLine(
         ReadOnlySpan<byte> line,
         Utf8JsonWriter json,
-        ContainerFrame[] stack,
+        ref ContainerFrame[] stack,
         ref int depth)
     {
-        var indent = LeadingIndent(line);
+        var indent = AsciiByteHelpers.SkipHorizontalWhitespace(line, 0);
         var body = line[indent..];
         if (body.IsEmpty || body[0] == Hash)
         {
@@ -157,11 +163,11 @@ public static class YamlToJson
 
         if (body[0] == Hyphen && (body.Length == 1 || body[1] is Sp or Tab))
         {
-            HandleSequenceItem(body, indent, json, stack, ref depth);
+            HandleSequenceItem(body, indent, json, ref stack, ref depth);
             return;
         }
 
-        HandleMappingEntry(body, indent, json, stack, ref depth);
+        HandleMappingEntry(body, indent, json, ref stack, ref depth);
     }
 
     /// <summary>Closes containers whose indent is &gt;= <paramref name="lineIndent"/>.</summary>
@@ -192,10 +198,10 @@ public static class YamlToJson
         ReadOnlySpan<byte> body,
         int indent,
         Utf8JsonWriter json,
-        ContainerFrame[] stack,
+        ref ContainerFrame[] stack,
         ref int depth)
     {
-        EnsureSequenceContainer(json, stack, ref depth, indent);
+        EnsureSequenceContainer(json, ref stack, ref depth, indent);
 
         var rest = body[1..].TrimStart(Sp).TrimStart(Tab);
         if (rest.IsEmpty)
@@ -212,9 +218,9 @@ public static class YamlToJson
 
         // Inline `- key: value` opens a one-key mapping for this item.
         json.WriteStartObject();
-        stack[depth] = new(indent + InlineSequenceMappingIndent, ContainerKind.Mapping);
-        depth++;
-        WriteMappingEntry(json, rest, colon, stack, ref depth, indent + InlineSequenceMappingIndent);
+        var mappingIndent = indent + InlineSequenceMappingIndent;
+        PushFrame(ref stack, ref depth, new(mappingIndent, ContainerKind.Mapping));
+        WriteMappingEntry(json, rest, colon, ref stack, ref depth, mappingIndent);
     }
 
     /// <summary>Ensures the top of the stack is a sequence at <paramref name="indent"/>.</summary>
@@ -224,7 +230,7 @@ public static class YamlToJson
     /// <param name="indent">Indent column of the sequence-item line.</param>
     private static void EnsureSequenceContainer(
         Utf8JsonWriter json,
-        ContainerFrame[] stack,
+        ref ContainerFrame[] stack,
         ref int depth,
         int indent)
     {
@@ -243,8 +249,7 @@ public static class YamlToJson
             default:
                 {
                     json.WriteStartArray();
-                    stack[depth] = new(indent, ContainerKind.Sequence);
-                    depth++;
+                    PushFrame(ref stack, ref depth, new(indent, ContainerKind.Sequence));
                     break;
                 }
         }
@@ -260,7 +265,7 @@ public static class YamlToJson
         ReadOnlySpan<byte> body,
         int indent,
         Utf8JsonWriter json,
-        ContainerFrame[] stack,
+        ref ContainerFrame[] stack,
         ref int depth)
     {
         var colon = FindUnquotedColon(body);
@@ -277,7 +282,7 @@ public static class YamlToJson
             stack[depth - 1] = new(indent, ContainerKind.Mapping);
         }
 
-        WriteMappingEntry(json, body, colon, stack, ref depth, indent);
+        WriteMappingEntry(json, body, colon, ref stack, ref depth, indent);
     }
 
     /// <summary>Writes one mapping property and any container the value opens.</summary>
@@ -291,7 +296,7 @@ public static class YamlToJson
         Utf8JsonWriter json,
         ReadOnlySpan<byte> body,
         int colon,
-        ContainerFrame[] stack,
+        ref ContainerFrame[] stack,
         ref int depth,
         int indent)
     {
@@ -304,24 +309,48 @@ public static class YamlToJson
         {
             // Empty value — defer container creation until the next line
             // tells us whether this is a mapping or a sequence.
-            stack[depth] = new(indent, ContainerKind.Pending);
-            depth++;
+            PushFrame(ref stack, ref depth, new(indent, ContainerKind.Pending));
             return;
         }
 
         WriteScalar(json, rest);
     }
 
-    /// <summary>Closes any frames left on the stack at end of input.</summary>
+    /// <summary>Pushes a container frame, growing the stack when necessary.</summary>
+    /// <param name="stack">Current rented stack.</param>
+    /// <param name="depth">Stack depth.</param>
+    /// <param name="frame">Frame to push.</param>
+    private static void PushFrame(ref ContainerFrame[] stack, ref int depth, in ContainerFrame frame)
+    {
+        if (depth == stack.Length)
+        {
+            var larger = ArrayPool<ContainerFrame>.Shared.Rent(checked(stack.Length * StackGrowthFactor));
+            stack.AsSpan().CopyTo(larger);
+            ArrayPool<ContainerFrame>.Shared.Return(stack, true);
+            stack = larger;
+        }
+
+        stack[depth] = frame;
+        depth++;
+    }
+
+    /// <summary>Closes open frames and returns the stack even if the JSON writer rejects a close.</summary>
     /// <param name="json">JSON sink.</param>
     /// <param name="stack">Container-frame stack.</param>
     /// <param name="depth">Stack depth.</param>
-    private static void CloseRemaining(Utf8JsonWriter json, ContainerFrame[] stack, int depth)
+    private static void CloseAndReturnStack(Utf8JsonWriter json, ContainerFrame[] stack, int depth)
     {
-        while (depth > 0)
+        try
         {
-            depth--;
-            CloseContainer(json, stack[depth]);
+            while (depth > 0)
+            {
+                depth--;
+                CloseContainer(json, stack[depth]);
+            }
+        }
+        finally
+        {
+            ArrayPool<ContainerFrame>.Shared.Return(stack, true);
         }
     }
 
@@ -344,7 +373,7 @@ public static class YamlToJson
                     break;
                 }
 
-            case ContainerKind.Pending:
+            default:
                 {
                     // No child line opened the container — emit an empty
                     // object so the property still has a value.
@@ -401,17 +430,62 @@ public static class YamlToJson
     }
 
     /// <summary>Strips an unquoted trailing <c># comment</c>.</summary>
-    /// <param name="raw">Scalar bytes.</param>
+    /// <param name="raw">Nonempty scalar bytes.</param>
     /// <returns>Bytes with any trailing comment removed.</returns>
     private static ReadOnlySpan<byte> StripTrailingComment(ReadOnlySpan<byte> raw)
     {
-        if (!raw.IsEmpty && raw[0] is DQuote or SQuote)
+        var hash = raw.IndexOf(Hash);
+        if (hash < 0)
         {
             return raw;
         }
 
-        var hash = raw.IndexOf(Hash);
-        return hash < 0 ? raw : raw[..hash].TrimEnd(Sp).TrimEnd(Tab);
+        var quote = raw[0];
+        if (quote is not (DQuote or SQuote))
+        {
+            return raw[..hash].TrimEnd(Sp).TrimEnd(Tab);
+        }
+
+        var close = FindQuotedScalarEnd(raw, quote);
+        if (close < 0)
+        {
+            return raw;
+        }
+
+        var valueEnd = close + 1;
+        var commentStart = AsciiByteHelpers.SkipWhitespace(raw, valueEnd);
+        return commentStart > valueEnd && commentStart < raw.Length && raw[commentStart] is Hash ? raw[..valueEnd] : raw;
+    }
+
+    /// <summary>Finds the end of a quoted YAML value without mistaking its escape sequences for a closing quote.</summary>
+    /// <param name="raw">Value bytes beginning with a quote.</param>
+    /// <param name="quote">Opening quote.</param>
+    /// <returns>Index of the closing quote, or -1.</returns>
+    private static int FindQuotedScalarEnd(ReadOnlySpan<byte> raw, byte quote)
+    {
+        for (var i = 1; i < raw.Length; i++)
+        {
+            if (quote is DQuote && raw[i] is Backslash)
+            {
+                i++;
+                continue;
+            }
+
+            if (raw[i] != quote)
+            {
+                continue;
+            }
+
+            if (quote is SQuote && i + 1 < raw.Length && raw[i + 1] is SQuote)
+            {
+                i++;
+                continue;
+            }
+
+            return i;
+        }
+
+        return -1;
     }
 
     /// <summary>Writes a quoted scalar verbatim if the input is wrapped in matching quotes.</summary>
@@ -447,20 +521,6 @@ public static class YamlToJson
 
         var quote = key[0];
         return quote is DQuote or SQuote && key[^1] == quote ? key[1..^1] : key;
-    }
-
-    /// <summary>Counts the leading-space-or-tab run.</summary>
-    /// <param name="line">UTF-8 line bytes.</param>
-    /// <returns>Indent column count.</returns>
-    private static int LeadingIndent(ReadOnlySpan<byte> line)
-    {
-        var i = 0;
-        while (i < line.Length && line[i] is Sp or Tab)
-        {
-            i++;
-        }
-
-        return i;
     }
 
     /// <summary>Locates the first colon outside a quoted span.</summary>

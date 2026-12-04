@@ -2,7 +2,6 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Buffers;
 using System.Text.Json;
 using NuStreamDocs.Common;
 
@@ -21,15 +20,13 @@ internal static class XrefMapWriter
     /// <summary>Writes the snapshot to <paramref name="outputPath"/>.</summary>
     /// <param name="outputPath">Absolute path to write to.</param>
     /// <param name="baseUrl">Optional base URL embedded as the <c>baseUrl</c> field; empty omits the field.</param>
-    /// <param name="entries">Snapshot from <c>AutorefsRegistry.Snapshot()</c>.</param>
-    internal static void Write(in FilePath outputPath, byte[] baseUrl, (byte[] Id, byte[] Url)[] entries)
+    /// <param name="snapshot">Owned entries to sort in place before writing.</param>
+    internal static void Write(in FilePath outputPath, byte[] baseUrl, (byte[] Id, byte[] Url)[] snapshot)
     {
-        // Copy then sort by UID byte sequence — ordinal UTF-8 byte compare matches
-        // ordinal string compare for valid UTF-8 and gives deterministic build-to-build ordering.
-        (byte[] Id, byte[] Url)[] sorted = [.. entries];
-        Array.Sort(sorted, static (a, b) => a.Id.AsSpan().SequenceCompareTo(b.Id.AsSpan()));
+        Array.Sort(snapshot, static (a, b) => a.Id.AsSpan().SequenceCompareTo(b.Id.AsSpan()));
 
-        var sink = new ArrayBufferWriter<byte>(InitialOutputCapacity);
+        using var rental = PageBuilderPool.Rent(InitialOutputCapacity);
+        var sink = rental.Writer;
         using (Utf8JsonWriter writer = new(sink, new() { Indented = false }))
         {
             writer.WriteStartObject();
@@ -41,9 +38,9 @@ internal static class XrefMapWriter
 
             writer.WritePropertyName("references"u8);
             writer.WriteStartArray();
-            for (var i = 0; i < sorted.Length; i++)
+            for (var i = 0; i < snapshot.Length; i++)
             {
-                var (id, url) = sorted[i];
+                var (id, url) = snapshot[i];
                 writer.WriteStartObject();
                 writer.WriteString("uid"u8, (ReadOnlySpan<byte>)id);
                 writer.WriteString("href"u8, (ReadOnlySpan<byte>)url);

@@ -77,30 +77,18 @@ public static class ElixirLexer
     /// <summary>Matches a <c>:atom</c> literal — colon then identifier body.</summary>
     /// <param name="slice">Slice anchored at the cursor.</param>
     /// <returns>Length matched, or zero.</returns>
-    private static int MatchAtom(ReadOnlySpan<byte> slice)
-    {
-        if (slice.Length < 2 || slice[0] is not (byte)':' || !TokenMatchers.AsciiIdentifierStart.Contains(slice[1]))
-        {
-            return 0;
-        }
-
-        var ident = TokenMatchers.MatchAsciiIdentifier(slice[1..]);
-        return ident is 0 ? 0 : 1 + ident;
-    }
+    private static int MatchAtom(ReadOnlySpan<byte> slice) =>
+        slice.Length < 2 || slice[0] is not (byte)':' || !TokenMatchers.AsciiIdentifierStart.Contains(slice[1])
+            ? 0
+            : 1 + TokenMatchers.MatchAsciiIdentifier(slice[1..]);
 
     /// <summary>Matches a <c>@attribute</c> module-attribute reference.</summary>
     /// <param name="slice">Slice anchored at the cursor.</param>
     /// <returns>Length matched, or zero.</returns>
-    private static int MatchModuleAttribute(ReadOnlySpan<byte> slice)
-    {
-        if (slice.Length < 2 || slice[0] is not (byte)'@' || !TokenMatchers.AsciiIdentifierStart.Contains(slice[1]))
-        {
-            return 0;
-        }
-
-        var ident = TokenMatchers.MatchAsciiIdentifier(slice[1..]);
-        return ident is 0 ? 0 : 1 + ident;
-    }
+    private static int MatchModuleAttribute(ReadOnlySpan<byte> slice) =>
+        slice.Length < 2 || slice[0] is not (byte)'@' || !TokenMatchers.AsciiIdentifierStart.Contains(slice[1])
+            ? 0
+            : 1 + TokenMatchers.MatchAsciiIdentifier(slice[1..]);
 
     /// <summary>Matches a Elixir sigil — <c>~name</c> followed by a delimiter pair (one of <c>/.../</c>, <c>(...)</c>, <c>[...]</c>, <c>{...}</c>, <c>|...|</c>, <c>"..."</c>, <c>'...'</c>).</summary>
     /// <param name="slice">Slice anchored at the cursor.</param>

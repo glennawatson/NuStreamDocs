@@ -14,6 +14,16 @@ public class SuperFencesPluginLifecycleTests
     /// <summary>Initial output capacity.</summary>
     private const int InitialOutputCapacity = 128;
 
+    /// <summary>Fence discovery and rewriting run in the normal priority band.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task UsesNormalLifecyclePriorities()
+    {
+        SuperFencesPlugin plugin = new();
+        await Assert.That(plugin.ConfigurePriority).IsEqualTo(PluginPriority.Normal);
+        await Assert.That(plugin.PostRenderPriority).IsEqualTo(PluginPriority.Normal);
+    }
+
     /// <summary>Without ConfigureAsync the plugin is signalled as no-op via NeedsRewrite.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -46,6 +56,23 @@ public class SuperFencesPluginLifecycleTests
         await plugin.ConfigureAsync(ctx, CancellationToken.None);
 
         await Assert.That(plugin.NeedsRewrite("<p>plain</p>"u8)).IsFalse();
+    }
+
+    /// <summary>A candidate for rewriting without a matching handler retains its original markup.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task PostRenderPreservesFenceWithUnregisteredLanguage()
+    {
+        SuperFencesPlugin plugin = new();
+        BuildConfigureContext context = new("/in", "/out", [plugin, new StubHandler()], new());
+        await plugin.ConfigureAsync(context, CancellationToken.None);
+
+        var html = "<pre><code class=\"language-unregistered\">body</code></pre>"u8;
+        var needsRewrite = plugin.NeedsRewrite(html);
+        var output = RunPostRender(plugin, html);
+        var expected = Encoding.UTF8.GetString(html);
+        await Assert.That(needsRewrite).IsTrue();
+        await Assert.That(Encoding.UTF8.GetString(output)).IsEqualTo(expected);
     }
 
     /// <summary>An empty handler set is a no-op even when fences are present.</summary>

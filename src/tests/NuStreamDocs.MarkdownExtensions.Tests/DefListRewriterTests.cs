@@ -41,6 +41,16 @@ public class DefListRewriterTests
         await Assert.That(output).DoesNotContain("<dl>");
     }
 
+    /// <summary>Definitions need a term, and a blank line ends the current group.</summary>
+    /// <param name="source">Markdown input.</param>
+    /// <param name="expected">Expected output.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(": orphan\n", ": orphan\n")]
+    [Arguments("Term\r\n: def\r\n\r\nanother", "\n<dl>\n<dt>Term</dt>\n<dd>def</dd>\n</dl>\n\n\r\nanother")]
+    public async Task Rewrite_GroupBoundaries_PreservesOutsideText(string source, string expected) =>
+        await Assert.That(Rewrite(source)).IsEqualTo(expected);
+
     /// <summary>Helper that runs the rewriter and returns the string result.</summary>
     /// <param name="source">UTF-8 source markdown.</param>
     /// <returns>Rewritten output.</returns>

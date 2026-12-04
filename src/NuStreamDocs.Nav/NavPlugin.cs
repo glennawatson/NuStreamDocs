@@ -3,9 +3,9 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
-using System.Buffers.Binary;
 using System.IO.Hashing;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Common;
@@ -19,9 +19,6 @@ namespace NuStreamDocs.Nav;
 [System.Diagnostics.DebuggerDisplay("NavPlugin: {Name}")]
 public sealed class NavPlugin : IBuildDiscoverPlugin, IPagePostRenderPlugin, INavNeighboursProvider
 {
-    /// <summary>Initial file stamp capacity.</summary>
-    private const int InitialFileStampCapacity = 256;
-
     /// <summary>Length of the <c>.md</c> extension stripped when computing served URLs.</summary>
     private const int MarkdownExtensionLength = 3;
 
@@ -30,12 +27,6 @@ public sealed class NavPlugin : IBuildDiscoverPlugin, IPagePostRenderPlugin, INa
 
     /// <summary>Sentinel End value for a span that hasn't yet been patched by its enclosing section.</summary>
     private const int UnsetSpanEnd = -1;
-
-    /// <summary>Length of one packed (Int64 ticks + Int64 length) stat tuple in the fingerprint scratch buffer.</summary>
-    private const int StatTupleLength = 16;
-
-    /// <summary>Byte offset of the length field inside the stat tuple.</summary>
-    private const int StatLengthOffset = 8;
 
     /// <summary>PostRender tiebreak ordering nav substitution after the theme shell wrap and TocPlugin.</summary>
     private const int PostRenderTiebreak = 2;
@@ -52,7 +43,7 @@ public sealed class NavPlugin : IBuildDiscoverPlugin, IPagePostRenderPlugin, INa
     /// <summary>The flat render-time nav tree consumed by <see cref="NavRenderer"/>; null until <see cref="DiscoverAsync"/> runs.</summary>
     private NavTree? _tree;
 
-    /// <summary>Stat-based fingerprint of the input tree from the previous build; <c>0</c> when not yet computed.</summary>
+    /// <summary>Fingerprint of source files and synthetic entries used by the previous automatic build.</summary>
     private ulong _lastTreeFingerprint;
 
     /// <summary>True when the configured build emits directory-style served URLs.</summary>
@@ -119,37 +110,31 @@ public sealed class NavPlugin : IBuildDiscoverPlugin, IPagePostRenderPlugin, INa
     /// <inheritdoc/>
     public ValueTask DiscoverAsync(BuildDiscoverContext context, CancellationToken cancellationToken)
     {
-        _ = cancellationToken;
+        cancellationToken.ThrowIfCancellationRequested();
         var useDirectoryUrls = _options.UseDirectoryUrls ?? context.UseDirectoryUrls;
-
-        if (_root is not null && _useDirectoryUrls == useDirectoryUrls && _options.CuratedEntries.Length is 0)
+        var isCurated = _options.CuratedEntries.Length > 0;
+        var syntheticEntries = isCurated ? [] : CollectSyntheticNavEntries(context.Plugins);
+        var fingerprint = isCurated ? 0UL : ComputeTreeFingerprint(context.InputRoot, syntheticEntries, cancellationToken);
+        if (!isCurated && _root is not null && _useDirectoryUrls == useDirectoryUrls && fingerprint == _lastTreeFingerprint)
         {
-            var fingerprint = ComputeTreeFingerprint(context.InputRoot);
-            if (fingerprint == _lastTreeFingerprint)
-            {
-                NavLoggingHelper.LogNavRebuildSkipped(_logger);
-                return ValueTask.CompletedTask;
-            }
-
-            _lastTreeFingerprint = fingerprint;
+            NavLoggingHelper.LogNavRebuildSkipped(_logger);
+            return ValueTask.CompletedTask;
         }
 
-        _useDirectoryUrls = useDirectoryUrls;
-        var syntheticEntries = CollectSyntheticNavEntries(context.Plugins);
-        _root = _options.CuratedEntries.Length > 0
+        var root = isCurated
             ? CuratedNavBuilder.Build(context.InputRoot, _options.CuratedEntries, useDirectoryUrls, _logger)
             : NavTreeBuilder.Build(context.InputRoot, in _options, useDirectoryUrls, syntheticEntries, _logger);
-        _tree = NavTreeFlattener.Flatten(_root);
-        _urlIndex = NavRenderer.BuildUrlIndex(_tree);
+        var tree = NavTreeFlattener.Flatten(root);
+        var urlIndex = NavRenderer.BuildUrlIndex(tree);
+
+        _useDirectoryUrls = useDirectoryUrls;
+        _root = root;
+        _tree = tree;
+        _urlIndex = urlIndex;
         _orderedLeaves = null;
         _leafIndex = null;
         _sectionSpans = null;
-
-        if (_options.CuratedEntries.Length is 0)
-        {
-            _lastTreeFingerprint = ComputeTreeFingerprint(context.InputRoot);
-        }
-
+        _lastTreeFingerprint = fingerprint;
         return ValueTask.CompletedTask;
     }
 
@@ -272,11 +257,8 @@ public sealed class NavPlugin : IBuildDiscoverPlugin, IPagePostRenderPlugin, INa
             return false;
         }
 
-        var nodes = _tree.Nodes;
-        var active = nodes[activeIdx];
-
-        // Top-level leaf with no descendants: nothing the primary sidebar can usefully render.
-        return active is { IsSection: false, ChildCount: 0 } && IsTopLevelChild(nodes, activeIdx);
+        // A top-level leaf has no additional pages to show in the sidebar.
+        return _tree.Nodes[activeIdx] is { IsSection: false, ParentIndex: NavTree.RootIndex };
     }
 
     /// <summary>Gets the typed nav root; for use from the plugin's own assembly + tests.</summary>
@@ -312,63 +294,89 @@ public sealed class NavPlugin : IBuildDiscoverPlugin, IPagePostRenderPlugin, INa
         return combined ?? single ?? [];
     }
 
-    /// <summary>True when <paramref name="candidateIndex"/> sits in the root's direct-child range.</summary>
-    /// <param name="nodes">Flat tree node array.</param>
-    /// <param name="candidateIndex">Candidate node index.</param>
-    /// <returns>True for top-level pages.</returns>
-    private static bool IsTopLevelChild(NavTreeNode[] nodes, int candidateIndex)
-    {
-        var root = nodes[0];
-        return candidateIndex >= root.FirstChildIndex && candidateIndex < root.FirstChildIndex + root.ChildCount;
-    }
-
     /// <summary>Returns true when <paramref name="relativePath"/> is the docs-root <c>index.md</c>.</summary>
     /// <param name="relativePath">Source-relative page path.</param>
     /// <returns>True for the root landing page.</returns>
     private static bool IsRootIndex(in FilePath relativePath) => relativePath.Value is "index.md" or "index.MD" or "INDEX.md" or "INDEX.MD";
 
-    /// <summary>Computes a cheap stat-only fingerprint over every <c>.md</c> and <c>.pages</c> file under <paramref name="inputRoot"/>.</summary>
+    /// <summary>Identifies source snapshots that can reuse their navigation tree.</summary>
     /// <param name="inputRoot">Absolute docs root.</param>
-    /// <returns>xxHash3 over sorted (path|ticks|length) tuples; <c>0</c> when the root is missing.</returns>
-    private static ulong ComputeTreeFingerprint(in DirectoryPath inputRoot)
+    /// <param name="syntheticEntries">Metadata contributed by other discovery plugins.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A fingerprint of the current source files and synthetic entries.</returns>
+    private static ulong ComputeTreeFingerprint(
+        in DirectoryPath inputRoot,
+        IReadOnlyList<SyntheticNavEntry> syntheticEntries,
+        CancellationToken cancellationToken)
     {
-        if (!Directory.Exists(inputRoot))
+        var hasInputDirectory = inputRoot.Exists();
+        if (!hasInputDirectory && syntheticEntries.Count is 0)
         {
             return 0UL;
         }
 
-        List<(string Path, long Ticks, long Length)> entries = [with(InitialFileStampCapacity)];
-        AppendStats(inputRoot, "*.md", entries);
-        AppendStats(inputRoot, ".pages", entries);
-        entries.Sort(static (a, b) => string.CompareOrdinal(a.Path, b.Path));
-
         XxHash3 hash = new();
-        Span<byte> scratch = stackalloc byte[StatTupleLength];
-        for (var i = 0; i < entries.Count; i++)
+        if (hasInputDirectory)
         {
-            hash.Append(Encoding.UTF8.GetBytes(entries[i].Path));
-            BinaryPrimitives.WriteInt64LittleEndian(scratch[..StatLengthOffset], entries[i].Ticks);
-            BinaryPrimitives.WriteInt64LittleEndian(scratch[StatLengthOffset..], entries[i].Length);
-            hash.Append(scratch);
+            AppendFileStats(hash, inputRoot, "*.md", cancellationToken);
+            AppendFileStats(hash, inputRoot, ".pages", cancellationToken);
         }
 
+        AppendSyntheticMetadata(hash, syntheticEntries, cancellationToken);
         return hash.GetCurrentHashAsUInt64();
     }
 
-    /// <summary>Appends one stat tuple per matching file under <paramref name="root"/> to <paramref name="entries"/>.</summary>
+    /// <summary>Adds matching source files to the navigation fingerprint.</summary>
+    /// <param name="hash">Fingerprint accumulator.</param>
     /// <param name="root">Absolute docs root.</param>
-    /// <param name="searchPattern">Glob pattern (e.g. <c>*.md</c>).</param>
-    /// <param name="entries">Accumulator.</param>
-    private static void AppendStats(
+    /// <param name="pattern">Filename pattern.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    private static void AppendFileStats(
+        XxHash3 hash,
         in DirectoryPath root,
-        string searchPattern,
-        List<(string Path, long Ticks, long Length)> entries)
+        GlobPattern pattern,
+        CancellationToken cancellationToken)
     {
-        var files = Directory.GetFiles(root, searchPattern, SearchOption.AllDirectories);
+        var files = Directory.GetFiles(root, pattern.Value, SearchOption.AllDirectories);
+        Array.Sort(files, StringComparer.Ordinal);
+        Span<long> stamp = stackalloc long[3];
         for (var i = 0; i < files.Length; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             FileInfo info = new(files[i]);
-            entries.Add((files[i], info.LastWriteTimeUtc.Ticks, info.Length));
+            var path = files[i].AsSpan();
+            stamp[0] = path.Length;
+            stamp[1] = info.LastWriteTimeUtc.Ticks;
+            stamp[2] = info.Length;
+            hash.Append(MemoryMarshal.AsBytes(stamp));
+            hash.Append(MemoryMarshal.AsBytes(path));
+        }
+    }
+
+    /// <summary>Adds the provider entries to the navigation fingerprint.</summary>
+    /// <param name="hash">Fingerprint accumulator.</param>
+    /// <param name="entries">Provider entries in discovery order.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    private static void AppendSyntheticMetadata(
+        XxHash3 hash,
+        IReadOnlyList<SyntheticNavEntry> entries,
+        CancellationToken cancellationToken)
+    {
+        Span<int> metadata = stackalloc int[5];
+        for (var i = 0; i < entries.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var entry = entries[i];
+            var path = entry.RelativePath.Value.AsSpan();
+            var title = entry.Title.AsSpan();
+            metadata[0] = path.Length;
+            metadata[1] = title.Length;
+            metadata[2] = entry.Hidden ? 1 : 0;
+            metadata[3] = entry.Order.HasValue ? 1 : 0;
+            metadata[4] = entry.Order.GetValueOrDefault();
+            hash.Append(MemoryMarshal.AsBytes(metadata));
+            hash.Append(MemoryMarshal.AsBytes(path));
+            hash.Append(title);
         }
     }
 
@@ -381,16 +389,6 @@ public sealed class NavPlugin : IBuildDiscoverPlugin, IPagePostRenderPlugin, INa
         List<NavNode> leaves = [];
         List<(int Start, int End)> spans = [];
         Linearize(root, leaves, spans, 0);
-
-        // Any leaf that bubbled all the way up to the root section is still
-        // sentinel-marked; bind it to the root's full span.
-        for (var i = 0; i < spans.Count; i++)
-        {
-            if (spans[i].End == UnsetSpanEnd)
-            {
-                spans[i] = (spans[i].Start, leaves.Count);
-            }
-        }
 
         NavNode[] ordered = [.. leaves];
         Dictionary<byte[], int> index = [with(leaves.Count, ByteArrayComparer.Instance)];

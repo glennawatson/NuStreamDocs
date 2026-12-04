@@ -22,6 +22,17 @@ public class MaterialIconsPluginTests
         await Assert.That(html).Contains("preconnect");
     }
 
+    /// <summary>An unrecognized style still loads the default outlined symbol font.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task UnrecognizedStyleFallsBackToOutlined()
+    {
+        const MaterialIconStyle Unrecognized = (MaterialIconStyle)(-1);
+        var html = WriteHeadExtras(new MaterialIconsPlugin(MaterialIconsOptions.Default with { Style = Unrecognized }));
+
+        await Assert.That(html).Contains("Material+Symbols+Outlined");
+    }
+
     /// <summary>Classic icons should emit the icon endpoint URL.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

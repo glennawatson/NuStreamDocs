@@ -160,11 +160,6 @@ public static class LuaLexer
     /// <returns>Length matched on success, or zero on miss / unterminated input.</returns>
     private static int MatchLongStringBody(ReadOnlySpan<byte> slice)
     {
-        if (slice is [] || slice[0] is not (byte)'[')
-        {
-            return 0;
-        }
-
         var pos = 1;
         while (pos < slice.Length && slice[pos] is (byte)'=')
         {

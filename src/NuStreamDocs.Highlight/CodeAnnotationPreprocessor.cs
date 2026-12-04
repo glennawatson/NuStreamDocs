@@ -32,92 +32,91 @@ internal static class CodeAnnotationPreprocessor
     internal static bool MayContainAnnotations(ReadOnlySpan<byte> source) =>
         source.IndexOf("[!code "u8) >= 0 || source.IndexOf(")!"u8) >= 0;
 
-    /// <summary>Extracts per-line annotations and builds a marker-stripped copy of <paramref name="body"/> (caller strips any trailing fence newline beforehand).</summary>
+    /// <summary>Extracts per-line annotations and writes the code without annotation markers.</summary>
     /// <param name="body">Unescaped UTF-8 code bytes without a trailing fence newline.</param>
-    /// <param name="cleanBody">Code bytes with trailing annotation comments stripped.</param>
+    /// <param name="cleanBody">Destination for stripped code, or null when there are no annotation candidates.</param>
     /// <param name="annotations">One entry per logical line in <paramref name="cleanBody"/>.</param>
     /// <param name="hasFocus"><c>true</c> when at least one line carries <see cref="LineAnnotationKind.Focused"/>.</param>
     /// <param name="hasCallouts"><c>true</c> when at least one line carries a positive callout number.</param>
     /// <returns><c>true</c> when at least one annotation was stripped; <c>false</c> when all markers were false positives.</returns>
     internal static bool TryExtract(
-        ReadOnlySpan<byte> body,
-        out byte[] cleanBody,
-        out LineAnnotation[] annotations,
+        scoped ReadOnlySpan<byte> body,
+        ArrayBufferWriter<byte>? cleanBody,
+        scoped ref LineAnnotationBuffer annotations,
         out bool hasFocus,
         out bool hasCallouts)
     {
-        var writer = new ArrayBufferWriter<byte>(body.Length);
-        List<LineAnnotation> lineList = [];
         hasFocus = false;
         hasCallouts = false;
-        var anyMatched = ScanLines(body, writer, lineList, ref hasFocus, ref hasCallouts);
+        if (cleanBody is null || body.IsEmpty)
+        {
+            return false;
+        }
 
-        cleanBody = anyMatched ? writer.WrittenSpan.ToArray() : [];
-        annotations = anyMatched ? [.. lineList] : [];
-        return anyMatched;
+        return ScanLines(body, cleanBody, ref annotations, ref hasFocus, ref hasCallouts);
     }
 
     /// <summary>Walks every <c>\n</c>-separated line in <paramref name="body"/>, stripping trailing annotations into <paramref name="writer"/>.</summary>
     /// <param name="body">Body without final trailing newline.</param>
     /// <param name="writer">Destination buffer.</param>
-    /// <param name="lineList">Destination annotation list.</param>
+    /// <param name="annotations">Destination for annotation metadata indexed by line.</param>
     /// <param name="hasFocus">Set to <c>true</c> when a focus line is seen.</param>
     /// <param name="hasCallouts">Set to <c>true</c> when a callout line is seen.</param>
-    /// <returns><c>true</c> when at least one line had a recognized annotation.</returns>
+    /// <returns>True when at least one directive was found.</returns>
     private static bool ScanLines(
-        ReadOnlySpan<byte> body,
+        scoped ReadOnlySpan<byte> body,
         ArrayBufferWriter<byte> writer,
-        List<LineAnnotation> lineList,
+        scoped ref LineAnnotationBuffer annotations,
         ref bool hasFocus,
         ref bool hasCallouts)
     {
-        var anyMatched = false;
         var remaining = body;
-        var first = true;
-        while (true)
+        var lineCount = body.Count((byte)'\n') + 1;
+        for (var index = 0; index < lineCount; index++)
         {
-            if (!first)
+            if (index > 0)
             {
                 WriteByte(writer, (byte)'\n');
             }
 
-            first = false;
-            var line = ReadNextLine(ref remaining, out var hasMore);
+            var line = ReadNextLine(ref remaining);
             var annotation = AppendCleanedLine(writer, line);
-            RecordFlags(annotation, ref anyMatched, ref hasFocus, ref hasCallouts);
-            lineList.Add(annotation);
-
-            if (!hasMore)
+            if (annotation == default)
             {
-                return anyMatched;
+                continue;
             }
+
+            var lines = annotations.Begin(index, lineCount - index);
+            lines[0] = annotation;
+            hasFocus = annotation.Kind == LineAnnotationKind.Focused;
+            hasCallouts = annotation.CalloutNumber > 0;
+            ScanTail(remaining, writer, lines[1..], ref hasFocus, ref hasCallouts);
+            return true;
         }
+
+        return false;
     }
 
-    /// <summary>Updates aggregate flags from <paramref name="annotation"/>.</summary>
-    /// <param name="annotation">Parsed line annotation.</param>
-    /// <param name="anyMatched">Set when any annotation is active.</param>
-    /// <param name="hasFocus">Set when focus directive is active.</param>
-    /// <param name="hasCallouts">Set when callout number is positive.</param>
-    private static void RecordFlags(
-        in LineAnnotation annotation,
-        ref bool anyMatched,
+    /// <summary>Writes the lines that follow the first directive and records their metadata.</summary>
+    /// <param name="remaining">Unconsumed code after the first directive's line.</param>
+    /// <param name="writer">Destination for stripped code.</param>
+    /// <param name="lines">Destination for each remaining line's metadata.</param>
+    /// <param name="hasFocus">Set when a focus directive is found.</param>
+    /// <param name="hasCallouts">Set when a numbered callout is found.</param>
+    private static void ScanTail(
+        ReadOnlySpan<byte> remaining,
+        ArrayBufferWriter<byte> writer,
+        Span<LineAnnotation> lines,
         ref bool hasFocus,
         ref bool hasCallouts)
     {
-        if (annotation.Kind != LineAnnotationKind.None || annotation.CalloutNumber > 0)
+        for (var i = 0; i < lines.Length; i++)
         {
-            anyMatched = true;
-        }
-
-        if (annotation.Kind == LineAnnotationKind.Focused)
-        {
-            hasFocus = true;
-        }
-
-        if (annotation.CalloutNumber > 0)
-        {
-            hasCallouts = true;
+            WriteByte(writer, (byte)'\n');
+            var annotation = AppendCleanedLine(writer, ReadNextLine(ref remaining));
+            lines[i] = annotation;
+            hasFocus |= annotation.Kind == LineAnnotationKind.Focused;
+            hasCallouts |= annotation.CalloutNumber > 0;
         }
     }
 
@@ -238,22 +237,19 @@ internal static class CodeAnnotationPreprocessor
 
     /// <summary>Slices the next <c>\n</c>-delimited line from <paramref name="remaining"/>.</summary>
     /// <param name="remaining">Remaining buffer.</param>
-    /// <param name="hasMore"><c>true</c> when a <c>\n</c> was consumed and another line follows.</param>
     /// <returns>Current line slice.</returns>
-    private static ReadOnlySpan<byte> ReadNextLine(ref ReadOnlySpan<byte> remaining, out bool hasMore)
+    private static ReadOnlySpan<byte> ReadNextLine(ref ReadOnlySpan<byte> remaining)
     {
         var nl = remaining.IndexOf((byte)'\n');
         if (nl < 0)
         {
             var last = remaining;
             remaining = default;
-            hasMore = false;
             return last;
         }
 
         var slice = remaining[..nl];
         remaining = remaining[(nl + 1)..];
-        hasMore = true;
         return slice;
     }
 

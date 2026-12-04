@@ -17,7 +17,7 @@ internal sealed class ByteArrayKeyComparer : IEqualityComparer<byte[]>,
     public bool Equals(byte[]? x, byte[]? y) => x is null ? y is null : y is not null && x.AsSpan().SequenceEqual(y);
 
     /// <inheritdoc/>
-    public bool Equals(ReadOnlySpan<byte> alternate, byte[] other) =>
+    public bool Equals(ReadOnlySpan<byte> alternate, byte[]? other) =>
         other is not null && alternate.SequenceEqual(other);
 
     /// <inheritdoc/>

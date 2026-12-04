@@ -4,6 +4,7 @@
 
 using System.Runtime.CompilerServices;
 using System.Text;
+using CsCheck;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace NuStreamDocs.Search.Pagefind.Tests;
@@ -56,6 +57,54 @@ public class PagefindIgnoreInjectorTests
         await Assert.That(output).IsSameReferenceAs(input);
     }
 
+    /// <summary>An attribute name in a string is not a marker, and uppercase body tags are recognized.</summary>
+    /// <param name="source">HTML body with a non-marker attribute.</param>
+    /// <param name="expected">Expected opening tag with the marker added.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("<body title=\"data-pagefind-ignore\">", "<body data-pagefind-ignore title=\"data-pagefind-ignore\">")]
+    [Arguments("<BODY class='page'>", "<BODY data-pagefind-ignore class='page'>")]
+    [Arguments("<body title='left > right' data-pagefind-ignore>", "<body title='left > right' data-pagefind-ignore>")]
+    [Arguments("<body title=data-pagefind-ignore class=page>", "<body data-pagefind-ignore title=data-pagefind-ignore class=page>")]
+    [Arguments("<body hidden>", "<body data-pagefind-ignore hidden>")]
+    [Arguments("<body hidden class=page>", "<body data-pagefind-ignore hidden class=page>")]
+    [Arguments("<body title=a' class='>", "<body data-pagefind-ignore title=a' class='>")]
+    [Arguments("<body DATA-PAGEFIND-IGNORE>", "<body DATA-PAGEFIND-IGNORE>")]
+    [Arguments("<!-- <body> --> <body>", "<!-- <body> --> <body data-pagefind-ignore>")]
+    [Arguments("<script>const example = '<body>';</script><body>", "<script>const example = '<body>';</script><body data-pagefind-ignore>")]
+    [Arguments("<title>literal <body></title><body>", "<title>literal <body></title><body data-pagefind-ignore>")]
+    public async Task BodyTagRespectsAttributeNamesAndQuotes(string source, string expected)
+    {
+        var input = Encoding.UTF8.GetBytes(source);
+
+        var changed = PagefindIgnoreInjector.TryInject(input, out var output);
+
+        await Assert.That(changed).IsEqualTo(source != expected);
+        await Assert.That(Encoding.UTF8.GetString(output)).IsEqualTo(expected);
+    }
+
+    /// <summary>Generated attribute values leave exactly one marker at the configured body tag.</summary>
+    /// <param name="cancellationToken">Cancellation for generating HTML fixtures.</param>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void InjectedBodyMatchesTheAttributeModel(CancellationToken cancellationToken) =>
+        Gen.Select(Gen.Int[0, 10_000], Gen.Bool, Gen.Bool, Gen.Bool).Sample(
+            sample =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (page, doubleQuote, hasMarker, includeAngleBracket) = sample;
+                var quote = doubleQuote ? '"' : '\'';
+                var tail = $" title={quote}Page {page} {(includeAngleBracket ? '>' : '-')} {IgnoreAttribute}{quote}>";
+                var expected = Encoding.UTF8.GetBytes($"<body {IgnoreAttribute}{tail}");
+                var input = hasMarker ? expected : Encoding.UTF8.GetBytes($"<body{tail}");
+
+                return PagefindIgnoreInjector.TryInject(input, out var output) != hasMarker
+                    && output.AsSpan().SequenceEqual(expected)
+                    && !PagefindIgnoreInjector.TryInject(output, out var repeat)
+                    && ReferenceEquals(repeat, output);
+            },
+            iter: 256);
+
     /// <summary><c>TryInject</c> is a no-op on input without a body tag.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -65,6 +114,38 @@ public class PagefindIgnoreInjectorTests
         var changed = PagefindIgnoreInjector.TryInject(input, out var output);
         await Assert.That(changed).IsFalse();
         await Assert.That(output).IsSameReferenceAs(input);
+    }
+
+    /// <summary>Incomplete opening tags are preserved byte for byte.</summary>
+    /// <param name="html">Unfinished body tag.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("<html><body")]
+    [Arguments("<html><body class=\"page\"")]
+    [Arguments("<html><bodyguard>")]
+    [Arguments("<html>no body tag follows")]
+    public async Task TryInject_IncompleteOpeningTag_PreservesInput(string html)
+    {
+        var input = Encoding.UTF8.GetBytes(html);
+
+        await Assert.That(PagefindIgnoreInjector.TryInject(input, out var output)).IsFalse();
+        await Assert.That(output).IsSameReferenceAs(input);
+    }
+
+    /// <summary>Only a recognized tag delimiter ends the body name.</summary>
+    /// <param name="delimiter">Separator between the tag name and its tail.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("\t")]
+    [Arguments("\n")]
+    [Arguments("\r")]
+    [Arguments("/")]
+    public async Task TryInject_BodyWithDelimiter_PreservesDelimiter(string delimiter)
+    {
+        var input = Encoding.UTF8.GetBytes($"<bodyguard><body{delimiter}>");
+
+        await Assert.That(PagefindIgnoreInjector.TryInject(input, out var output)).IsTrue();
+        await Assert.That(Encoding.UTF8.GetString(output)).IsEqualTo($"<bodyguard><body {IgnoreAttribute}{delimiter}>");
     }
 
     /// <summary><c>TryInject</c> ignores <c>&lt;body</c>-prefixed text that is not the body tag.</summary>
@@ -90,6 +171,40 @@ public class PagefindIgnoreInjectorTests
         await Assert.That(PagefindIgnoreInjector.MatchesPrefix("changelog/v1.html", prefixes)).IsTrue();
         await Assert.That(PagefindIgnoreInjector.MatchesPrefix("documentation/intro.html", prefixes)).IsFalse();
         await Assert.That(PagefindIgnoreInjector.MatchesPrefix("api/index.html", [])).IsFalse();
+        await Assert.That(PagefindIgnoreInjector.MatchesPrefix("api/index.html", null!)).IsFalse();
+    }
+
+    /// <summary>Generated paths match the normalized UTF-8 prefix model, including partial-byte prefixes and long paths.</summary>
+    /// <param name="cancellationToken">Cancellation for generating paths.</param>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void PathMatchesTheNormalizedUtf8Model(CancellationToken cancellationToken) =>
+        Gen.Select(Gen.Int[0, 850], Gen.Int[0, 20], Gen.Bool, Gen.Bool).Sample(
+            sample =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (length, cut, usesBackslashes, shouldMatch) = sample;
+                var separator = usesBackslashes ? '\\' : '/';
+                var path = $"api{separator}😀{separator}{new string('é', length)}.html";
+                var normalized = Encoding.UTF8.GetBytes(path.Replace('\\', '/'));
+                var prefix = shouldMatch ? normalized[..Math.Min(cut, normalized.Length)] : [.. "docs/"u8];
+
+                return PagefindIgnoreInjector.MatchesPrefix(path, [[.. "notes/"u8], prefix]) == shouldMatch;
+            },
+            iter: 256);
+
+    /// <summary>A root path with or without its final separator yields the same child offset.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task NormalizedRootLength_OptionalTrailingSeparator_UsesSameOffset()
+    {
+        using TempDir directory = new();
+        var rootWithSeparator = directory.Root + Path.DirectorySeparatorChar;
+        var rootLength = PagefindIgnoreInjector.NormalizedRootLength(directory.Root);
+
+        await Assert.That(rootLength).IsEqualTo(rootWithSeparator.Length);
+        await Assert.That(PagefindIgnoreInjector.NormalizedRootLength(rootWithSeparator)).IsEqualTo(rootLength);
+        await Assert.That(PagefindIgnoreInjector.RelativePathMatches(directory.Root, rootLength, [[.. "api/"u8]])).IsFalse();
     }
 
     /// <summary><c>InjectAsync</c> rewrites only the files under a matching prefix and returns the count.</summary>

@@ -22,7 +22,12 @@ public class SmartSymbolsPluginTests
     {
         ArrayBufferWriter<byte> sink = new(InitialOutputCapacity);
         PagePreRenderContext ctx = new("p.md", "(c) acme"u8, sink);
-        new SmartSymbolsPlugin().PreRender(in ctx);
+        var plugin = new SmartSymbolsPlugin();
+        var needsRewrite = plugin.NeedsRewrite(ctx.Source);
+        plugin.PreRender(in ctx);
+
+        await Assert.That(plugin.PreRenderPriority).IsEqualTo(PluginPriority.Normal);
+        await Assert.That(needsRewrite).IsTrue();
         await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).IsEqualTo("© acme");
     }
 

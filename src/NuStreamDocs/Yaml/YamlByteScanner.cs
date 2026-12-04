@@ -16,6 +16,9 @@ namespace NuStreamDocs.Yaml;
 /// </summary>
 public static class YamlByteScanner
 {
+    /// <summary>Maximum number of bytes inspected by disk-backed title and order lookups.</summary>
+    internal const int FrontmatterPeekBytes = 1024;
+
     /// <summary>Whitespace bytes recognized inline (space + tab + carriage return).</summary>
     private static readonly SearchValues<byte> InlineWhitespace = SearchValues.Create(" \t\r"u8);
 
@@ -35,18 +38,19 @@ public static class YamlByteScanner
     {
         closerStart = 0;
         bodyStart = 0;
-        if (!source.StartsWith(FrontmatterDelimiter))
+        var opener = Utf8Bom.LengthOf(source);
+        if (!source[opener..].StartsWith(FrontmatterDelimiter))
         {
             return false;
         }
 
-        var afterFirst = FrontmatterDelimiter.Length;
+        var afterFirst = opener + FrontmatterDelimiter.Length;
         if (afterFirst >= source.Length || source[afterFirst] is not (byte)'\n' and not (byte)'\r')
         {
             return false;
         }
 
-        var cursor = Utf8LineSpan.LfLineEnd(source, 0);
+        var cursor = Utf8LineSpan.LfLineEnd(source, afterFirst);
         while (cursor < source.Length)
         {
             var nextLineEnd = Utf8LineSpan.LfLineEnd(source, cursor);
@@ -116,7 +120,7 @@ public static class YamlByteScanner
             return false;
         }
 
-        if (line.StartsWith("---"u8) || line.StartsWith("..."u8))
+        if (line.StartsWith("..."u8))
         {
             return false;
         }
@@ -155,13 +159,7 @@ public static class YamlByteScanner
         while (cursor < source.Length)
         {
             var lineEnd = Utf8LineSpan.LfLineEnd(source, cursor);
-            var line = source[cursor..lineEnd];
-            if (line.IsEmpty)
-            {
-                break;
-            }
-
-            var first = line[0];
+            var first = source[cursor];
             if (first is (byte)' ' or (byte)'\t' or (byte)'-' or (byte)'#' or (byte)'\r' or (byte)'\n')
             {
                 cursor = lineEnd;
@@ -172,5 +170,27 @@ public static class YamlByteScanner
         }
 
         return cursor;
+    }
+
+    /// <summary>Reads the beginning of a page without allocating a source array.</summary>
+    /// <param name="path">Absolute source path.</param>
+    /// <param name="buffer">Destination that bounds the number of bytes read.</param>
+    /// <returns>Observed byte count, or zero when the page is unreadable or empty.</returns>
+    internal static int ReadFrontmatterHead(in FilePath path, Span<byte> buffer)
+    {
+        try
+        {
+            using var handle = File.OpenHandle(path);
+            var bytesToRead = (int)Math.Min(buffer.Length, RandomAccess.GetLength(handle));
+            return bytesToRead > 0 ? RandomAccess.Read(handle, buffer[..bytesToRead], 0) : 0;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return 0;
+        }
+        catch (IOException)
+        {
+            return 0;
+        }
     }
 }

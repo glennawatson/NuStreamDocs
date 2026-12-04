@@ -78,6 +78,19 @@ public class Phase2BatchFiveLexerTests
         await Assert.That(html.Contains("<span class=\"c1\"># line</span>", StringComparison.Ordinal)).IsTrue();
     }
 
+    /// <summary>A CMake bracket comment closes only at a delimiter with the same equals-sign count.</summary>
+    /// <param name="source">Comment at the start of the source.</param>
+    /// <param name="tokenClass">Expected first-token classification.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("#[=[first ]x ]==] second ]=]", TokenClass.CommentMulti)]
+    [Arguments("#[==[body ]=] ]==]", TokenClass.CommentMulti)]
+    [Arguments("#[===", TokenClass.CommentSingle)]
+    [Arguments("#[=x", TokenClass.CommentSingle)]
+    [Arguments("#[=[body ]=", TokenClass.CommentSingle)]
+    public async Task CMakeBracketCommentsRequireMatchingDelimiters(string source, TokenClass tokenClass) =>
+        await Assert.That(CMakeLexer.Instance.FirstToken(source)).IsEqualTo((source, tokenClass));
+
     /// <summary>CMake commands are case-insensitive — uppercase forms classify identically.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

@@ -48,6 +48,9 @@ public class PluginTimingTableTests
     /// <summary>Gets the plugin name used by the test cases.</summary>
     private static ReadOnlySpan<byte> PluginName => "plugin-a"u8;
 
+    /// <summary>Gets another plugin name whose bytes differ from the primary fixture name.</summary>
+    private static ReadOnlySpan<byte> SecondaryPluginName => "plugin-b"u8;
+
     /// <summary>An empty table snapshot returns an empty array.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -71,8 +74,8 @@ public class PluginTimingTableTests
 
         var rows = table.Snapshot();
         await Assert.That(rows.Length).IsEqualTo(1);
-        await Assert.That(rows[0].Name.SequenceEqual(PluginName)).IsTrue();
-        await Assert.That(rows[0].Seconds).IsGreaterThan(MinimumMeasuredSeconds);
+        await Assert.That(rows[0].Key.SequenceEqual(PluginName)).IsTrue();
+        await Assert.That(Stopwatch.GetElapsedTime(0, rows[0].Value).TotalSeconds).IsGreaterThan(MinimumMeasuredSeconds);
     }
 
     /// <summary>Multiple <c>Measure</c> scopes for the same plugin add to the same bucket.</summary>
@@ -91,7 +94,7 @@ public class PluginTimingTableTests
 
         var rows = table.Snapshot();
         await Assert.That(rows.Length).IsEqualTo(1);
-        await Assert.That(rows[0].Seconds).IsGreaterThan(MinimumAccumulatedSeconds);
+        await Assert.That(Stopwatch.GetElapsedTime(0, rows[0].Value).TotalSeconds).IsGreaterThan(MinimumAccumulatedSeconds);
     }
 
     /// <summary><c>MeasureStable</c> scopes accumulate into the same bucket as <c>Measure</c> scopes for the same plugin.</summary>
@@ -113,8 +116,8 @@ public class PluginTimingTableTests
 
         var rows = table.Snapshot();
         await Assert.That(rows.Length).IsEqualTo(1);
-        await Assert.That(rows[0].Name.SequenceEqual(PluginName)).IsTrue();
-        await Assert.That(rows[0].Seconds).IsGreaterThan(MinimumMeasuredSeconds);
+        await Assert.That(rows[0].Key.SequenceEqual(PluginName)).IsTrue();
+        await Assert.That(Stopwatch.GetElapsedTime(0, rows[0].Value).TotalSeconds).IsGreaterThan(MinimumMeasuredSeconds);
     }
 
     /// <summary><c>MeasureStable</c> rejects an empty plugin name.</summary>
@@ -125,6 +128,26 @@ public class PluginTimingTableTests
         PluginTimingTable table = new();
         var ex = Assert.Throws<ArgumentException>(() => table.MeasureStable([]));
         await Assert.That(ex).IsNotNull();
+    }
+
+    /// <summary>Repeated build hooks reuse the recorded name without borrowing mutable plugin storage.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task MeasureHookReusesRecordedName()
+    {
+        PluginTimingTable table = new();
+        var name = PluginName.ToArray();
+        var first = table.MeasureHook(name);
+        name.AsSpan().Clear();
+        first.Dispose();
+
+        using var repeat = table.MeasureHook(PluginName);
+        using var publicScope = table.Measure(PluginName);
+        var recorded = table.Snapshot();
+        await Assert.That(recorded.Length).IsEqualTo(1);
+        await Assert.That(recorded[0].Key.AsSpan().SequenceEqual(PluginName)).IsTrue();
+        await Assert.That(ReferenceEquals(first.PluginName, repeat.PluginName)).IsTrue();
+        await Assert.That(ReferenceEquals(publicScope.PluginName, repeat.PluginName)).IsFalse();
     }
 
     /// <summary>Snapshot rows are sorted by total time descending.</summary>
@@ -138,9 +161,9 @@ public class PluginTimingTableTests
         table.Add([.. "medium"u8], MediumTicks);
 
         var rows = table.Snapshot();
-        await Assert.That(rows[0].Name.SequenceEqual("slow"u8)).IsTrue();
-        await Assert.That(rows[1].Name.SequenceEqual("medium"u8)).IsTrue();
-        await Assert.That(rows[2].Name.SequenceEqual("fast"u8)).IsTrue();
+        await Assert.That(rows[0].Key.SequenceEqual("slow"u8)).IsTrue();
+        await Assert.That(rows[1].Key.SequenceEqual("medium"u8)).IsTrue();
+        await Assert.That(rows[2].Key.SequenceEqual("fast"u8)).IsTrue();
     }
 
     /// <summary><c>Add</c> rejects null / empty plugin names.</summary>
@@ -173,7 +196,7 @@ public class PluginTimingTableTests
     {
         PluginTimingTable table = new();
         table.Add([.. PluginName], Stopwatch.Frequency); // ~1s
-        table.Add([.. "plugin-b"u8], Stopwatch.Frequency / HalfSecondDivisor); // ~0.5s
+        table.Add([.. SecondaryPluginName], Stopwatch.Frequency / HalfSecondDivisor); // ~0.5s
 
         RecordingLogger logger = new();
         table.Emit(logger);
@@ -204,6 +227,25 @@ public class PluginTimingTableTests
         var (fastLevel, _) = logger.Records[fastRecord];
         await Assert.That(slowLevel).IsEqualTo(LogLevel.Information);
         await Assert.That(fastLevel).IsEqualTo(LogLevel.Debug);
+    }
+
+    /// <summary>Scopes compare the timestamp, table identity, and name bytes in order.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task MeasurementScopeEqualityChecksOwnerTimestampAndName()
+    {
+        PluginTimingTable table = new();
+        PluginTimingTable other = new();
+        using var scope = table.Measure(PluginName);
+        var equal = scope with { PluginName = [.. PluginName] };
+        var otherName = scope with { PluginName = [.. SecondaryPluginName] };
+        var otherTable = scope with { Table = other };
+
+        await Assert.That(scope.Equals(equal)).IsTrue();
+        await Assert.That(scope.GetHashCode()).IsEqualTo(equal.GetHashCode());
+        await Assert.That(scope.Equals(otherName)).IsFalse();
+        await Assert.That(scope.Equals(otherTable)).IsFalse();
+        await Assert.That(scope.Equals(default(PluginTimingTable.MeasurementScope))).IsFalse();
     }
 
     /// <summary>Records every log entry for assertion.</summary>

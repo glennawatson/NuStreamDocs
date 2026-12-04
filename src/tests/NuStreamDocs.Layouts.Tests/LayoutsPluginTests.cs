@@ -5,6 +5,7 @@
 using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
 
@@ -16,6 +17,9 @@ public class LayoutsPluginTests
     /// <summary>Page template name.</summary>
     private const string PageTemplateName = "page.html";
 
+    /// <summary>Frontmatter selecting the default test template.</summary>
+    private const string PageTemplateSource = "---\ntemplate: page.html\n---\n";
+
     /// <summary>Include depth limit.</summary>
     private const int IncludeDepthLimit = 3;
 
@@ -24,6 +28,9 @@ public class LayoutsPluginTests
 
     /// <summary>Page render count.</summary>
     private const int PageRenderCount = 5;
+
+    /// <summary>Number of markers needed to grow past the first rented token buffer.</summary>
+    private const int DenseTemplateCount = 80;
 
     /// <summary>A page without a <c>template:</c> frontmatter key passes the rendered HTML through unchanged.</summary>
     /// <returns>Async test.</returns>
@@ -93,7 +100,7 @@ public class LayoutsPluginTests
     {
         using var fixture = new LayoutFixture();
         fixture.WriteTemplate("header.html", "<header>Site</header>");
-        fixture.WriteTemplate(PageTemplateName, "{% include \"header.html\" %}<main>{{ page.content }}</main>");
+        fixture.WriteTemplate(PageTemplateName, "{% include\t\"header.html\" %}<main>{{ page.content }}</main>");
         const string Source = "---\ntemplate: page.html\n---\n";
         const string Html = "<p>x</p>";
         var output = fixture.Run(Source, Html);
@@ -226,6 +233,201 @@ public class LayoutsPluginTests
         await Assert.That(layouts.Band).IsEqualTo(PluginBand.Latest);
         await Assert.That(layouts < themeShell).IsTrue();
         await Assert.That(layouts.Tiebreak < 0).IsTrue();
+    }
+
+    /// <summary>The plugin consults frontmatter even when the rendered body is empty.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyPageWithoutTemplate_WritesNothing()
+    {
+        var plugin = new LayoutsPlugin();
+        ArrayBufferWriter<byte> output = new();
+        PagePostRenderContext context = new(default, [], [], output);
+        plugin.PostRender(context);
+
+        await Assert.That(plugin.Name.SequenceEqual("layouts"u8)).IsTrue();
+        await Assert.That(plugin.ConfigurePriority).IsEqualTo(PluginPriority.Normal);
+        await Assert.That(plugin.NeedsRewrite([])).IsTrue();
+        await Assert.That(output.WrittenCount).IsEqualTo(0);
+    }
+
+    /// <summary>Built-in path variables use an empty value when the page has no path.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task RelativePathAbsent_RendersEmptyUrl()
+    {
+        using var fixture = new LayoutFixture();
+        fixture.WriteTemplate(PageTemplateName, "[{{ page.url }}]");
+        var plugin = new LayoutsPlugin(LayoutsOptions.Default.WithTemplateDirectory(fixture.Root));
+        ArrayBufferWriter<byte> output = new();
+        PagePostRenderContext context = new(default, "---\ntemplate: 'page.html'\n---\n"u8, [], output);
+        plugin.PostRender(context);
+
+        await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).IsEqualTo("[]");
+    }
+
+    /// <summary>The last nonempty top-level title takes precedence over the scalar fallback.</summary>
+    /// <param name="titleLines">Frontmatter title lines.</param>
+    /// <param name="expected">Expected rendered title.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("title: 'First'\ntitle: \"Second\"", "Second")]
+    [Arguments("  title: 'Indented'", "Indented")]
+    [Arguments("title: ''\n  title: 'Ignored'", "")]
+    public async Task TitlePrecedence_PreservesFallback(string titleLines, string expected)
+    {
+        using var fixture = new LayoutFixture();
+        fixture.WriteTemplate(PageTemplateName, "{{ page.title }}");
+
+        var rendered = fixture.Run($"---\ntemplate: page.html\n{titleLines}\n---\n", string.Empty);
+
+        await Assert.That(rendered).IsEqualTo(expected);
+    }
+
+    /// <summary>Custom scalar variables recognize ASCII identifier punctuation and allow built-in overrides.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task Frontmatter_BuiltInOverridesAndIdentifierPunctuation()
+    {
+        using var fixture = new LayoutFixture();
+        fixture.WriteTemplate(PageTemplateName, "<a href='{{ page.url }}' data-label='{{ page.Header.v2-x_name }}'>{{ page.content }}</a>{{ page.unknown }}");
+        const string source = "---\ntemplate: page.html\nurl: /override/\ncontent: alternate\nHeader.v2-x_name: title\nskip key: invalid\n---\n";
+
+        var result = fixture.Run(source, "body");
+
+        await Assert.That(result).IsEqualTo("<a href='/override/' data-label='title'>alternate</a>");
+    }
+
+    /// <summary>Unsupported or unfinished template syntax remains literal.</summary>
+    /// <param name="template">Template source with malformed syntax.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("{{ page.title")]
+    [Arguments("{% include 'header.html'")]
+    [Arguments("{{    }}{%   %}")]
+    [Arguments("{{ page. }}|{{ page.bad key }}|{{ title }}{")]
+    [Arguments("{% include %}|{% includes 'header.html' %}|{% block bad key %}")]
+    [Arguments("{% include x %}|{% include '' %}|{% include 'different\" %}|{% include \"different' %}")]
+    public async Task MalformedSyntax_PassesThrough(string template)
+    {
+        using var fixture = new LayoutFixture();
+        fixture.WriteTemplate(PageTemplateName, template);
+
+        var output = fixture.Run(PageTemplateSource, string.Empty);
+
+        await Assert.That(output).IsEqualTo(template);
+    }
+
+    /// <summary>A missing parent keeps the child's body and missing includes expand to nothing.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task MissingParentAndInclude_RenderChildDirectly()
+    {
+        using var fixture = new LayoutFixture();
+        fixture.WriteTemplate(PageTemplateName, " \n{% extends 'missing-base' %}{% block body %}body{% include 'missing-header' %}{{ super() }}{% endblock %}");
+
+        var output = fixture.Run(PageTemplateSource, string.Empty);
+
+        await Assert.That(output).IsEqualTo(" \nbody");
+    }
+
+    /// <summary>A block without a matching end tag extends to the end of the document.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task UnterminatedOuterBlock_RendersThroughEnd()
+    {
+        using var fixture = new LayoutFixture();
+        fixture.WriteTemplate(PageTemplateName, "{% block a %}A{% block b %}{{ page.title }}{{ super() }}{% if x %}{% extends 'ignored' %}{{ bad{% endblock %}C");
+
+        var output = fixture.Run("---\ntemplate: page.html\ntitle: B\n---\n", string.Empty);
+
+        await Assert.That(output).IsEqualTo("AB{% if x %}{{ badC");
+    }
+
+    /// <summary>A closing block without an opening tag does not interrupt surrounding text.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task StrayClosingBlock_IsIgnored()
+    {
+        using var fixture = new LayoutFixture();
+        fixture.WriteTemplate(PageTemplateName, "before{% endblock %}after");
+
+        var output = fixture.Run(PageTemplateSource, string.Empty);
+
+        await Assert.That(output).IsEqualTo("beforeafter");
+    }
+
+    /// <summary>A parsed template owns every token even after the temporary buffer is reused.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task DenseTemplate_RendersEveryTokenOnCacheHit()
+    {
+        using var fixture = new LayoutFixture();
+        var placeholders = new string('?', DenseTemplateCount);
+        fixture.WriteTemplate(PageTemplateName, placeholders.Replace("?", "[{{ page.title }}]", StringComparison.Ordinal));
+        fixture.WriteTemplate(BaseTemplateName, placeholders.Replace("?", "({{ page.title }})", StringComparison.Ordinal));
+        var plugin = new LayoutsPlugin(LayoutsOptions.Default.WithTemplateDirectory(fixture.Root));
+
+        var first = LayoutFixture.RunWith(plugin, "---\ntemplate: page.html\ntitle: first\n---\n", string.Empty);
+        var other = LayoutFixture.RunWith(plugin, "---\ntemplate: base.html\ntitle: other\n---\n", string.Empty);
+        var second = LayoutFixture.RunWith(plugin, "---\ntemplate: page.html\ntitle: second\n---\n", string.Empty);
+
+        await Assert.That(first).IsEqualTo(placeholders.Replace("?", "[first]", StringComparison.Ordinal));
+        await Assert.That(other).IsEqualTo(placeholders.Replace("?", "(other)", StringComparison.Ordinal));
+        await Assert.That(second).IsEqualTo(placeholders.Replace("?", "[second]", StringComparison.Ordinal));
+    }
+
+    /// <summary>An empty or whitespace-only template does not fall back to the page body.</summary>
+    /// <param name="template">Template containing no variables or tags.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("")]
+    [Arguments(" \n \t")]
+    public async Task EmptyOrWhitespaceTemplate_IsAValidLayout(string template)
+    {
+        using var fixture = new LayoutFixture();
+        fixture.WriteTemplate(PageTemplateName, template);
+
+        var output = fixture.Run(PageTemplateSource, "fallback");
+
+        await Assert.That(output).IsEqualTo(template);
+    }
+
+    /// <summary>Both name forms resolve to the template with and without the cache.</summary>
+    /// <param name="name">Template name with or without an extension.</param>
+    /// <param name="useCache">Whether to retain the parsed template.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("page", false)]
+    [Arguments("page", true)]
+    [Arguments(PageTemplateName, false)]
+    public async Task TemplateName_ResolvesWithOrWithoutExtension(string name, bool useCache)
+    {
+        using var fixture = new LayoutFixture();
+        fixture.WriteTemplate(PageTemplateName, "<b>{{ page.content }}</b>");
+        var layout = LayoutContext.FromPage([], "body"u8, []);
+        ArrayBufferWriter<byte> output = new();
+        var rendered = LayoutRenderer.Render(Encoding.UTF8.GetBytes(name), fixture.Root, layout, IncludeDepthLimit, output, NullLogger.Instance, useCache ? new() : null);
+
+        await Assert.That(rendered).IsTrue();
+        await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).IsEqualTo("<b>body</b>");
+    }
+
+    /// <summary>Rendering returns false without a template name or directory.</summary>
+    /// <param name="hasName">Whether a template name was supplied.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task MissingNameOrDirectory_DoesNotRender(bool hasName)
+    {
+        using var fixture = new LayoutFixture();
+        var layout = LayoutContext.FromPage([], "body"u8, []);
+        ArrayBufferWriter<byte> output = new();
+        var rendered = LayoutRenderer.Render(hasName ? "page"u8 : [], hasName ? default : fixture.Root, layout, IncludeDepthLimit, output, NullLogger.Instance, null);
+
+        await Assert.That(rendered).IsFalse();
+        await Assert.That(output.WrittenCount).IsEqualTo(0);
     }
 
     /// <summary>Helper that wires up a temp template directory + plugin and exposes a one-shot run.</summary>

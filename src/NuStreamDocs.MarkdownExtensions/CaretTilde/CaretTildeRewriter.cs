@@ -17,12 +17,15 @@ internal static class CaretTildeRewriter
     /// <summary>Width of a double-character marker (<c>^^</c> or <c>~~</c>).</summary>
     private const int DoubleMarker = 2;
 
+    /// <summary>Bytes that can start caret, tilde, or code spans.</summary>
+    private static readonly SearchValues<byte> ScanBytes = CodeAwareRewriter.CreateScanBytes("^~"u8);
+
     /// <summary>Rewrites <paramref name="source"/> into <paramref name="writer"/>.</summary>
     /// <param name="source">UTF-8 markdown bytes.</param>
     /// <param name="writer">UTF-8 sink.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void Rewrite(ReadOnlySpan<byte> source, IBufferWriter<byte> writer) =>
-        CodeAwareRewriter.Run(source, writer, TryRewriteMarker);
+        CodeAwareRewriter.Run(source, writer, TryRewriteMarker, ScanBytes);
 
     /// <summary>Tries to match a caret/tilde marker pair starting at <paramref name="offset"/>.</summary>
     /// <param name="source">UTF-8 source.</param>
@@ -38,11 +41,6 @@ internal static class CaretTildeRewriter
     {
         consumed = 0;
         var marker = source[offset];
-        if (marker is not (byte)'^' and not (byte)'~')
-        {
-            return false;
-        }
-
         var doubled = offset + 1 < source.Length && source[offset + 1] == marker;
         var width = doubled ? DoubleMarker : SingleMarker;
         if (!TryFindClose(source, marker, offset + width, width, out var contentEnd))
@@ -63,12 +61,12 @@ internal static class CaretTildeRewriter
     /// <param name="doubled">True for the doubled marker form.</param>
     private static void WriteOpenTag(IBufferWriter<byte> writer, byte marker, bool doubled)
     {
-        var tag = (marker, doubled) switch
+        var tag = (marker is (byte)'^', doubled) switch
         {
-            ((byte)'^', false) => "<sup>"u8,
-            ((byte)'^', true) => "<ins>"u8,
-            ((byte)'~', false) => "<sub>"u8,
-            _ => "<del>"u8
+            (true, false) => "<sup>"u8,
+            (true, true) => "<ins>"u8,
+            (false, false) => "<sub>"u8,
+            (false, true) => "<del>"u8
         };
         writer.Write(tag);
     }
@@ -79,12 +77,12 @@ internal static class CaretTildeRewriter
     /// <param name="doubled">True for the doubled marker form.</param>
     private static void WriteCloseTag(IBufferWriter<byte> writer, byte marker, bool doubled)
     {
-        var tag = (marker, doubled) switch
+        var tag = (marker is (byte)'^', doubled) switch
         {
-            ((byte)'^', false) => "</sup>"u8,
-            ((byte)'^', true) => "</ins>"u8,
-            ((byte)'~', false) => "</sub>"u8,
-            _ => "</del>"u8
+            (true, false) => "</sup>"u8,
+            (true, true) => "</ins>"u8,
+            (false, false) => "</sub>"u8,
+            (false, true) => "</del>"u8
         };
         writer.Write(tag);
     }

@@ -8,7 +8,7 @@ using System.Text;
 namespace NuStreamDocs.Components.Tests;
 
 /// <summary>Tests for <see cref="ComponentRewriter"/>.</summary>
-public class ComponentRewriterTests
+public partial class ComponentRewriterTests
 {
     /// <summary>A card grid with a linked card writes the grid, image, linked title, Markdown body, pills and footer.</summary>
     /// <returns>Async test.</returns>
@@ -364,6 +364,9 @@ public class ComponentRewriterTests
     [Arguments("4/0", false, 0.0, 0)]
     [Arguments("4/11", false, 0.0, 11)]
     [Arguments("-1", false, 0.0, 5)]
+    [Arguments("4x", false, 0.0, 5)]
+    [Arguments("4/invalid", false, 0.0, 0)]
+    [Arguments("4/5x", false, 0.0, 5)]
     public async Task VerdictRatingParsing(string value, bool valid, double score, int scale)
     {
         var parsed = VerdictWriter.TryParseRating(System.Text.Encoding.UTF8.GetBytes(value), out var actualScore, out var actualScale, out _, out _);

@@ -88,4 +88,44 @@ public class Css2StylesheetParserTests
         await Assert.That(Css2StylesheetParser.Parse("body { color: red; }"u8).Length).IsEqualTo(0);
         await Assert.That(Css2StylesheetParser.Parse([]).Length).IsEqualTo(0);
     }
+
+    /// <summary>Incomplete rules and invalid sources do not create downloadable faces.</summary>
+    /// <param name="stylesheet">Stylesheet containing a broken rule.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("@font-face")]
+    [Arguments("@font-face{src:url(font.woff2)")]
+    [Arguments("@font-face{src:local('System Font')}")]
+    [Arguments("@font-face{src:url(font.woff2}")]
+    [Arguments("@font-face{src nonsense}")]
+    public async Task IncompleteSourcesAreIgnored(string stylesheet)
+    {
+        var faces = Css2StylesheetParser.Parse(Encoding.UTF8.GetBytes(stylesheet));
+        await Assert.That(faces).IsEmpty();
+    }
+
+    /// <summary>A nonadjacent or unmatched comment does not label the face.</summary>
+    /// <param name="stylesheet">Stylesheet containing an eligible source and a stray comment.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("/* latin */ body{} @font-face{src; font-weight: normal; src:url( 'font.woff2' )}")]
+    [Arguments("*/ @font-face{font-weight:normal;src:url('font.woff2')}")]
+    public async Task StrayCommentsAndDescriptorsDoNotHideAValidFace(string stylesheet)
+    {
+        var faces = Css2StylesheetParser.Parse(Encoding.UTF8.GetBytes(stylesheet));
+        await Assert.That(faces.Length).IsEqualTo(1);
+        await Assert.That(faces[0].SubsetName).IsEmpty();
+        await Assert.That(faces[0].Weight).IsEqualTo(NormalWeight);
+        await Assert.That(faces[0].Woff2Url.Value).IsEqualTo("font.woff2");
+    }
+
+    /// <summary>A variable weight range starts at its first numeric weight.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task ReadsTheStartOfAVariableWeightRange()
+    {
+        var faces = Css2StylesheetParser.Parse("@font-face{font-weight:700 900;src:url(font.woff2);}"u8);
+        await Assert.That(faces.Length).IsEqualTo(1);
+        await Assert.That(faces[0].Weight).IsEqualTo(BoldWeight);
+    }
 }

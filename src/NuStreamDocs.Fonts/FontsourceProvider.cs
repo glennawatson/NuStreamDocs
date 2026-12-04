@@ -108,10 +108,10 @@ public sealed class FontsourceProvider : IFontProvider
     {
         var cssBytes = await cache.GetAsync(stylesheetUrl, cancellationToken).ConfigureAwait(false);
         var faces = Css2StylesheetParser.Parse(cssBytes);
-        var baseUri = new Uri(stylesheetUrl.Value ?? string.Empty, UriKind.Absolute);
+        var baseUri = new Uri(stylesheetUrl.ToStringValue(), UriKind.Absolute);
         for (var i = 0; i < faces.Length; i++)
         {
-            var absolute = new Uri(baseUri, faces[i].Woff2Url.Value ?? string.Empty).ToString();
+            var absolute = new Uri(baseUri, faces[i].Woff2Url.ToStringValue()).ToString();
             var woff2 = await cache.GetAsync(absolute, cancellationToken).ConfigureAwait(false);
             resources.Add(
                 new(

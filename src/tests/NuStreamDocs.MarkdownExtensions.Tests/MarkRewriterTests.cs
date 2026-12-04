@@ -48,6 +48,16 @@ public class MarkRewriterTests
         await Assert.That(output).IsEqualTo("just == text without a closer");
     }
 
+    /// <summary>Marks finish on the same line with a full closing run.</summary>
+    /// <param name="source">Input with a malformed or incomplete mark.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("end ==")]
+    [Arguments("==start=middle")]
+    [Arguments("==open\n cannot close ==")]
+    public async Task Rewrite_UnclosedOrMultilineMark_LeavesSourceLiteral(string source) =>
+        await Assert.That(Rewrite(source)).IsEqualTo(source);
+
     /// <summary>Helper that runs the rewriter and returns the string result.</summary>
     /// <param name="source">UTF-8 source markdown.</param>
     /// <returns>Rewritten output.</returns>

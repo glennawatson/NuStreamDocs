@@ -3,12 +3,28 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Text;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Search.Lunr.Tests;
 
 /// <summary>Behavior tests for <c>LunrOptionsExtensions</c>.</summary>
 public class LunrOptionsExtensionsTests
 {
+    /// <summary>The scalar builders preserve the directory, document length, and compression choices.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ScalarOptions_PreserveConfiguredValues()
+    {
+        const int MinimumDocumentLength = 16;
+        var options = LunrOptions.Default
+            .WithOutputSubdirectory("indexes")
+            .WithMinTokenLength(MinimumDocumentLength)
+            .WithCompression(SearchCompression.Smallest);
+        await Assert.That(options.OutputSubdirectory.Value).IsEqualTo("indexes");
+        await Assert.That(options.MinTokenLength).IsEqualTo(MinimumDocumentLength);
+        await Assert.That(options.Compression).IsEqualTo(SearchCompression.Smallest);
+    }
+
     /// <summary><c>WithLanguage</c> encodes the supplied string into UTF-8 bytes.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -88,6 +104,48 @@ public class LunrOptionsExtensionsTests
         await Assert.That(Array.ConvertAll(added.SearchableFrontmatterKeys, Encoding.UTF8.GetString).AsSpan().SequenceEqual(["tags", "summary", "author"])).IsTrue();
     }
 
+    /// <summary>UTF-8 frontmatter keys keep their original bytes and append in order.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task SearchableFrontmatterKeys_AppendBytesAndSpan_KeepOrder()
+    {
+        byte[][] keys = [[.. "tags"u8]];
+        var seeded = LunrOptions.Default.WithSearchableFrontmatterKeys(keys);
+        var added = seeded.AddSearchableFrontmatterKeys([[.. "description"u8]]).AddSearchableFrontmatterKeys("category"u8);
+
+        await Assert.That(seeded.SearchableFrontmatterKeys).IsSameReferenceAs(keys);
+        var decoded = Array.ConvertAll(added.SearchableFrontmatterKeys, Encoding.UTF8.GetString);
+        await Assert.That(decoded.AsSpan().SequenceEqual(["tags", "description", "category"])).IsTrue();
+        await Assert.That(added.ClearSearchableFrontmatterKeys().SearchableFrontmatterKeys.Length).IsEqualTo(0);
+    }
+
+    /// <summary>Appending no frontmatter keys leaves the configured array intact for both input types.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task AddSearchableFrontmatterKeys_EmptyInputs_KeepExistingKeys()
+    {
+        var seeded = LunrOptions.Default.WithSearchableFrontmatterKeys("tags");
+        ApiCompatString[] noText = [];
+        byte[][] noBytes = [];
+        await Assert.That(seeded.AddSearchableFrontmatterKeys(noText).SearchableFrontmatterKeys).IsSameReferenceAs(seeded.SearchableFrontmatterKeys);
+        await Assert.That(seeded.AddSearchableFrontmatterKeys(noBytes).SearchableFrontmatterKeys).IsSameReferenceAs(seeded.SearchableFrontmatterKeys);
+    }
+
+    /// <summary>Appending no stopwords leaves the configured UTF-8 array intact.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task AddExtraStopwords_EmptyInputs_KeepExistingWords()
+    {
+        byte[][] words = [[.. "example"u8]];
+        var seeded = LunrOptions.Default.WithExtraStopwords(words);
+        ApiCompatString[] noText = [];
+        byte[][] noBytes = [];
+
+        await Assert.That(seeded.ExtraStopwords).IsSameReferenceAs(words);
+        await Assert.That(seeded.AddExtraStopwords(noText).ExtraStopwords).IsSameReferenceAs(words);
+        await Assert.That(seeded.AddExtraStopwords(noBytes).ExtraStopwords).IsSameReferenceAs(words);
+    }
+
     /// <summary><c>WithSectionPriorities(string)</c> encodes UTF-8.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -95,5 +153,18 @@ public class LunrOptionsExtensionsTests
     {
         var updated = LunrOptions.Default.WithSectionPriorities("guide/:80");
         await Assert.That(Encoding.UTF8.GetString(updated.SectionPriorities)).IsEqualTo("guide/:80");
+    }
+
+    /// <summary>The byte overload reuses the supplied bytes; the span overload preserves their content.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task WithSectionPriorities_Utf8Input_PreservesPriorityText()
+    {
+        byte[] priorities = [.. "api/:50"u8];
+        var fromArray = LunrOptions.Default.WithSectionPriorities(priorities);
+        var fromSpan = LunrOptions.Default.WithSectionPriorities("api/:50"u8);
+
+        await Assert.That(fromArray.SectionPriorities).IsSameReferenceAs(priorities);
+        await Assert.That(fromSpan.SectionPriorities.AsSpan().SequenceEqual(priorities)).IsTrue();
     }
 }

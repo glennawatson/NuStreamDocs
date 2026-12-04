@@ -23,6 +23,18 @@ public class BuildManifestBranchTests
     /// <summary>Round Trip Output Length used by the test cases.</summary>
     private const int RoundTripOutputLength = 99;
 
+    /// <summary>An omitted output root is rejected before the manifest can be read or written.</summary>
+    /// <param name="cancellationToken">Cancellation for manifest I/O.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyOutputRootCannotBeReadOrWritten(CancellationToken cancellationToken)
+    {
+        var manifest = BuildManifest.Empty();
+
+        await Assert.That(() => BuildManifest.LoadAsync(default, cancellationToken).AsTask()).Throws<ArgumentException>();
+        await Assert.That(() => manifest.SaveAsync(default, cancellationToken)).Throws<ArgumentException>();
+    }
+
     /// <summary>LoadAsync returns Empty when no manifest file exists.</summary>
     /// <returns>Async test.</returns>
     [Test]

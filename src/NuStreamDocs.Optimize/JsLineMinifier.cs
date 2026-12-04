@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Optimize;
@@ -106,6 +107,7 @@ internal static class JsLineMinifier
     /// <summary>Returns true when <paramref name="line"/> ends with a backslash that continues a string.</summary>
     /// <param name="line">One line.</param>
     /// <returns>True for a continued line.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool EndsWithBackslash(ReadOnlySpan<byte> line) =>
-        AsciiByteHelpers.TrimAsciiWhitespace(line) is [.., (byte)'\\'];
+        AsciiByteHelpers.TrimAsciiWhitespace(line).EndsWith("\\"u8);
 }

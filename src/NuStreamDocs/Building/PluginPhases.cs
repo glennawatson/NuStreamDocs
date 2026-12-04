@@ -42,34 +42,52 @@ internal sealed class PluginPhases
     internal static PluginPhases Partition(IPlugin[] plugins) =>
         new()
         {
-            Configures = Collect<IBuildConfigurePlugin>(plugins, static p => p.ConfigurePriority),
-            Discovers = Collect<IBuildDiscoverPlugin>(plugins, static p => p.DiscoverPriority),
-            PreRenders = Collect<IPagePreRenderPlugin>(plugins, static p => p.PreRenderPriority),
-            PostRenders = Collect<IPagePostRenderPlugin>(plugins, static p => p.PostRenderPriority),
-            Scans = Collect<IPageScanPlugin>(plugins, static p => p.ScanPriority),
-            Resolves = Collect<IBuildResolvePlugin>(plugins, static p => p.ResolvePriority),
-            PostResolves = Collect<IPagePostResolvePlugin>(plugins, static p => p.PostResolvePriority),
-            Finalizes = Collect<IBuildFinalizePlugin>(plugins, static p => p.FinalizePriority),
+            Configures = Collect<IBuildConfigurePlugin>(plugins, static (a, b) => a.ConfigurePriority.CompareTo(b.ConfigurePriority)),
+            Discovers = Collect<IBuildDiscoverPlugin>(plugins, static (a, b) => a.DiscoverPriority.CompareTo(b.DiscoverPriority)),
+            PreRenders = Collect<IPagePreRenderPlugin>(plugins, static (a, b) => a.PreRenderPriority.CompareTo(b.PreRenderPriority)),
+            PostRenders = Collect<IPagePostRenderPlugin>(plugins, static (a, b) => a.PostRenderPriority.CompareTo(b.PostRenderPriority)),
+            Scans = Collect<IPageScanPlugin>(plugins, static (a, b) => a.ScanPriority.CompareTo(b.ScanPriority)),
+            Resolves = Collect<IBuildResolvePlugin>(plugins, static (a, b) => a.ResolvePriority.CompareTo(b.ResolvePriority)),
+            PostResolves = Collect<IPagePostResolvePlugin>(plugins, static (a, b) => a.PostResolvePriority.CompareTo(b.PostResolvePriority)),
+            Finalizes = Collect<IBuildFinalizePlugin>(plugins, static (a, b) => a.FinalizePriority.CompareTo(b.FinalizePriority)),
         };
 
     /// <summary>Selects every <typeparamref name="T"/>-implementing plugin and sorts by the supplied priority projection.</summary>
     /// <typeparam name="T">Phase-specific interface.</typeparam>
     /// <param name="plugins">Registered plugins.</param>
-    /// <param name="getPriority">Projects a plugin to its phase-specific priority bid.</param>
+    /// <param name="compare">Orders plugins by priority within this phase.</param>
     /// <returns>Sorted phase-participant array.</returns>
-    private static T[] Collect<T>(IPlugin[] plugins, Func<T, PluginPriority> getPriority)
+    private static T[] Collect<T>(IPlugin[] plugins, Comparison<T> compare)
         where T : class, IPlugin
     {
-        List<T> matches = [with(plugins.Length)];
+        var count = 0;
         for (var i = 0; i < plugins.Length; i++)
         {
-            if (plugins[i] is T t)
+            if (plugins[i] is T)
             {
-                matches.Add(t);
+                count++;
             }
         }
 
-        matches.Sort((a, b) => getPriority(a).CompareTo(getPriority(b)));
-        return [.. matches];
+        if (count is 0)
+        {
+            return [];
+        }
+
+        var matches = new T[count];
+        var position = 0;
+        for (var i = 0; i < plugins.Length; i++)
+        {
+            if (plugins[i] is not T match)
+            {
+                continue;
+            }
+
+            matches[position] = match;
+            position++;
+        }
+
+        Array.Sort(matches, compare);
+        return matches;
     }
 }

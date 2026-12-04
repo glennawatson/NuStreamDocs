@@ -17,4 +17,22 @@ public class DocBuilderMaterialIconsExtensionsCoverageTests
         var b = new DocBuilder().UseMaterialIcons();
         await Assert.That(b).IsNotNull();
     }
+
+    /// <summary>The configuration overload starts from the default options and returns the same builder.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task UseMaterialIconsConfigure_ReceivesDefaultOptions()
+    {
+        var builder = new DocBuilder();
+        var defaultStyle = MaterialIconStyle.Classic;
+
+        var returned = builder.UseMaterialIcons(options =>
+        {
+            defaultStyle = options.Style;
+            return options with { Style = MaterialIconStyle.SymbolsSharp };
+        });
+
+        await Assert.That(returned).IsSameReferenceAs(builder);
+        await Assert.That(defaultStyle).IsEqualTo(MaterialIconStyle.SymbolsOutlined);
+    }
 }

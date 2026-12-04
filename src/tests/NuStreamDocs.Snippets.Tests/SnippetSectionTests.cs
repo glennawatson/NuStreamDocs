@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Text;
 using NuStreamDocs.Common;
 
@@ -85,6 +86,32 @@ public class SnippetSectionTests
         await Assert.That(result).IsEqualTo("INNER\n");
     }
 
+    /// <summary>Preserves the exact body when CRLF markers or indentation are used.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task TryFind_CrlfAndIndentedEnd_ReturnsOnlyTheBody()
+    {
+        var source = "\n<!-- @section wrong -->\r\n<!-- @section example -->\r\nLine\r\n  <!-- @endsection -->\r\nFooter"u8;
+        var found = SnippetSectionExtractor.TryFind(source, "example"u8, out var start, out var length);
+        var extracted = Encoding.UTF8.GetString(source.Slice(start, length));
+
+        await Assert.That(found).IsTrue();
+        await Assert.That(extracted).IsEqualTo("Line\r\n");
+    }
+
+    /// <summary>Rejects malformed markers and sections with no matching end.</summary>
+    /// <param name="source">Incomplete section contents.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("<!-- @section example\nSome text\n<!-- @endsection -->")]
+    [Arguments("<!-- @section example -->")]
+    [Arguments("<!-- @section example -->\nUnclosed section")]
+    public async Task TryFind_UnclosedOrMalformedSection_DoesNotReturnBody(string source)
+    {
+        var found = SnippetSectionExtractor.TryFind(Encoding.UTF8.GetBytes(source), "example"u8, out _, out _);
+        await Assert.That(found).IsFalse();
+    }
+
     /// <summary>Test fixture mirroring the one in <c>SnippetsRewriterTests</c>.</summary>
     private sealed class SnippetFixture : IDisposable
     {
@@ -114,7 +141,7 @@ public class SnippetSectionTests
         public string Rewrite(string source)
         {
             ArrayBufferWriter<byte> sink = new(InitialOutputCapacity);
-            Dictionary<byte[], byte[]> cache = [with(ByteArrayComparer.Instance)];
+            ConcurrentDictionary<byte[], byte[]> cache = new(ByteArrayComparer.Instance);
             SnippetsRewriter.Rewrite(Encoding.UTF8.GetBytes(source), _root, cache, sink);
             return Encoding.UTF8.GetString(sink.WrittenSpan);
         }

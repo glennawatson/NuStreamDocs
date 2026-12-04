@@ -3,9 +3,10 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
+using NuStreamDocs.Common;
+using NuStreamDocs.Html;
 using NuStreamDocs.Plugins;
 
 namespace NuStreamDocs.Arithmatex.MathJax;
@@ -14,24 +15,17 @@ namespace NuStreamDocs.Arithmatex.MathJax;
 [System.Diagnostics.DebuggerDisplay("MathJaxPlugin: {Name}")]
 public sealed class MathJaxPlugin : IPlugin, IHeadExtraProvider
 {
-    /// <summary>Formats the MathJax options before the loader executes.</summary>
-    private static readonly CompositeFormat ConfigTemplate = CompositeFormat.Parse(
-        @"<script>window.MathJax={{tex:{{inlineMath:[['\\(','\\)']],displayMath:[['\\[','\\]']],"
-        + "processEscapes:true,processEnvironments:true}},"
-        + "options:{{ignoreHtmlClass:'{0}',processHtmlClass:'{1}'}}}};"
-        + "document.addEventListener('nstd:page-load',function(){{if(window.MathJax&&window.MathJax.typesetPromise){{window.MathJax.typesetPromise();}}}});</script>");
+    /// <summary>Reserves enough space for a typical MathJax head fragment.</summary>
+    private const int InitialHeadCapacity = 512;
 
-    /// <summary>Formats the asynchronous MathJax loader element.</summary>
-    private static readonly CompositeFormat LoaderTemplate = CompositeFormat.Parse("<script src=\"{0}\" async></script>");
+    /// <summary>Immutable head fragment shared by default installations.</summary>
+    private static readonly byte[] DefaultHeadExtra = ComposeHead(MathJaxOptions.Default);
 
     /// <summary>Pre-encoded UTF-8 head fragment computed once at construction.</summary>
     private readonly byte[] _headExtraBytes;
 
     /// <summary>Initializes a new instance of the <see cref="MathJaxPlugin"/> class with default options.</summary>
-    public MathJaxPlugin()
-        : this(MathJaxOptions.Default)
-    {
-    }
+    public MathJaxPlugin() => _headExtraBytes = DefaultHeadExtra;
 
     /// <summary>Initializes a new instance of the <see cref="MathJaxPlugin"/> class.</summary>
     /// <param name="options">Plugin options.</param>
@@ -49,43 +43,67 @@ public sealed class MathJaxPlugin : IPlugin, IHeadExtraProvider
     /// <returns>UTF-8 head fragment bytes.</returns>
     private static byte[] ComposeHead(in MathJaxOptions options)
     {
-        var loader = options.LoaderUrl.IsEmpty ? MathJaxOptions.Default.LoaderUrl.Value : options.LoaderUrl.Value;
-        var processClass =
-            (options.ProcessHtmlClass.IsEmpty
-                ? MathJaxOptions.Default.ProcessHtmlClass.Value
-                : options.ProcessHtmlClass.Value) ?? string.Empty;
-        var ignoreClass =
-            (options.IgnoreHtmlClass.IsEmpty
-                ? MathJaxOptions.Default.IgnoreHtmlClass.Value
-                : options.IgnoreHtmlClass.Value) ?? string.Empty;
+        var loader = options.LoaderUrl.IsEmpty ? MathJaxOptions.Default.LoaderUrl : options.LoaderUrl;
+        var processClass = options.ProcessHtmlClass.IsEmpty ? MathJaxOptions.Default.ProcessHtmlClass : options.ProcessHtmlClass;
+        var ignoreClass = options.IgnoreHtmlClass.IsEmpty ? MathJaxOptions.Default.IgnoreHtmlClass : options.IgnoreHtmlClass;
 
-        // MathJax reads `window.MathJax` at startup, so we set it before loading the bundle.
-        // Inline math delimiters mirror Arithmatex's output: `\(…\)` for inline, `\[…\]` for
-        // display. Escape only the chars that matter inside a single-quoted JS string literal
-        // ('\\' for backslash, "'" for the quote itself).
-        var config = string.Format(
-            CultureInfo.InvariantCulture,
-            ConfigTemplate,
-            EscapeJsString(ignoreClass),
-            EscapeJsString(processClass));
-        var loaderTag = string.Format(
-            CultureInfo.InvariantCulture,
-            LoaderTemplate,
-            EscapeAttribute(loader));
-        return Encoding.UTF8.GetBytes(config + loaderTag);
+        using var head = PageBuilderPool.Rent(InitialHeadCapacity);
+        var writer = head.Writer;
+
+        // MathJax reads this configuration before the loader executes.
+        writer.Write("""<script>window.MathJax={tex:{inlineMath:[['\\(','\\)']],displayMath:[['\\[','\\]']],"""u8);
+        writer.Write("processEscapes:true,processEnvironments:true},options:{ignoreHtmlClass:'"u8);
+        WriteScriptString(writer, ignoreClass.ToStringValue().AsSpan());
+        writer.Write("',processHtmlClass:'"u8);
+        WriteScriptString(writer, processClass.ToStringValue().AsSpan());
+        writer.Write("'}};document.addEventListener('nstd:page-load',function(){if(window.MathJax&&window.MathJax.typesetPromise){"u8);
+        writer.Write("window.MathJax.typesetPromise();}});</script><script src=\""u8);
+
+        using var url = PageBuilderPool.Rent();
+        Utf8StringWriter.Write(url.Writer, loader.Value);
+        HtmlEscape.EscapeAttribute(url.Writer.WrittenSpan, writer);
+        writer.Write("\" async></script>"u8);
+        return writer.WrittenSpan.ToArray();
     }
 
-    /// <summary>Escapes the four characters meaningful inside a single-quoted JS string literal: backslash and apostrophe.</summary>
-    /// <param name="value">Source string.</param>
-    /// <returns>Escaped form safe to drop between single quotes.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static string EscapeJsString(string value) =>
-        value.Replace("\\", @"\\", StringComparison.Ordinal).Replace("'", "\\'", StringComparison.Ordinal);
+    /// <summary>Writes regex text inside a single-quoted JavaScript string embedded in HTML.</summary>
+    /// <param name="writer">UTF-8 destination.</param>
+    /// <param name="pattern">Regex pattern text.</param>
+    private static void WriteScriptString(ArrayBufferWriter<byte> writer, ReadOnlySpan<char> pattern)
+    {
+        var start = 0;
+        for (var index = 0; index < pattern.Length; index++)
+        {
+            var escape = pattern[index] switch
+            {
+                '\\' => @"\\"u8,
+                '\'' => @"\'"u8,
+                '<' => @"\u003c"u8,
+                '\r' => @"\r"u8,
+                '\n' => @"\n"u8,
+                '\u2028' => @"\u2028"u8,
+                '\u2029' => @"\u2029"u8,
+                _ => ReadOnlySpan<byte>.Empty,
+            };
+            if (escape.IsEmpty)
+            {
+                continue;
+            }
 
-    /// <summary>Escapes the two characters meaningful inside a double-quoted HTML attribute value: ampersand and double-quote.</summary>
-    /// <param name="value">Source URL/string.</param>
-    /// <returns>Escaped form safe to drop between double quotes.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static string EscapeAttribute(string value) =>
-        value.Replace("&", "&amp;", StringComparison.Ordinal).Replace("\"", "&quot;", StringComparison.Ordinal);
+            WriteUnescapedPatternRun(writer, pattern[start..index]);
+            writer.Write(escape);
+            start = index + 1;
+        }
+
+        WriteUnescapedPatternRun(writer, pattern[start..]);
+    }
+
+    /// <summary>Copies a plain run of regex text to the UTF-8 head fragment.</summary>
+    /// <param name="writer">Destination.</param>
+    /// <param name="text">Contiguous text requiring no JavaScript escapes.</param>
+    private static void WriteUnescapedPatternRun(ArrayBufferWriter<byte> writer, ReadOnlySpan<char> text)
+    {
+        var output = writer.GetSpan(Encoding.UTF8.GetMaxByteCount(text.Length));
+        writer.Advance(Encoding.UTF8.GetBytes(text, output));
+    }
 }

@@ -6,6 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="CsCheck"/>
     <ProjectReference Include="..\..\NuStreamDocs.Feed\NuStreamDocs.Feed.csproj"/>
     <ProjectReference Include="..\..\NuStreamDocs.Blog.Common\NuStreamDocs.Blog.Common.csproj"/>
   </ItemGroup>

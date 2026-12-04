@@ -82,6 +82,26 @@ public class CriticMarkupRewriterTests
         await Assert.That(Rewrite(Source)).IsEqualTo(Source);
     }
 
+    /// <summary>Malformed marker prefixes and incomplete closing pairs remain text.</summary>
+    /// <param name="source">Source with a malformed CriticMarkup token.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("{+xinsert++}")]
+    [Arguments("{-xdelete--}")]
+    [Arguments("{~xreplace~~}")]
+    [Arguments("{=xmark==}")]
+    [Arguments("{>xcomment<<}")]
+    [Arguments("{ordinary text}")]
+    [Arguments("{xxplain}")]
+    [Arguments("{**plain}")]
+    [Arguments("{//plain}")]
+    [Arguments("{<<plain}")]
+    [Arguments("{??plain}")]
+    [Arguments("{++start++!")]
+    [Arguments("{++start+x}")]
+    public async Task Rewrite_MalformedCriticMarkup_PreservesSource(string source) =>
+        await Assert.That(Rewrite(source)).IsEqualTo(source);
+
     /// <summary>Empty input yields empty output.</summary>
     /// <returns>Async test.</returns>
     [Test]

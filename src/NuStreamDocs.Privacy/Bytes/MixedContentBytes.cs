@@ -54,15 +54,8 @@ internal static class MixedContentBytes
                 break;
             }
 
-            var p = cursor + rel;
-            if (TryRewriteAt(html, p, sink, ref lastEmit, out var advanceTo))
-            {
-                changed = true;
-                cursor = advanceTo;
-                continue;
-            }
-
-            cursor = advanceTo > p ? advanceTo : p + 1;
+            changed |= TryRewriteAt(html, cursor + rel, sink, ref lastEmit, out var advanceTo);
+            cursor = advanceTo;
         }
 
         if (!changed)
@@ -90,7 +83,7 @@ internal static class MixedContentBytes
     {
         if (!TryMatchAttributeHeader(html, p, out var afterQuote))
         {
-            advanceTo = afterQuote > p ? afterQuote : p + 1;
+            advanceTo = afterQuote;
             return false;
         }
 
@@ -169,19 +162,8 @@ internal static class MixedContentBytes
     /// <returns>Offset of the first byte after the host.</returns>
     private static int ScanHost(ReadOnlySpan<byte> source, int offset)
     {
-        var p = offset;
-        while (p < source.Length)
-        {
-            var b = source[p];
-            if (b is (byte)'/' or (byte)'"' or (byte)'\'' or (byte)'?' or (byte)'#')
-            {
-                break;
-            }
-
-            p++;
-        }
-
-        return p;
+        var end = source[offset..].IndexOfAny("/\"'?#"u8);
+        return end < 0 ? source.Length : offset + end;
     }
 
     /// <summary>Returns true when <paramref name="host"/> is a loopback address that browsers exempt from mixed-content rules.</summary>

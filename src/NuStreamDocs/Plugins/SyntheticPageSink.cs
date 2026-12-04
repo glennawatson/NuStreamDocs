@@ -68,8 +68,11 @@ public sealed class SyntheticPageSink
 
         foreach (var stream in _streams)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             await foreach (var page in stream.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 yield return page;
             }
         }

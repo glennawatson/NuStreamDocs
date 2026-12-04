@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using NuStreamDocs.Links;
@@ -113,6 +114,47 @@ public class MarkdownLinkRewriterTests
     /// <returns>Async test.</returns>
     [Test]
     public async Task EmptyInputEmptyOutput() => await Assert.That(Rewrite(string.Empty)).IsEqualTo(string.Empty);
+
+    /// <summary>An empty render does not add anything to its shared output sink.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task EmptyRenderDoesNotAppendToAnExistingSink()
+    {
+        ArrayBufferWriter<byte> sink = new();
+        sink.Write("preceding bytes"u8);
+        MarkdownLinkRewriter.RewriteInto([], true, true, sink);
+        await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).IsEqualTo("preceding bytes");
+    }
+
+    /// <summary>An unfinished URL attribute is preserved even when a preceding attribute was rewritten.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task UnfinishedUrlAtEndIsCopiedVerbatim()
+    {
+        var actual = Rewrite("<a href=\"start.md\">start</a><img src=\"unfinished.md");
+        await Assert.That(actual).IsEqualTo("<a href=\"start.html\">start</a><img src=\"unfinished.md");
+    }
+
+    /// <summary>Autorefs placeholders survive the directory-relative rewrite for later resolution.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task AutorefPlaceholdersAreNotMadeParentRelative()
+    {
+        var source = "<a href=\"@autoref:guide.md\">guide</a>"u8;
+        ArrayBufferWriter<byte> sink = new();
+        MarkdownLinkRewriter.RewriteInto(source, true, true, sink);
+        await Assert.That(sink.WrittenSpan.SequenceEqual(source)).IsTrue();
+    }
+
+    /// <summary>The first URL delimiter ends the path, and the complete tail is preserved.</summary>
+    /// <param name="tail">A query and fragment in either order.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("?format=full#panel")]
+    [Arguments("#panel?format=full")]
+    public async Task CombinedQueryAndFragmentArePreserved(string tail) =>
+        await Assert.That(Rewrite($"<a href=\"readme.md{tail}\">read</a>"))
+            .IsEqualTo($"<a href=\"readme.html{tail}\">read</a>");
 
     /// <summary>Rewrites <paramref name="input"/> via <c>MarkdownLinkRewriter</c> and returns the result.</summary>
     /// <param name="input">HTML source.</param>

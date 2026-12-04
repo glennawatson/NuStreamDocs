@@ -28,17 +28,20 @@ public class CssUrlRewriterTests
     }
 
     /// <summary>A relative URL inside <c>url()</c> is resolved against the CSS file's own URL.</summary>
+    /// <param name="scheme">Scheme of the stylesheet URL.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task ResolvesRelativeUrlAgainstBase()
+    [Arguments("http")]
+    [Arguments("https")]
+    public async Task ResolvesRelativeUrlAgainstBase(string scheme)
     {
         ExternalAssetRegistry registry = new([.. AssetDirectory]);
-        var output = Rewrite("body { background: url(./bg.png) }", "https://example.com/styles/main.css", registry);
+        var output = Rewrite("body { background: url(./bg.png) }", $"{scheme}://example.com/styles/main.css", registry);
         await Assert.That(output).Contains("url(/assets/external/");
 
         var entries = registry.EntriesSnapshot();
         await Assert.That(entries).HasSingleItem();
-        await Assert.That(entries[0].Url.AsSpan().SequenceEqual("https://example.com/styles/bg.png"u8)).IsTrue();
+        await Assert.That(Encoding.UTF8.GetString(entries[0].Url)).IsEqualTo($"{scheme}://example.com/styles/bg.png");
     }
 
     /// <summary>A <c>data:</c> URL is left alone.</summary>
@@ -59,6 +62,44 @@ public class CssUrlRewriterTests
         ExternalAssetRegistry registry = new([.. AssetDirectory]);
         var output = Rewrite("a { src: url(\"https://x.test/a.woff2\") }", "https://x.test/", registry);
         await Assert.That(output).Contains("url(\"/assets/external/");
+    }
+
+    /// <summary>Leaves incomplete CSS tokens and non-downloadable URLs untouched.</summary>
+    /// <param name="css">A token that should not register an external asset.</param>
+    /// <param name="baseUrl">Stylesheet URL used to resolve relative values.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("url(", "https://x.test/base.css")]
+    [Arguments("url( ", "https://x.test/base.css")]
+    [Arguments("url(unclosed.png", "https://x.test/base.css")]
+    [Arguments("url('unclosed.png", "https://x.test/base.css")]
+    [Arguments("url('closed.png'", "https://x.test/base.css")]
+    [Arguments("url('closed.png' !)", "https://x.test/base.css")]
+    [Arguments("url()", "https://x.test/base.css")]
+    [Arguments("url(ftp://x.test/asset.png)", "https://x.test/base.css")]
+    [Arguments("url(http://[)", "https://x.test/base.css")]
+    [Arguments("url(relative.png)", "file:///base.css")]
+    public async Task Rewrite_InvalidOrUnsupportedToken_KeepsOriginal(string css, string baseUrl)
+    {
+        ExternalAssetRegistry registry = new([.. AssetDirectory]);
+
+        await Assert.That(Rewrite(css, baseUrl, registry)).IsEqualTo(css);
+        await Assert.That(registry.Count).IsEqualTo(0);
+    }
+
+    /// <summary>Skips filtered URLs while resolving the next valid token against the same stylesheet.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Rewrite_SkippedHostAndRelativeUrl_RegistersOnlyAcceptedAsset()
+    {
+        ExternalAssetRegistry registry = new([.. AssetDirectory]);
+        HostFilter filter = new(PrivacyTestHelpers.Utf8("skip.test"), null);
+        byte[] css = [.. "url(https://skip.test/image.png) URl( 'é.png' )"u8];
+        var output = Encoding.UTF8.GetString(CssUrlRewriter.Rewrite(css, new("https://x.test/css/main.css"), registry, filter));
+
+        await Assert.That(output).StartsWith("url(https://skip.test/image.png) url('/assets/external/");
+        await Assert.That(registry.Count).IsEqualTo(1);
+        await Assert.That(Encoding.UTF8.GetString(registry.UrlsSnapshot()[0])).IsEqualTo("https://x.test/css/%C3%A9.png");
     }
 
     /// <summary>Helper that runs the rewriter against the given base URL.</summary>

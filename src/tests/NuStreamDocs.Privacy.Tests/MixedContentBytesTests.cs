@@ -55,6 +55,8 @@ public class MixedContentBytesTests
     [Arguments("<a href=\"http://127.0.0.1/\">x</a>")]
     [Arguments("<a href=\"http://127.255.255.254/\">x</a>")]
     [Arguments("<a href=\"http://[::1]/\">x</a>")]
+    [Arguments("<a href=\"http://localhost#section\">x</a>")]
+    [Arguments("<a href=\"http://localhost?query=1\">x</a>")]
     public async Task LoopbackHostsArePassedThrough(string html) => await Assert.That(Rewrite(html)).IsEqualTo(html);
 
     /// <summary>Hosts that merely *start with* <c>localhost</c> are NOT loopback (e.g. <c>localhost.example.com</c>) and DO upgrade.</summary>
@@ -166,6 +168,8 @@ public class MixedContentBytesTests
     [Arguments("<a href=")]
     [Arguments("<a href=\"")]
     [Arguments("<a hr")]
+    [Arguments("<a href")]
+    [Arguments("<a href bad>")]
     public async Task TruncatedInputBeforeSchemePassesThrough(string html)
     {
         ArrayBufferWriter<byte> sink = new();

@@ -37,8 +37,10 @@ public class AttributedSpanTests
     /// <returns>Async test.</returns>
     [Test]
     [Arguments("\\")]
+    [Arguments("\\[escaped]{ .note }")]
     [Arguments("[")]
     [Arguments("[no close")]
+    [Arguments("[plain label]")]
     [Arguments("[label](")]
     [Arguments("[label](incomplete")]
     [Arguments("[label](path(v2).html \"[literal]{ .note }\")")]

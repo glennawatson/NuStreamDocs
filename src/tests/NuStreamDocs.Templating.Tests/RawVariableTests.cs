@@ -24,4 +24,17 @@ public class RawVariableTests
         template.Render(data, sink);
         await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).IsEqualTo("hi <b>X</b> bye");
     }
+
+    /// <summary>A present but empty raw value contributes no bytes.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyRawVariableLeavesAdjacentText()
+    {
+        var template = Template.Compile("left{{{empty}}}right"u8);
+        Dictionary<byte[], ReadOnlyMemory<byte>> values = [with(ByteArrayComparer.Instance)];
+        values[[.. "empty"u8]] = ReadOnlyMemory<byte>.Empty;
+        ArrayBufferWriter<byte> sink = new();
+        template.Render(new(values, null), sink);
+        await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).IsEqualTo("leftright");
+    }
 }

@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Text;
 using NuStreamDocs.Markdown.Common;
 
@@ -10,6 +11,22 @@ namespace NuStreamDocs.Tests;
 /// <summary>Tests reference-link label normalization.</summary>
 public sealed class LinkReferenceRewriterTests
 {
+    /// <summary>Distinct labels with the same hash keep their own definitions.</summary>
+    /// <param name="collidingLabel">Non-equivalent label with the hash of <c>guide</c>.</param>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    [Arguments("guidekohaguo")]
+    [Arguments("referencezfyahpa")]
+    public async Task Rewrite_ResolvesDistinctLabelsThatShareAHash(string collidingLabel)
+    {
+        var source = Encoding.UTF8.GetBytes(
+            $"[one][guide] and [two][{collidingLabel}]\n\n[guide]: /start\n[{collidingLabel}]: /other\n");
+
+        var result = LinkReferenceRewriter.Rewrite(source);
+
+        await Assert.That(Encoding.UTF8.GetString(result)).IsEqualTo("[one](/start) and [two](/other)\n\n");
+    }
+
     /// <summary>Label matching preserves case folding across scratch-buffer sizes.</summary>
     /// <param name="length">Label length in bytes.</param>
     /// <returns>The assertion task.</returns>
@@ -204,10 +221,55 @@ public sealed class LinkReferenceRewriterTests
     public async Task Rewrite_WriterOverloadMatchesArrayOverload()
     {
         var source = "[text][a]\n\n[a]: /guide \"Title\"\n"u8.ToArray();
-        System.Buffers.ArrayBufferWriter<byte> writer = new();
+        ArrayBufferWriter<byte> writer = new();
 
         LinkReferenceRewriter.Rewrite(source, writer);
 
         await Assert.That(Encoding.UTF8.GetString(writer.WrittenSpan)).IsEqualTo(Encoding.UTF8.GetString(LinkReferenceRewriter.Rewrite(source)));
+    }
+
+    /// <summary>Returning the scratch buffer does not invalidate the returned array.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Rewrite_ReturnedArraySurvivesAnotherRewrite()
+    {
+        var first = LinkReferenceRewriter.Rewrite("[first]\n\n[first]: /one\n"u8);
+        var second = LinkReferenceRewriter.Rewrite("[other]\n\n[other]: /two\n"u8);
+
+        await Assert.That(Encoding.UTF8.GetString(first)).IsEqualTo("[first](/one)\n\n");
+        await Assert.That(Encoding.UTF8.GetString(second)).IsEqualTo("[other](/two)\n\n");
+    }
+
+    /// <summary>Both overloads handle code, malformed definitions, and terminal input without dropping source bytes.</summary>
+    /// <param name="markdown">The source to rewrite.</param>
+    /// <param name="expected">Expected reference-expanded Markdown.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("", "")]
+    [Arguments("plain text", "plain text")]
+    [Arguments("`[ref]: /fake`", "`[ref]: /fake`")]
+    [Arguments("```md\n[ref]: /fake\n[ref]\n```\n[ref]: /real\n[ref] `[ref]`", "```md\n[ref]: /fake\n[ref]\n```\n[ref](/real) `[ref]`")]
+    [Arguments("[ref]: /real\n[missing", "[missing")]
+    [Arguments("[ref]: /real\n[text][missing", "[text][missing")]
+    [Arguments("[ref]: /real\n[text][ ]", "[text][ ]")]
+    [Arguments("[ref]: /real\n[]: /empty\n[]", "[]: /empty\n[]")]
+    [Arguments("[ref]: /real\n[truncated]:\n", "[truncated]:\n")]
+    [Arguments("[ref]: /real\n[blank]:\n\n[end]", "[blank]:\n\n[end]")]
+    [Arguments("[ref]: /real\n[bad]: <unfinished\n[ref]", "[bad]: <unfinished\n[ref](/real)")]
+    [Arguments("[ref]: /real\n[bad]: <unfinished\r\n[ref]", "[bad]: <unfinished\r\n[ref](/real)")]
+    [Arguments("[ref]: /real\n[bad]: <<bad>\n[ref]", "[bad]: <<bad>\n[ref](/real)")]
+    [Arguments("[ref]: /real\n[bad]: <", "[bad]: <")]
+    [Arguments("[ref]: /real\n[bad]: <ok>\"no separator\"\n[ref]", "[bad]: <ok>\"no separator\"\n[ref](/real)")]
+    [Arguments("[ref]: /real\n[label]", "[label]")]
+    [Arguments("   [ref]: /real\n[ref]\n    [fake]: /fake\n[ref] [fake]", "[ref](/real)\n    [fake]: /fake\n[ref](/real) [fake]")]
+    [Arguments("[ref]: /real\n ", " ")]
+    [Arguments("[a\\]b]: /real\n[a\\]b]\n[unfinished\\", "[a\\]b](/real)\n[unfinished\\")]
+    public async Task Rewrite_HandlesDefinitionAndCodeBoundaries(string markdown, string expected)
+    {
+        var input = Encoding.UTF8.GetBytes(markdown);
+        ArrayBufferWriter<byte> writer = new();
+        LinkReferenceRewriter.Rewrite(input, writer);
+        await Assert.That(Encoding.UTF8.GetString(writer.WrittenSpan)).IsEqualTo(expected);
+        await Assert.That(Encoding.UTF8.GetString(LinkReferenceRewriter.Rewrite(input))).IsEqualTo(expected);
     }
 }

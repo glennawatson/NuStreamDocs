@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Text;
+using CsCheck;
 using NuStreamDocs.Building;
 using NuStreamDocs.Plugins;
 
@@ -24,8 +25,85 @@ public class SnippetsPluginTests
     /// <summary>Text of the plain page fixture.</summary>
     private const string PlainPageText = "plain page";
 
+    /// <summary>Initial bytes written to the build-scoped cache fixture.</summary>
+    private const string OriginalCacheText = "first";
+
     /// <summary>Gets the plain page fixture bytes.</summary>
     private static ReadOnlySpan<byte> PlainPage => "plain page"u8;
+
+    /// <summary>Gets the include directive for the build-scoped cache fixture.</summary>
+    private static ReadOnlySpan<byte> CacheMarker => "--8<-- \"cache.md\""u8;
+
+    /// <summary>Gets the ordinary include directive used by the plugin fixtures.</summary>
+    private static ReadOnlySpan<byte> IncludeMarker => "--8<-- \"include.md\""u8;
+
+    /// <summary>Named sections contain prose mentioning the end marker, expand nested files, and respect auto-append opt-out.</summary>
+    /// <param name="cancellationToken">Cancellation for source files and plugin configuration.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task PreRender_GeneratedSectionsAndAppend_KeepOnlyTheRequestedContent(CancellationToken cancellationToken)
+    {
+        const int Samples = 72;
+        const string SectionFile = "section.md";
+        var names = Gen.String[Gen.Char['a', 'z'], 1, 16];
+        await Gen.Select(names, Gen.Bool, Gen.Bool, Gen.Bool).SampleAsync(
+            async (name, windowsNewline, indentMarker, optOut) =>
+            {
+                using var temp = new TempDir();
+                var newline = windowsNewline ? "\r\n" : "\n";
+                var literal = $"Example {name} <!-- @endsection --> remains visible.{newline}";
+                var nested = $"Inner café {name}.{newline}";
+                var indentation = indentMarker ? "  \t" : string.Empty;
+                var section = $"Header{newline}<!-- @section {name} -->{newline}{literal}--8<-- \"inner.md\"{newline}{indentation}<!-- @endsection -->{newline}Tail";
+                await File.WriteAllTextAsync(Path.Combine(temp.Root, SectionFile), section, cancellationToken);
+                await File.WriteAllTextAsync(Path.Combine(temp.Root, "inner.md"), nested, cancellationToken);
+                await File.WriteAllTextAsync(Path.Combine(temp.Root, "footer.md"), $"Footer {name}.", cancellationToken);
+                var plugin = new SnippetsPlugin(temp.Root, [[.. "footer.md"u8]]);
+                await plugin.ConfigureAsync(new(temp.Root, temp.Root, [], new()), cancellationToken);
+
+                var prefix = optOut ? "---\nsnippets_auto_append: false\n---\n" : string.Empty;
+                var page = $"{prefix}--8<-- \"{SectionFile}#{name}\"\nTail of page.";
+                var suffix = optOut ? string.Empty : $"\n\nFooter {name}.";
+                var expected = $"{prefix}{literal}{nested}Tail of page.{suffix}";
+                await Assert.That(RunPreRender(plugin, Encoding.UTF8.GetBytes(page))).IsEqualTo(expected);
+            },
+            iter: Samples);
+    }
+
+    /// <summary>Parallel pages can fill the same build-scoped cache without changing their independent expansions.</summary>
+    /// <param name="cancellationToken">Cancellation for source files and parallel rendering.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task PreRender_ParallelColdPages_KeepTheirOwnExpansion(CancellationToken cancellationToken)
+    {
+        const int PageCount = 96;
+        const int WorkerCount = 8;
+        using var temp = new TempDir();
+        await File.WriteAllTextAsync(Path.Combine(temp.Root, "common.md"), "Shared\n", cancellationToken);
+        var inputs = new byte[PageCount][];
+        var outputs = new string[PageCount];
+        for (var index = 0; index < PageCount; index++)
+        {
+            var name = $"piece-{index}.md";
+            var body = $"--8<-- \"common.md\"\nPage {index}.\n";
+            await File.WriteAllTextAsync(Path.Combine(temp.Root, name), body, cancellationToken);
+            inputs[index] = Encoding.UTF8.GetBytes($"--8<-- \"{name}\"\n--8<-- \"common.md\"");
+        }
+
+        var plugin = new SnippetsPlugin();
+        await plugin.ConfigureAsync(new(temp.Root, temp.Root, [], new()), cancellationToken);
+        var options = new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = WorkerCount };
+        await Parallel.ForEachAsync(Enumerable.Range(0, PageCount), options, (index, _) =>
+        {
+            outputs[index] = RunPreRender(plugin, inputs[index]);
+            return ValueTask.CompletedTask;
+        });
+
+        for (var index = 0; index < PageCount; index++)
+        {
+            await Assert.That(outputs[index]).IsEqualTo($"Shared\nPage {index}.\nShared\n");
+        }
+    }
 
     /// <summary>Plugin name is stable.</summary>
     /// <returns>Async test.</returns>
@@ -45,6 +123,39 @@ public class SnippetsPluginTests
         await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).IsEqualTo("hello");
     }
 
+    /// <summary>Only flags pages containing include markers when auto-append is off.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task NeedsRewrite_DefaultOptions_OnlyFlagsIncludeMarkers()
+    {
+        SnippetsPlugin plugin = new();
+        await Assert.That(plugin.ConfigurePriority).IsEqualTo(PluginPriority.Normal);
+        await Assert.That(plugin.PreRenderPriority).IsEqualTo(PluginPriority.Normal);
+        await Assert.That(plugin.NeedsRewrite(PlainPage)).IsFalse();
+        await Assert.That(plugin.NeedsRewrite(IncludeMarker)).IsTrue();
+    }
+
+    /// <summary>Reuses snippet bytes during one build and rereads them after configuration.</summary>
+    /// <param name="cancellationToken">Token that cancels fixture I/O and configuration.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task PreRender_Reconfigure_ClearsBuildScopedSnippetBytes(CancellationToken cancellationToken)
+    {
+        using TempDir temp = new();
+        var file = Path.Combine(temp.Root, "cache.md");
+        await File.WriteAllTextAsync(file, OriginalCacheText, cancellationToken);
+        SnippetsPlugin plugin = new();
+        BuildConfigureContext context = new(temp.Root, temp.Root, [], new());
+        await plugin.ConfigureAsync(context, cancellationToken);
+
+        await Assert.That(RunPreRender(plugin, CacheMarker)).IsEqualTo(OriginalCacheText);
+        await File.WriteAllTextAsync(file, "updated", cancellationToken);
+        await Assert.That(RunPreRender(plugin, CacheMarker)).IsEqualTo(OriginalCacheText);
+
+        await plugin.ConfigureAsync(context, cancellationToken);
+        await Assert.That(RunPreRender(plugin, CacheMarker)).IsEqualTo("updated");
+    }
+
     /// <summary>ConfigureAsync captures the input root when no override is supplied.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -57,7 +168,7 @@ public class SnippetsPluginTests
         await plugin.ConfigureAsync(new(temp.Root, "/out", [], new()), CancellationToken.None);
 
         ArrayBufferWriter<byte> sink = new(LargeOutputCapacity);
-        PagePreRenderContext ctx = new("page.md", "--8<-- \"include.md\""u8, sink);
+        PagePreRenderContext ctx = new("page.md", IncludeMarker, sink);
         plugin.PreRender(in ctx);
         await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).Contains("spliced");
     }
@@ -74,7 +185,7 @@ public class SnippetsPluginTests
         await plugin.ConfigureAsync(new("/wrong", "/out", [], new()), CancellationToken.None);
 
         ArrayBufferWriter<byte> sink = new(LargeOutputCapacity);
-        PagePreRenderContext ctx = new("page.md", "--8<-- \"include.md\""u8, sink);
+        PagePreRenderContext ctx = new("page.md", IncludeMarker, sink);
         plugin.PreRender(in ctx);
         await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).Contains("explicit");
     }

@@ -26,6 +26,9 @@ internal static class HtmlMinifier
     /// <summary>Whitespace bytes recognized between tags.</summary>
     private static readonly SearchValues<byte> Whitespace = SearchValues.Create(" \t\r\n"u8);
 
+    /// <summary>Bytes that can terminate an HTML tag name.</summary>
+    private static readonly SearchValues<byte> TagBoundaries = SearchValues.Create("> \t\n\r/"u8);
+
     /// <summary>Lower-case tag names whose body must be passed through verbatim.</summary>
     private static readonly byte[][] PreserveTags =
     [
@@ -123,7 +126,7 @@ internal static class HtmlMinifier
         ref bool pendingSpace,
         ref bool afterBlock)
     {
-        if (options.StripComments && StartsWith(source, offset, "<!--"u8))
+        if (options.StripComments && source[offset..].StartsWith("<!--"u8))
         {
             return SkipComment(source, offset + CommentOpenLength);
         }
@@ -136,9 +139,9 @@ internal static class HtmlMinifier
 
         pendingSpace = false;
         afterBlock = isBlock;
-        var preserveLen = MatchPreserveTag(source, offset);
-        return preserveLen > 0
-            ? CopyPreserveBlock(source, offset, preserveLen, writer)
+        var preserveTag = MatchPreserveTag(source, offset);
+        return !preserveTag.IsEmpty
+            ? CopyPreserveBlock(source, offset, preserveTag, writer)
             : CopyTag(source, offset, writer);
     }
 
@@ -148,24 +151,19 @@ internal static class HtmlMinifier
     /// <returns>True for a block-level or non-rendered tag, a doctype, or a comment.</returns>
     private static bool IsBlockTagAt(ReadOnlySpan<byte> source, int offset)
     {
-        var start = offset + 1;
-        if (start < source.Length && source[start] is (byte)'/')
+        var tag = source[(offset + 1)..];
+        if (tag.StartsWith("/"u8))
         {
-            start++;
+            tag = tag[1..];
         }
 
-        if (start >= source.Length || source[start] is (byte)'!' or (byte)'?')
+        if (tag.IsEmpty || tag[0] is (byte)'!' or (byte)'?')
         {
             return true;
         }
 
-        var end = start;
-        while (end < source.Length && !IsTagBoundary(source[end]))
-        {
-            end++;
-        }
-
-        var name = source[start..end];
+        var boundary = tag.IndexOfAny(TagBoundaries);
+        var name = boundary < 0 ? tag : tag[..boundary];
         for (var i = 0; i < BlockTags.Length; i++)
         {
             if (AsciiByteHelpers.EqualsIgnoreAsciiCase(name, BlockTags[i]))
@@ -177,74 +175,48 @@ internal static class HtmlMinifier
         return false;
     }
 
-    /// <summary>Determines whether <paramref name="source"/> at <paramref name="offset"/> starts with <paramref name="prefix"/>.</summary>
-    /// <param name="source">UTF-8 source.</param>
-    /// <param name="offset">Cursor.</param>
-    /// <param name="prefix">Bytes to compare.</param>
-    /// <returns>True on a prefix match.</returns>
-    private static bool StartsWith(ReadOnlySpan<byte> source, int offset, ReadOnlySpan<byte> prefix) =>
-        offset + prefix.Length <= source.Length && source.Slice(offset, prefix.Length).SequenceEqual(prefix);
-
-    /// <summary>Returns the length of a preserve-tag opener (e.g. <c>&lt;pre&gt;</c>) starting at <paramref name="offset"/>, or 0.</summary>
+    /// <summary>Finds the name of a preserve-tag opener at <paramref name="offset"/>.</summary>
     /// <param name="source">UTF-8 source.</param>
     /// <param name="offset">Offset of the leading <c>&lt;</c>.</param>
-    /// <returns>Length in bytes of the matched <c>tag</c> name (without the <c>&lt;</c>), or 0 when no preserve tag matches.</returns>
-    private static int MatchPreserveTag(ReadOnlySpan<byte> source, int offset)
+    /// <returns>The lowercase tag name, or an empty span when no preserve tag matches.</returns>
+    private static ReadOnlySpan<byte> MatchPreserveTag(ReadOnlySpan<byte> source, int offset)
     {
+        var nameStart = offset + 1;
         for (var i = 0; i < PreserveTags.Length; i++)
         {
             var name = PreserveTags[i];
-            var nameStart = offset + 1;
+            if (!AsciiByteHelpers.StartsWithIgnoreAsciiCase(source, nameStart, name))
+            {
+                continue;
+            }
+
             var end = nameStart + name.Length;
-            if (end > source.Length)
+            if (end < source.Length && !TagBoundaries.Contains(source[end]))
             {
                 continue;
             }
 
-            if (!AsciiByteHelpers.EqualsIgnoreAsciiCase(source.Slice(nameStart, name.Length), name))
-            {
-                continue;
-            }
-
-            if (end < source.Length && !IsTagBoundary(source[end]))
-            {
-                continue;
-            }
-
-            return name.Length;
+            return name;
         }
 
-        return 0;
+        return [];
     }
-
-    /// <summary>Returns true when <paramref name="b"/> can terminate a tag name (whitespace, <c>/</c>, or <c>&gt;</c>).</summary>
-    /// <param name="b">Source byte.</param>
-    /// <returns>True when the byte is a tag-name terminator.</returns>
-    private static bool IsTagBoundary(byte b) =>
-        b is (byte)'>' or (byte)' ' or (byte)'\t' or (byte)'\n' or (byte)'\r' or (byte)'/';
 
     /// <summary>Copies a preserve-tag block (open tag through matching close tag) verbatim into <paramref name="writer"/>.</summary>
     /// <param name="source">UTF-8 source.</param>
     /// <param name="offset">Offset of the leading <c>&lt;</c>.</param>
-    /// <param name="nameLength">Length of the preserve-tag name.</param>
+    /// <param name="name">Lowercase preserve-tag name.</param>
     /// <param name="writer">Destination.</param>
     /// <returns>Cursor positioned just past the closing tag, or source-end on truncation.</returns>
     private static int CopyPreserveBlock(
         ReadOnlySpan<byte> source,
         int offset,
-        int nameLength,
+        ReadOnlySpan<byte> name,
         IBufferWriter<byte> writer)
     {
-        var name = PreserveTags[PreserveTagIndex(nameLength)];
-        var closeAt = FindCloseTag(source, offset + 1 + nameLength, name);
-        if (closeAt < 0)
-        {
-            Write(writer, source[offset..]);
-            return source.Length;
-        }
-
-        var endOfClose = SkipUntil(source, closeAt, (byte)'>') + 1;
-        Write(writer, source[offset..endOfClose]);
+        var closeAt = FindCloseTag(source, offset + 1 + name.Length, name);
+        var endOfClose = closeAt < 0 ? source.Length : FindTagEnd(source, closeAt);
+        writer.Write(source[offset..endOfClose]);
         return endOfClose;
     }
 
@@ -282,36 +254,19 @@ internal static class HtmlMinifier
     /// <returns>True when the cursor is positioned at a matching close tag.</returns>
     private static bool IsCloseTagAt(ReadOnlySpan<byte> source, int cursor, ReadOnlySpan<byte> name)
     {
-        if (!StartsWith(source, cursor, "</"u8))
+        if (!source[cursor..].StartsWith("</"u8))
         {
             return false;
         }
 
         var nameStart = cursor + CloseTagPrefixLength;
-        var end = nameStart + name.Length;
-        if (end > source.Length)
+        if (!AsciiByteHelpers.StartsWithIgnoreAsciiCase(source, nameStart, name))
         {
             return false;
         }
 
-        return AsciiByteHelpers.EqualsIgnoreAsciiCase(source.Slice(nameStart, name.Length), name)
-               && (end == source.Length || IsTagBoundary(source[end]));
-    }
-
-    /// <summary>Returns the index in <see cref="PreserveTags"/> matching a known length.</summary>
-    /// <param name="length">Length of the preserve-tag name in bytes.</param>
-    /// <returns>Index into <see cref="PreserveTags"/>.</returns>
-    private static int PreserveTagIndex(int length)
-    {
-        for (var i = 0; i < PreserveTags.Length; i++)
-        {
-            if (PreserveTags[i].Length == length)
-            {
-                return i;
-            }
-        }
-
-        return 0;
+        var end = nameStart + name.Length;
+        return end == source.Length || TagBoundaries.Contains(source[end]);
     }
 
     /// <summary>Copies a regular tag (open or close, leading <c>&lt;</c> through trailing <c>&gt;</c>) verbatim.</summary>
@@ -321,26 +276,20 @@ internal static class HtmlMinifier
     /// <returns>Cursor positioned just past <c>&gt;</c>.</returns>
     private static int CopyTag(ReadOnlySpan<byte> source, int offset, IBufferWriter<byte> writer)
     {
-        var end = SkipUntil(source, offset, (byte)'>');
-        if (end >= source.Length)
-        {
-            Write(writer, source[offset..]);
-            return source.Length;
-        }
-
-        Write(writer, source[offset..(end + 1)]);
-        return end + 1;
+        var end = FindTagEnd(source, offset);
+        writer.Write(source[offset..end]);
+        return end;
     }
 
-    /// <summary>Returns the index of <paramref name="needle"/> at or after <paramref name="offset"/>, or source-end when not found.</summary>
+    /// <summary>Returns the offset just past <c>&gt;</c>, or source-end when the tag is incomplete.</summary>
     /// <param name="source">UTF-8 source.</param>
     /// <param name="offset">Cursor.</param>
-    /// <param name="needle">Byte to find.</param>
-    /// <returns>Absolute offset.</returns>
-    private static int SkipUntil(ReadOnlySpan<byte> source, int offset, byte needle)
+    /// <returns>Cursor positioned after the tag.</returns>
+    private static int FindTagEnd(ReadOnlySpan<byte> source, int offset)
     {
-        var rel = source[offset..].IndexOf(needle);
-        return rel < 0 ? source.Length : offset + rel;
+        var tailStart = offset + 1;
+        var closing = Utf8HtmlScanner.FindTagEnd(source[tailStart..]);
+        return closing < 0 ? source.Length : tailStart + closing + 1;
     }
 
     /// <summary>Returns the offset just past <c>--&gt;</c>, or source-end when truncated.</summary>
@@ -351,21 +300,6 @@ internal static class HtmlMinifier
     {
         var rel = source[offset..].IndexOf("-->"u8);
         return rel < 0 ? source.Length : offset + rel + CommentCloseLength;
-    }
-
-    /// <summary>Bulk-writes <paramref name="bytes"/> into <paramref name="writer"/>.</summary>
-    /// <param name="writer">UTF-8 sink.</param>
-    /// <param name="bytes">Bytes to write.</param>
-    private static void Write(IBufferWriter<byte> writer, ReadOnlySpan<byte> bytes)
-    {
-        if (bytes.IsEmpty)
-        {
-            return;
-        }
-
-        var dst = writer.GetSpan(bytes.Length);
-        bytes.CopyTo(dst);
-        writer.Advance(bytes.Length);
     }
 
     /// <summary>Writes a single byte to <paramref name="writer"/>.</summary>

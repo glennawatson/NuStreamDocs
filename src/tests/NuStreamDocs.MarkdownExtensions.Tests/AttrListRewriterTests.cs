@@ -54,6 +54,51 @@ public class AttrListRewriterTests
         await Assert.That(output).Contains("class=\"existing extra\"");
     }
 
+    /// <summary>Unusual but valid tag and attribute forms preserve visible text and existing attributes.</summary>
+    /// <param name="source">Rendered HTML with an attr list.</param>
+    /// <param name="expected">Expected merged HTML.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("<li hidden>entry {: .lead }</li>", "<li hidden class=\"lead\">entry</li>")]
+    [Arguments("<q cite='note'>text</q>{: .lead }", "<q cite='note' class=\"lead\">text</q>")]
+    [Arguments("<q cite='two words &amp; one'>text</q>{: .lead }", "<q cite='two words &amp; one' class=\"lead\">text</q>")]
+    [Arguments("<q cite = 'two words'>text</q>{: .lead }", "<q cite='two words' class=\"lead\">text</q>")]
+    [Arguments("<p class='before\"after &amp;'>text {: .lead }</p>", "<p class=\"before&quot;after &amp; lead\">text</p>")]
+    [Arguments("<p CLASS='before' TITLE = \"was\">text {: .lead title=next }</p>", "<p class=\"before lead\" title=\"next\">text</p>")]
+    [Arguments("<abbr title=\"name\">text</abbr>{: .lead }", "<abbr title=\"name\" class=\"lead\">text</abbr>")]
+    [Arguments("<img src=\"x\"><q>text</q>{: .lead }", "<img src=\"x\"><q class=\"lead\">text</q>")]
+    [Arguments("<img />{: .lead }", "<img class=\"lead\" />")]
+    public async Task Rewrite_MergedList_RetainsExistingAttributeForms(string source, string expected) =>
+        await Assert.That(Rewrite(source)).IsEqualTo(expected);
+
+    /// <summary>Malformed open tags, unsupported braces and dangling markers stay literal.</summary>
+    /// <param name="source">Incomplete tag or ordinary brace expression with no attribute directive.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("<p {: .lead")]
+    [Arguments("<img {: .lead")]
+    [Arguments("<q {: .lead")]
+    [Arguments("<q>text</q")]
+    [Arguments("<q>text</q>{ ")]
+    [Arguments("<p>body {1}</p>")]
+    [Arguments("<p>body {1}{2}</p>")]
+    [Arguments("<p>text {: .lead } <em>extra</em></p>")]
+    public async Task Rewrite_MalformedOrOrdinaryBraceInput_PreservesText(string source) =>
+        await Assert.That(Rewrite(source)).IsEqualTo(source);
+
+    /// <summary>Recognizes bare attribute keys while skipping ordinary braces and truncated brace openers.</summary>
+    /// <param name="html">Rendered page fragment.</param>
+    /// <param name="expected">Whether the page may contain a marker.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("{", false)]
+    [Arguments("{1}", false)]
+    [Arguments("{1}{width=24}", true)]
+    [Arguments("{WIDTH=24}", true)]
+    [Arguments("{_role=note}", true)]
+    public async Task NeedsRewrite_BareKeyShorthand_RecognizesOnlyAttributeStarts(string html, bool expected) =>
+        await Assert.That(AttrListRewriter.NeedsRewrite(Encoding.UTF8.GetBytes(html))).IsEqualTo(expected);
+
     /// <summary>HTML without the <c>{:</c> marker is left untouched.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

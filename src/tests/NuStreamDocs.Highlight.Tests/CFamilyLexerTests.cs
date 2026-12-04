@@ -135,7 +135,7 @@ public class CFamilyLexerTests
     {
         const string Source = "fn main() { let mut v: Vec<i32> = Vec::new(); v.push(1); println!(\"{:?}\", v); }";
         var escaped = Encoding.UTF8.GetBytes(WebUtility.HtmlEncode(Source));
-        var resolved = LanguageDetector.TryDetect(escaped, LexerRegistry.Default, [], out var languageId);
+        var resolved = LanguageDetector.TryDetect(escaped, [], out var languageId);
         var languageString = Encoding.UTF8.GetString(languageId);
         await Assert.That(resolved).IsTrue();
         await Assert.That(languageString).IsEqualTo("rust");
@@ -148,7 +148,7 @@ public class CFamilyLexerTests
     {
         const string Source = "package main\nimport (\n  \"fmt\"\n)\nfunc main() {\n  x := 42\n  fmt.Println(x)\n}";
         var escaped = Encoding.UTF8.GetBytes(WebUtility.HtmlEncode(Source));
-        var resolved = LanguageDetector.TryDetect(escaped, LexerRegistry.Default, [], out var languageId);
+        var resolved = LanguageDetector.TryDetect(escaped, [], out var languageId);
         var languageString = Encoding.UTF8.GetString(languageId);
         await Assert.That(resolved).IsTrue();
         await Assert.That(languageString).IsEqualTo("go");
@@ -162,7 +162,7 @@ public class CFamilyLexerTests
         const string Source =
             "import java.util.*;\npublic class App {\n  public static void main(String[] args) {\n    System.out.println(\"hi\");\n  }\n}";
         var escaped = Encoding.UTF8.GetBytes(WebUtility.HtmlEncode(Source));
-        var resolved = LanguageDetector.TryDetect(escaped, LexerRegistry.Default, [], out var languageId);
+        var resolved = LanguageDetector.TryDetect(escaped, [], out var languageId);
         var languageString = Encoding.UTF8.GetString(languageId);
         await Assert.That(resolved).IsTrue();
         await Assert.That(languageString).IsEqualTo("java");

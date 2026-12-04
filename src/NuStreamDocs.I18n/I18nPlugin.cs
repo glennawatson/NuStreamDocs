@@ -4,7 +4,6 @@
 
 using System.Buffers;
 using System.Collections.Concurrent;
-using System.Text;
 using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
 
@@ -311,11 +310,11 @@ public sealed class I18nPlugin :
         return [.. list];
     }
 
-    /// <summary>Builds a lookup from canonical <c>&lt;loc&gt;</c> URL strings to their alternate locale arrays.</summary>
+    /// <summary>Builds a lookup from UTF-8 sitemap URLs to their alternate locales.</summary>
     /// <returns>Sitemap URL lookup table.</returns>
-    private Dictionary<string, LocaleAlternateLink[]> BuildSitemapAlternateLookup()
+    private Dictionary<byte[], LocaleAlternateLink[]> BuildSitemapAlternateLookup()
     {
-        Dictionary<string, LocaleAlternateLink[]> lookup = [with(StringComparer.Ordinal)];
+        Dictionary<byte[], LocaleAlternateLink[]> lookup = [with(ByteArrayComparer.Instance)];
         foreach (var entry in _routes)
         {
             var alternates = BuildAlternates(entry.Value);
@@ -326,7 +325,7 @@ public sealed class I18nPlugin :
 
             for (var i = 0; i < alternates.Length; i++)
             {
-                lookup[Encoding.UTF8.GetString(alternates[i].Href)] = alternates;
+                lookup[alternates[i].Href] = alternates;
             }
         }
 

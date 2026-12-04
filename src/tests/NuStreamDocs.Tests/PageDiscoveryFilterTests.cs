@@ -74,4 +74,32 @@ public class PageDiscoveryFilterTests
             Directory.Delete(root, true);
         }
     }
+
+    /// <summary>A caller can stop iteration after the first page instead of reading the entire tree.</summary>
+    /// <param name="cancellationToken">Test cancellation.</param>
+    /// <returns>The asynchronous assertions.</returns>
+    [Test]
+    public async Task DiscoveryCanStopAfterTheFirstPage(CancellationToken cancellationToken)
+    {
+        using var fixture = TempBuildFixture.Create();
+        await File.WriteAllTextAsync(Path.Combine(fixture.Input, "first.md"), "# First", cancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(fixture.Input, "second.md"), "# Second", cancellationToken);
+        using var readerCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        await using var pages = PageDiscovery.EnumerateAsync(fixture.Input, cancellationToken).GetAsyncEnumerator(readerCancellation.Token);
+
+        await Assert.That(await pages.MoveNextAsync()).IsTrue();
+        await Assert.That(pages.Current.RelativePath.Value is "first.md" or "second.md").IsTrue();
+    }
+
+    /// <summary>Discovering a missing root completes without yielding any pages.</summary>
+    /// <param name="cancellationToken">Test cancellation.</param>
+    /// <returns>The asynchronous assertions.</returns>
+    [Test]
+    public async Task MissingRootYieldsNoPages(CancellationToken cancellationToken)
+    {
+        using var fixture = TempBuildFixture.Create();
+        await using var pages = PageDiscovery.EnumerateAsync(fixture.Output, cancellationToken).GetAsyncEnumerator(cancellationToken);
+
+        await Assert.That(await pages.MoveNextAsync()).IsFalse();
+    }
 }

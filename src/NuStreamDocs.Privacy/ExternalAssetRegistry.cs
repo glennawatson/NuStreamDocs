@@ -64,8 +64,12 @@ internal sealed class ExternalAssetRegistry
             throw new ArgumentException("URL bytes must not be empty.", nameof(urlBytes));
         }
 
-        // Look up using a temporary copy to honor the ByteArrayComparer contract; the factory
-        // only fires on first sight so the local-path alloc only pays for registered URLs.
+        if (_urlToLocal.TryGetValueByUtf8(urlBytes, out var localPath))
+        {
+            return localPath;
+        }
+
+        // The dictionary owns the source URL after a miss.
         byte[] key = [.. urlBytes];
         return _urlToLocal.GetOrAdd(key, BuildLocalPathBytes, _assetDirectoryBytes);
     }
@@ -176,8 +180,7 @@ internal sealed class ExternalAssetRegistry
 
         for (var i = 1; i < ext.Length; i++)
         {
-            var c = ext[i];
-            if (!IsAsciiLetterOrDigit(c))
+            if (!char.IsAsciiLetterOrDigit((char)ext[i]))
             {
                 return default;
             }
@@ -185,12 +188,4 @@ internal sealed class ExternalAssetRegistry
 
         return ext;
     }
-
-    /// <summary>Byte-level ASCII letter/digit test.</summary>
-    /// <param name="b">Byte to classify.</param>
-    /// <returns>True for <c>[A-Za-z0-9]</c>.</returns>
-    private static bool IsAsciiLetterOrDigit(byte b) =>
-        b is >= (byte)'A' and <= (byte)'Z'
-            or >= (byte)'a' and <= (byte)'z'
-            or >= (byte)'0' and <= (byte)'9';
 }

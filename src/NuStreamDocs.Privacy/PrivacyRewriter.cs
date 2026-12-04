@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Collections.Concurrent;
 using NuStreamDocs.Common;
 using NuStreamDocs.Privacy.Bytes;
 
@@ -17,13 +18,15 @@ internal static class PrivacyRewriter
     /// <param name="registry">URL registry.</param>
     /// <param name="filter">Host filter.</param>
     /// <param name="sink">Destination buffer; only written to when at least one pass changed the input.</param>
+    /// <param name="csp">Optional destination for CSP hashes of the emitted style and script bodies.</param>
     /// <returns>True when bytes were written to <paramref name="sink"/>; false when no pass changed the input.</returns>
     internal static bool TryRewriteInto(
         ReadOnlySpan<byte> html,
         in PrivacyOptions options,
         ExternalAssetRegistry registry,
         HostFilter filter,
-        IBufferWriter<byte> sink)
+        IBufferWriter<byte> sink,
+        (ConcurrentDictionary<byte[], byte> Styles, ConcurrentDictionary<byte[], byte> Scripts)? csp)
     {
         using var rentalA = PageBuilderPool.Rent(html.Length);
         using var rentalB = PageBuilderPool.Rent(html.Length);
@@ -50,6 +53,11 @@ internal static class PrivacyRewriter
             return false;
         }
 
+        if (csp is { } hashes)
+        {
+            CspHashCollector.Collect(current.Span, hashes.Styles, hashes.Scripts);
+        }
+
         sink.Write(current.Span);
         return true;
     }
@@ -66,7 +74,7 @@ internal static class PrivacyRewriter
         ref bool changed)
     {
         slots.Spare.ResetWrittenCount();
-        if (!MixedContentBytes.RewriteInto(changed ? current.Span : originalHtml, slots.Spare))
+        if (!MixedContentBytes.RewriteInto(originalHtml, slots.Spare))
         {
             return;
         }

@@ -20,6 +20,9 @@ internal static class CriticMarkupRewriter
     /// <summary>Offset of the trailing <c>}</c> within a close-marker triple (e.g. <c>++}</c>).</summary>
     private const int CloseBraceOffset = 2;
 
+    /// <summary>Bytes that can start editorial markup or code.</summary>
+    private static readonly SearchValues<byte> ScanBytes = CodeAwareRewriter.CreateScanBytes("{"u8);
+
     /// <summary>Gets the opening tag for deleted text.</summary>
     private static ReadOnlySpan<byte> DeleteOpenTag => "<del>"u8;
 
@@ -28,7 +31,7 @@ internal static class CriticMarkupRewriter
     /// <param name="writer">UTF-8 sink.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void Rewrite(ReadOnlySpan<byte> source, IBufferWriter<byte> writer) =>
-        CodeAwareRewriter.Run(source, writer, TryRewriteSpan);
+        CodeAwareRewriter.Run(source, writer, TryRewriteSpan, ScanBytes);
 
     /// <summary>Tries to match a CriticMarkup span at <paramref name="offset"/>.</summary>
     /// <param name="source">UTF-8 source.</param>
@@ -69,16 +72,21 @@ internal static class CriticMarkupRewriter
     /// <param name="source">UTF-8 source.</param>
     /// <param name="offset">Cursor on the opening <c>{</c>.</param>
     /// <returns>The marker class, or <see cref="CriticMarker.None"/> when no match.</returns>
-    private static CriticMarker MatchMarker(ReadOnlySpan<byte> source, int offset) =>
-        (source[offset + 1], source[offset + CloseBraceOffset]) switch
-        {
-            ((byte)'+', (byte)'+') => CriticMarker.Insert,
-            ((byte)'-', (byte)'-') => CriticMarker.Delete,
-            ((byte)'~', (byte)'~') => CriticMarker.Substitute,
-            ((byte)'=', (byte)'=') => CriticMarker.Highlight,
-            ((byte)'>', (byte)'>') => CriticMarker.Comment,
-            _ => CriticMarker.None
-        };
+    private static CriticMarker MatchMarker(ReadOnlySpan<byte> source, int offset)
+    {
+        var marker = source[offset + 1];
+        return marker == source[offset + CloseBraceOffset]
+            ? marker switch
+            {
+                (byte)'+' => CriticMarker.Insert,
+                (byte)'-' => CriticMarker.Delete,
+                (byte)'~' => CriticMarker.Substitute,
+                (byte)'=' => CriticMarker.Highlight,
+                (byte)'>' => CriticMarker.Comment,
+                _ => CriticMarker.None
+            }
+            : CriticMarker.None;
+    }
 
     /// <summary>Searches for the closing marker matching <paramref name="marker"/>.</summary>
     /// <param name="source">UTF-8 source.</param>

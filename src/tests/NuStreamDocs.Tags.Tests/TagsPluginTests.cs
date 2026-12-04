@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Text;
+using CsCheck;
 using NuStreamDocs.Building;
 using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
@@ -12,6 +13,46 @@ namespace NuStreamDocs.Tags.Tests;
 /// <summary>End-to-end + lifecycle tests for <c>TagsPlugin</c> and the index writer.</summary>
 public class TagsPluginTests
 {
+    /// <summary>Default output directory for generated tag pages.</summary>
+    private const string TagDirectory = "tags";
+
+    /// <summary>Quoted tags containing commas stay intact across YAML forms and generated route modes.</summary>
+    /// <param name="cancellationToken">Cancellation for generated pages and discovery.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task DiscoverAsync_GeneratedQuotedTags_ListsTheSamePagesInOrder(CancellationToken cancellationToken)
+    {
+        const int Samples = 64;
+        const int MaxWordLength = 16;
+        const int ExpectedPages = 3;
+        var labels = Gen.String[Gen.Char['a', 'z'], 1, MaxWordLength];
+        await Gen.Select(labels, Gen.OneOf("'", "\""), Gen.Bool, Gen.Bool).SampleAsync(
+            async (label, quote, inline, useDirectoryUrls) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                using var temp = new TagsTempDir();
+                DirectoryPath input = new(temp.Root);
+                var tag = $"{label}, ref";
+                var firstTag = $"{quote}{tag}{quote}";
+                var tags = inline ? $"[{firstTag}, featured]" : $"\n  - {firstTag}\n  - featured";
+                await File.WriteAllTextAsync(input.File($"z-{label}.md"), $"---\ntags: {tags}\n---\n# Second β\n", cancellationToken);
+                await File.WriteAllTextAsync(input.File($"a-{label}.md"), $"---\ntags:\n  - {firstTag}\n---\n# First É\n", cancellationToken);
+                var sink = new SyntheticPageSink();
+                await new TagsPlugin().DiscoverAsync(new(input, input, [], sink) { UseDirectoryUrls = useDirectoryUrls }, cancellationToken);
+
+                var pages = sink.Snapshot();
+                await Assert.That(pages.Length).IsEqualTo(ExpectedPages);
+                var indexPage = Array.Find(pages, static page => page.RelativePath.Value == "tags/index.md");
+                var listing = Array.Find(pages, page => page.RelativePath.Value == $"{TagDirectory}/{label}-ref.md");
+                var current = useDirectoryUrls ? "/" : ".html";
+                const string ListHeader = "[All tags](index.md)";
+                var expected = $"# Tag: {tag}\n\n{ListHeader}\n\n- [First É](/a-{label}{current})\n- [Second β](/z-{label}{current})\n";
+                await Assert.That(Encoding.UTF8.GetString(listing.MarkdownBytes)).IsEqualTo(expected);
+                await Assert.That(Encoding.UTF8.GetString(indexPage.MarkdownBytes)).Contains($"- [{tag}]({label}-ref.md) (2)\n");
+            },
+            iter: Samples);
+    }
+
     /// <summary>Plugin name is stable.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -22,7 +63,7 @@ public class TagsPluginTests
     [Test]
     public async Task DefaultOptionsRoundtrip()
     {
-        await Assert.That(TagsOptions.Default.OutputSubdirectory).IsEqualTo("tags");
+        await Assert.That(TagsOptions.Default.OutputSubdirectory).IsEqualTo(TagDirectory);
         await Assert.That(TagsOptions.Default.IndexFileName).IsEqualTo("index.html");
     }
 
@@ -37,7 +78,7 @@ public class TagsPluginTests
         TagsPlugin plugin = new();
         await plugin.DiscoverAsync(new(temp.Root, "/out", [], new()), CancellationToken.None);
 
-        await Assert.That(Directory.Exists(Path.Combine(temp.Root, "tags"))).IsFalse();
+        await Assert.That(Directory.Exists(Path.Combine(temp.Root, TagDirectory))).IsFalse();
     }
 
     /// <summary>Tagged pages produce an index plus per-tag listings.</summary>
@@ -58,7 +99,7 @@ public class TagsPluginTests
         await plugin.DiscoverAsync(new(temp.Root, "/out", [], sink), CancellationToken.None);
 
         // Source folder must remain untouched — no tags directory should ever be created on disk.
-        await Assert.That(Directory.Exists(Path.Combine(temp.Root, "tags"))).IsFalse();
+        await Assert.That(Directory.Exists(Path.Combine(temp.Root, TagDirectory))).IsFalse();
 
         var pages = sink.Snapshot();
         var indexPages = Array.FindAll(pages, static p => p.RelativePath.Value == "tags/index.md");
@@ -92,6 +133,54 @@ public class TagsPluginTests
         var pages = sink.Snapshot();
         await Assert.That(Array.Exists(pages, static p => p.RelativePath.Value == "topics/index.md")).IsTrue();
         await Assert.That(Array.Exists(pages, static p => p.RelativePath.Value == "topics/foo.md")).IsTrue();
+    }
+
+    /// <summary>Ignores stale listings without losing sibling paths or their title fallbacks.</summary>
+    /// <param name="cancellationToken">Token that cancels fixture I/O and discovery.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DiscoverAsync_StaleOutputAndSiblingPrefix_OnlyIncludesSourcePages(CancellationToken cancellationToken)
+    {
+        using TagsTempDir temp = new();
+        DirectoryPath root = new(temp.Root);
+        var stale = (root / TagDirectory).Create();
+        var sibling = (root / "tags-other").Create();
+        const string Tagged = "---\ntags: [live]\n---\n";
+        await File.WriteAllTextAsync(stale.File("stale.md"), $"{Tagged}# Ignore me", cancellationToken);
+        await File.WriteAllTextAsync(sibling.File("intro.md"), $"{Tagged}\n#\nbody\n#  Heading ", cancellationToken);
+        await File.WriteAllTextAsync(sibling.File("no-heading.md"), $"{Tagged}## Not a title\n", cancellationToken);
+
+        TagsPlugin plugin = new();
+        SyntheticPageSink sink = new();
+        BuildDiscoverContext context = new(root, root, [], sink) { UseDirectoryUrls = true };
+        await plugin.DiscoverAsync(context, cancellationToken);
+
+        var pages = Array.FindAll(sink.Snapshot(), static page => page.RelativePath.Value == "tags/live.md");
+        await Assert.That(plugin.DiscoverPriority.Band).IsEqualTo(PluginBand.Early);
+        await Assert.That(pages).HasSingleItem();
+        var listing = Encoding.UTF8.GetString(pages[0].MarkdownBytes);
+        await Assert.That(listing).Contains("[Heading](/tags-other/intro/)");
+        await Assert.That(listing).Contains("[tags-other/no-heading/](/tags-other/no-heading/)");
+        await Assert.That(listing).DoesNotContain("Ignore me");
+    }
+
+    /// <summary>An empty or missing docs root does not write synthetic listings.</summary>
+    /// <param name="hasPath">Whether the root is a missing path instead of an empty value.</param>
+    /// <param name="cancellationToken">Token that cancels discovery.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task DiscoverAsync_InvalidRoot_DoesNotPublishPages(bool hasPath, CancellationToken cancellationToken)
+    {
+        using TagsTempDir temp = new();
+        DirectoryPath root = hasPath ? Path.Combine(temp.Root, "missing") : default;
+        TagsPlugin plugin = new();
+        SyntheticPageSink sink = new();
+
+        await plugin.DiscoverAsync(new(root, temp.Root, [], sink), cancellationToken);
+
+        await Assert.That(sink.Snapshot()).IsEmpty();
     }
 
     /// <summary>RelativePathToUrlPath swaps <c>.md</c> for <c>.html</c> and normalizes separators.</summary>

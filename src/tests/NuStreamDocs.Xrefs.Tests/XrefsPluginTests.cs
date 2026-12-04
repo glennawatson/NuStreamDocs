@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Text;
 using NuStreamDocs.Autorefs;
 
 namespace NuStreamDocs.Xrefs.Tests;
@@ -66,6 +67,30 @@ public class XrefsPluginTests
         var resolved = registry.TryResolve("Foo"u8, out var url);
         await Assert.That(resolved).IsTrue();
         await Assert.That(url.AsSpan().SequenceEqual("https://example.com/docs/api/Foo.html"u8)).IsTrue();
+    }
+
+    /// <summary>Joins import URLs without adding a duplicate separator and preserves unprefixed hrefs.</summary>
+    /// <param name="baseUrl">Optional import prefix.</param>
+    /// <param name="href">Href written into the xrefmap.</param>
+    /// <param name="expected">Expected registered URL.</param>
+    /// <param name="cancellationToken">Token that cancels the import.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("", "api/Widget.html", "api/Widget.html")]
+    [Arguments("https://docs.test", "api/Widget.html", "https://docs.test/api/Widget.html")]
+    [Arguments("https://docs.test", "/api/Widget.html", "https://docs.test/api/Widget.html")]
+    public async Task ConfigureAsync_ImportPrefix_RegistersTheExpectedHref(string baseUrl, string href, string expected, CancellationToken cancellationToken)
+    {
+        using var temp = TempDir.Create();
+        var importPath = Path.Combine(temp.Root, "prefix.json");
+        XrefMapWriter.Write(importPath, [], [([.. "Widget"u8], Encoding.UTF8.GetBytes(href))]);
+        var options = XrefsOptions.Default with { Imports = [new(importPath, baseUrl)] };
+        var plugin = new XrefsPlugin(new AutorefsRegistry(), options);
+
+        await plugin.ConfigureAsync(new(temp.Root, temp.Root, [], new()), cancellationToken);
+
+        await Assert.That(plugin.Registry.TryResolve("Widget"u8, out var url)).IsTrue();
+        await Assert.That(Encoding.UTF8.GetString(url)).IsEqualTo(expected);
     }
 
     /// <summary>EmitMap=false skips the xrefmap.json file write at finalize time.</summary>

@@ -15,6 +15,9 @@ public class RedirectsPluginTests
     /// <summary>Default page filename for directory URLs.</summary>
     private const string IndexFileName = "index.html";
 
+    /// <summary>Gets the shared target for redirects without a corresponding source page.</summary>
+    private static ReadOnlySpan<byte> NewTarget => "/new/"u8;
+
     /// <summary>Config and frontmatter redirects both land in <c>_redirects</c>; a meta-refresh page is written for each; <c>_headers</c> has the default cache rules.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -53,7 +56,7 @@ public class RedirectsPluginTests
         _ = Directory.CreateDirectory(Path.Combine(dir.Root, existingDirectory));
         await File.WriteAllTextAsync(Path.Combine(dir.Root, existingDirectory, IndexFileName), "<html>real page</html>");
 
-        var plugin = new RedirectsPlugin(RedirectsOptions.Default.Add("/existing/"u8, "/new/"u8));
+        var plugin = new RedirectsPlugin(RedirectsOptions.Default.Add("/existing/"u8, NewTarget));
         await plugin.ConfigureAsync(
             new(dir.Root, dir.Root, [], new()) { UseDirectoryUrls = true },
             CancellationToken.None);
@@ -72,7 +75,7 @@ public class RedirectsPluginTests
     {
         using TempDir dir = new();
         var options = RedirectsOptions.Default
-            .Add("/old/"u8, "/new/"u8)
+            .Add("/old/"u8, NewTarget)
             .WithoutRedirectsFile()
             .WithoutHeadersFile()
             .WithoutMetaRefreshPages()
@@ -84,6 +87,98 @@ public class RedirectsPluginTests
         await Assert.That(File.Exists(Path.Combine(dir.Root, "_headers"))).IsFalse();
         await Assert.That(File.Exists(Path.Combine(dir.Root, "old", IndexFileName))).IsFalse();
         await Assert.That(plugin.Name.SequenceEqual("redirects"u8)).IsTrue();
+    }
+
+    /// <summary>Maps root, directory and explicit file sources to their expected output paths.</summary>
+    /// <param name="useDirectoryUrls">Whether extensionless paths use directory URLs.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task MapsMetaRefreshOutputPaths(bool useDirectoryUrls)
+    {
+        using TempDir dir = new();
+        var options = RedirectsOptions.Default
+            .Add("/"u8, NewTarget)
+            .Add("docs/"u8, NewTarget)
+            .Add("manual.HTM"u8, NewTarget)
+            .Add("/help.HTML"u8, NewTarget)
+            .Add("/legacy"u8, NewTarget);
+        var plugin = new RedirectsPlugin(options);
+        await plugin.ConfigureAsync(new(dir.Root, dir.Root, [], new()) { UseDirectoryUrls = useDirectoryUrls }, CancellationToken.None);
+        ScanPage(plugin, "guide/intro.md", "---\nredirect_from: /previous/\n---\nbody"u8);
+        await plugin.FinalizeAsync(new(dir.Root, []), CancellationToken.None);
+
+        string[] paths = [IndexFileName, Path.Combine("docs", IndexFileName), "manual.HTM", "help.HTML",
+            useDirectoryUrls ? Path.Combine("legacy", IndexFileName) : "legacy.html"];
+        for (var index = 0; index < paths.Length; index++)
+        {
+            var page = await File.ReadAllTextAsync(Path.Combine(dir.Root, paths[index]));
+            await Assert.That(page).Contains("content=\"0; url=/new/\"");
+        }
+
+        var redirect = await File.ReadAllTextAsync(Path.Combine(dir.Root, "previous", IndexFileName));
+        await Assert.That(redirect).Contains(useDirectoryUrls ? "url=/guide/intro/" : "url=/guide/intro.html");
+    }
+
+    /// <summary>Does not emit empty rule files or rules from disabled frontmatter.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task OmitsEmptyRuleFiles()
+    {
+        using TempDir dir = new();
+        var plugin = new RedirectsPlugin(RedirectsOptions.Default.WithoutDefaultCacheHeaders().WithoutFrontmatterRedirects());
+        await plugin.ConfigureAsync(new(dir.Root, dir.Root, [], new()), CancellationToken.None);
+        ScanPage(plugin, "index.md", "---\nredirect_from: /ignored/\n---\nbody"u8);
+        await plugin.FinalizeAsync(new(dir.Root, []), CancellationToken.None);
+
+        await Assert.That(Directory.GetFileSystemEntries(dir.Root)).IsEmpty();
+    }
+
+    /// <summary>Does not write fallback pages for incomplete rules or finalize without an output root.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task SkipsIncompleteRulesAndEmptyOutputRoot()
+    {
+        using TempDir dir = new();
+        var options = RedirectsOptions.Default.WithoutRedirectsFile().WithoutDefaultCacheHeaders() with
+        {
+            Redirects = [default, new([], NewTarget.ToArray(), true), new("/old/"u8.ToArray(), [], true),
+                new("/missing-target/"u8.ToArray(), null!, true)],
+        };
+        var plugin = new RedirectsPlugin(options);
+        await plugin.ConfigureAsync(new(dir.Root, dir.Root, [], new()), CancellationToken.None);
+        ScanPage(plugin, "index.md", "---\ntitle: Home\n---\n# Home"u8);
+        await plugin.FinalizeAsync(new(default, []), CancellationToken.None);
+        await plugin.FinalizeAsync(new(dir.Root, []), CancellationToken.None);
+
+        await Assert.That(Directory.GetFileSystemEntries(dir.Root)).IsEmpty();
+        await Assert.That(plugin.ConfigurePriority).IsEqualTo(PluginPriority.Normal);
+        await Assert.That(plugin.ScanPriority).IsEqualTo(PluginPriority.Normal);
+        await Assert.That(plugin.FinalizePriority).IsEqualTo(PluginPriority.Normal);
+    }
+
+    /// <summary>A reused plugin emits only aliases found in the current build.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task DoesNotCarryScannedAliasesIntoTheNextBuild()
+    {
+        using TempDir first = new();
+        using TempDir second = new();
+        var plugin = new RedirectsPlugin();
+        await plugin.ConfigureAsync(new(first.Root, first.Root, [], new()), CancellationToken.None);
+        ScanPage(plugin, "first.md", "---\nredirect_from: /old-first/\n---\nbody"u8);
+        await plugin.FinalizeAsync(new(first.Root, []), CancellationToken.None);
+
+        await plugin.ConfigureAsync(new(second.Root, second.Root, [], new()), CancellationToken.None);
+        ScanPage(plugin, "second.md", "---\nredirect_from: /old-second/\n---\nbody"u8);
+        await plugin.FinalizeAsync(new(second.Root, []), CancellationToken.None);
+
+        var firstRedirects = await File.ReadAllTextAsync(Path.Combine(first.Root, RedirectsFileName));
+        var secondRedirects = await File.ReadAllTextAsync(Path.Combine(second.Root, RedirectsFileName));
+        await Assert.That(firstRedirects).Contains("/old-first/");
+        await Assert.That(secondRedirects).Contains("/old-second/");
+        await Assert.That(secondRedirects).DoesNotContain("/old-first/");
     }
 
     /// <summary>Drives one Scan call against the plugin.</summary>

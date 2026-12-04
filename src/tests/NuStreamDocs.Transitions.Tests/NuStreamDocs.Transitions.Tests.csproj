@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\NuStreamDocs.Transitions\NuStreamDocs.Transitions.csproj"/>
+    <PackageReference Include="CsCheck"/>
   </ItemGroup>
 
 </Project>

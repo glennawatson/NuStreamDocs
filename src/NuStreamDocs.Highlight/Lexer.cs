@@ -28,6 +28,7 @@ public sealed class Lexer
     /// <exception cref="ArgumentException">Thrown when <paramref name="states"/> does not contain a root state.</exception>
     public Lexer(LexerRule[][] states)
     {
+        ArgumentNullException.ThrowIfNull(states);
         if (states.Length is 0)
         {
             throw new ArgumentException("Lexer state table must contain at least the root state.", nameof(states));
@@ -69,6 +70,7 @@ public sealed class Lexer
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="onToken"/> is <see langword="null"/>.</exception>
     public void Tokenize(ReadOnlySpan<byte> source, TokenSink onToken)
     {
+        ArgumentNullException.ThrowIfNull(onToken);
         DelegateTokenSink sink = new(onToken);
         Tokenize(source, ref sink);
     }
@@ -81,6 +83,7 @@ public sealed class Lexer
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="onToken"/> is <see langword="null"/>.</exception>
     public void Tokenize<TState>(ReadOnlySpan<byte> source, TState state, TokenSink<TState> onToken)
     {
+        ArgumentNullException.ThrowIfNull(onToken);
         DelegateTokenSink<TState> sink = new(state, onToken);
         Tokenize(source, ref sink);
     }
@@ -90,7 +93,7 @@ public sealed class Lexer
     /// <param name="source">UTF-8 source bytes.</param>
     /// <param name="sink">Sink invoked per token; passed by reference to avoid copying stateful structs.</param>
     public void Tokenize<TSink>(ReadOnlySpan<byte> source, ref TSink sink)
-        where TSink : struct, ITokenSink
+        where TSink : struct, ITokenSink, allows ref struct
     {
         if (source.Length is 0)
         {
@@ -124,7 +127,8 @@ public sealed class Lexer
                     cachedRules = States[currentStateId];
                 }
 
-                pos = StepOnce(source, pos, cachedRules!, ref stateStack, ref sink);
+                pos = StepOnce(source, pos, cachedRules!, ref sink, out var nextState);
+                ApplyTransition(nextState, ref stateStack);
             }
         }
         finally
@@ -161,16 +165,16 @@ public sealed class Lexer
     /// <param name="source">Full source span.</param>
     /// <param name="pos">Cursor.</param>
     /// <param name="rules">Rule list for the current state — looked up by the caller and cached across steps.</param>
-    /// <param name="stateStack">Mutable state stack.</param>
     /// <param name="sink">Token sink.</param>
+    /// <param name="nextState">Transition requested by the matching rule.</param>
     /// <returns>Next cursor position.</returns>
     private static int StepOnce<TSink>(
         ReadOnlySpan<byte> source,
         int pos,
         LexerRule[] rules,
-        ref StateStack stateStack,
-        ref TSink sink)
-        where TSink : struct, ITokenSink
+        ref TSink sink,
+        out int nextState)
+        where TSink : struct, ITokenSink, allows ref struct
     {
         var slice = source[pos..];
         var first = slice[0];
@@ -200,12 +204,13 @@ public sealed class Lexer
             }
 
             sink.OnToken(pos, matched, rule.TokenClass);
-            ApplyTransition(rule.NextState, ref stateStack);
+            nextState = rule.NextState;
             return pos + matched;
         }
 
         // No rule matched — emit the cursor byte as plain text so the walker always makes forward progress.
         sink.OnToken(pos, 1, TokenClass.Text);
+        nextState = LexerRule.NoStateChange;
         return pos + 1;
     }
 
@@ -317,34 +322,16 @@ public sealed class Lexer
         /// <summary>Grows the stack storage, preserving all active state ids.</summary>
         private void Grow()
         {
-            var newCapacity = _items.IsEmpty
-                ? StateStackInitialCapacity
-                : _items.Length * StateStackGrowthFactor;
-
+            // Grow is called only when every slot is occupied, and Rent guarantees enough space for the copy.
+            var rented = ArrayPool<int>.Shared.Rent(checked(_items.Length * StateStackGrowthFactor));
+            _items.CopyTo(rented);
             var previous = _rented;
-            var rented = ArrayPool<int>.Shared.Rent(newCapacity);
-            var committed = false;
+            _items = rented;
+            _rented = rented;
 
-            try
+            if (previous is not null)
             {
-                _items[.._count].CopyTo(rented);
-                _items = rented;
-                _rented = rented;
-                committed = true;
-            }
-            finally
-            {
-                if (committed)
-                {
-                    if (previous is not null)
-                    {
-                        ArrayPool<int>.Shared.Return(previous);
-                    }
-                }
-                else
-                {
-                    ArrayPool<int>.Shared.Return(rented);
-                }
+                ArrayPool<int>.Shared.Return(previous);
             }
         }
     }

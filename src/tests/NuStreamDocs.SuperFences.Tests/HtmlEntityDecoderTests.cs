@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Text;
 using NuStreamDocs.Markdown.Common;
 
@@ -39,6 +40,20 @@ public class HtmlEntityDecoderTests
     {
         var decoded = HtmlEntityDecoder.Decode(Encoding.UTF8.GetBytes(source));
         await Assert.That(Encoding.UTF8.GetString(decoded)).IsEqualTo(source);
+    }
+
+    /// <summary>Decoding plain or empty input into a sink preserves the accumulated bytes.</summary>
+    /// <param name="source">Text without entities.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("")]
+    [Arguments("body")]
+    public async Task DecodeIntoAppendsOnlyInputBytes(string source)
+    {
+        ArrayBufferWriter<byte> sink = new();
+        sink.Write("prefix:"u8);
+        HtmlEntityDecoder.DecodeInto(sink, Encoding.UTF8.GetBytes(source));
+        await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).IsEqualTo($"prefix:{source}");
     }
 
     /// <summary>Unknown entities are passed through one byte at a time.</summary>

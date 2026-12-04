@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Text;
+using NuStreamDocs.Markdown.Common;
 
 namespace NuStreamDocs.Emoji.Tests;
 
@@ -63,25 +64,33 @@ public class EmojiRewriterTests
         await Assert.That(Rewrite("Use `:fire:` literally and :fire: live"))
             .IsEqualTo("Use `:fire:` literally and <span class=\"twemoji\">🔥</span> live");
 
+    /// <summary>Triple backticks at the start of a line can still delimit inline code.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task LineLeadingInlineCodeDoesNotHideFollowingShortcodes() =>
+        await Assert.That(Rewrite("```:fire:``` and :fire:"))
+            .IsEqualTo("```:fire:``` and <span class=\"twemoji\">🔥</span>");
+
     /// <summary>Plain text round-trips byte-for-byte.</summary>
+    /// <param name="source">Text without emoji, including a stray fence character.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task PlainTextRoundTrips()
-    {
-        const string Source = "No shortcodes anywhere.";
-        await Assert.That(Rewrite(Source)).IsEqualTo(Source);
-    }
+    [Arguments("No shortcodes anywhere.")]
+    [Arguments("Approximately ~5 minutes.")]
+    public async Task PlainTextRoundTrips(string source) => await Assert.That(Rewrite(source)).IsEqualTo(source);
 
     /// <summary>Empty input yields empty output.</summary>
     /// <returns>Async test.</returns>
     [Test]
     public async Task EmptyInputEmptyOutput() => await Assert.That(Rewrite(string.Empty)).IsEqualTo(string.Empty);
 
-    /// <summary>Unclosed shortcode at end of line passes through unchanged.</summary>
+    /// <summary>A shortcode with no closing colon remains literal even when its body reaches end of input.</summary>
+    /// <param name="input">Markdown with an unclosed shortcode.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task UnclosedShortcodePassesThrough() => await Assert.That(Rewrite("trailing :fire never closes"))
-        .IsEqualTo("trailing :fire never closes");
+    [Arguments("trailing :fire never closes")]
+    [Arguments("trailing :fire")]
+    public async Task UnclosedShortcodePassesThrough(string input) => await Assert.That(Rewrite(input)).IsEqualTo(input);
 
     /// <summary>Identifiers using each permitted body byte (digits, underscore, hyphen, plus, dot, mixed-case letters) all parse without breaking the colon scanner.</summary>
     /// <param name="input">Source containing the candidate shortcode.</param>
@@ -100,6 +109,20 @@ public class EmojiRewriterTests
         // Result is either the verbatim input (unknown shortcode passes through) or a wrapped span.
         // Either way, the scanner must not eat colons it can't match.
         await Assert.That(output.Contains(':') || output.Contains("twemoji", StringComparison.Ordinal)).IsTrue();
+    }
+
+    /// <summary>The shared shortcode grammar accepts exactly its documented ASCII characters.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task ShortcodeBodyByteGrammar()
+    {
+        const string Punctuation = "_+-.";
+        for (var value = 0; value <= byte.MaxValue; value++)
+        {
+            var character = (char)value;
+            var expected = char.IsAsciiLetterOrDigit(character) || Punctuation.Contains(character, StringComparison.Ordinal);
+            await Assert.That(ShortcodeScanner.IsBodyByte((byte)value)).IsEqualTo(expected);
+        }
     }
 
     /// <summary>A trailing colon with nothing after passes through verbatim.</summary>

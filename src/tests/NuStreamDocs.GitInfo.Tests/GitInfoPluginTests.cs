@@ -4,6 +4,8 @@
 
 using System.Buffers;
 using System.Text;
+using System.Xml.Linq;
+using CsCheck;
 using NuStreamDocs.Building;
 using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
@@ -20,6 +22,68 @@ public class GitInfoPluginTests
 
     /// <summary>Gets a short paragraph HTML fragment reused across tests.</summary>
     private static ReadOnlySpan<byte> SampleParagraph => "<p>x</p>"u8;
+
+    /// <summary>History, overrides, and deduplicated contributors agree with the sitemap and rendered page.</summary>
+    /// <param name="cancellationToken">Cancellation for generated logs, configuration, and sitemap reads.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task GeneratedHistory_MergesOverridesAndMatchesEscapedSitemapLocations(CancellationToken cancellationToken)
+    {
+        const int Samples = 64;
+        const int MaxLabelLength = 12;
+        const int MaxContributors = 3;
+        const string Latest = "2026-11-28";
+        const string OverrideDate = "2026-12-01";
+        var labels = Gen.String[Gen.Char['a', 'z'], 1, MaxLabelLength];
+        await Gen.Select(labels, Gen.Bool, Gen.Bool, Gen.Int[1, MaxContributors]).SampleAsync(
+            async (label, escaped, withOverride, contributorLimit) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                DirectoryPath root = Path.Combine(Path.GetTempPath(), $"nd-git-model-{Guid.NewGuid():N}");
+                _ = root.Create();
+                try
+                {
+                    var route = escaped ? $"{label}&notes" : label;
+                    var file = $"{GuideDir}/{route}.md";
+                    var log = $"\u001e{Latest}\u001fZoë & Co\n{file}\n\u001e2026-11-20\u001fZoë & Co\n{file}\n\u001e2026-11-07\u001fMarta\n{file}\n";
+                    var opts = GitInfoOptions.Default with
+                    {
+                        MaxContributors = contributorLimit,
+                        LogProvider = new FixedLogProvider(Encoding.UTF8.GetBytes(log)),
+                    };
+                    var gitInfo = new GitInfoPlugin(opts);
+                    var sitemap = new SitemapPlugin();
+                    BuildConfigureContext setup = new(root, root, [], new()) { UseDirectoryUrls = true, SiteUrl = [.. "https://history.example.test/"u8] };
+                    await gitInfo.ConfigureAsync(setup, cancellationToken);
+                    await sitemap.ConfigureAsync(setup, cancellationToken);
+                    var frontmatter = withOverride ? $"---\nlast_updated: {OverrideDate}\nauthor: 'Zoë & Co'\n---\n# Guide" : "# Guide";
+                    var writer = new ArrayBufferWriter<byte>();
+                    PagePostRenderContext page = new(file, Encoding.UTF8.GetBytes(frontmatter), "<head></head><article>Guide</article>"u8, writer);
+                    gitInfo.PostRender(in page);
+                    PageScanContext scan = new(file, default, default);
+                    sitemap.Scan(in scan);
+                    await sitemap.FinalizeAsync(new(root, []), cancellationToken);
+                    await gitInfo.FinalizeAsync(new(root, []), cancellationToken);
+
+                    var expected = withOverride ? OverrideDate : Latest;
+                    var authors = contributorLimit == 1 ? "Zoë &amp; Co" : "Zoë &amp; Co, Marta";
+                    var rendered = Encoding.UTF8.GetString(writer.WrittenSpan);
+                    await Assert.That(rendered).Contains($"<meta name=\"dcterms.modified\" content=\"{expected}\">");
+                    await Assert.That(rendered).Contains($"<time datetime=\"{expected}\">{expected}</time>");
+                    await Assert.That(rendered).Contains($"Contributors: {authors}</span>");
+                    var sitemapXml = XDocument.Parse(await File.ReadAllTextAsync(root.File("sitemap.xml"), cancellationToken));
+                    XNamespace ns = "http://www.sitemaps.org/schemas/sitemap/0.9";
+                    var location = sitemapXml.Root!.Element(ns + "url")!;
+                    await Assert.That(location.Element(ns + "loc")?.Value).IsEqualTo($"https://history.example.test/{GuideDir}/{route}/");
+                    await Assert.That(location.Element(ns + "lastmod")?.Value).IsEqualTo(expected);
+                }
+                finally
+                {
+                    root.DeleteRecursive(true);
+                }
+            },
+            iter: Samples);
+    }
 
     /// <summary>Full site build injects <c>dcterms.modified</c>, renders the contributor footer, ships CSS, and enriches <c>sitemap.xml</c>.</summary>
     /// <returns>Async test.</returns>

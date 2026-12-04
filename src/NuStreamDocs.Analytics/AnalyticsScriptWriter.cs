@@ -108,9 +108,7 @@ internal static class AnalyticsScriptWriter
 
             case AnalyticsProvider.GoogleAnalytics:
             {
-                WriteScriptOpen(writer, "<script async src=\""u8, scriptUrl);
-                HeadExtraWriter.WriteUtf8(writer, "?id="u8);
-                HeadExtraWriter.WriteUtf8(writer, siteId);
+                WriteGoogleScriptUrl(writer, scriptUrl, siteId);
                 WriteScriptAttributes(writer, scriptUrl, options.ScriptIntegrity);
                 HeadExtraWriter.WriteUtf8(writer, "></script>\n"u8);
                 HeadExtraWriter.WriteUtf8(writer, "<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','"u8);
@@ -144,17 +142,39 @@ internal static class AnalyticsScriptWriter
         }
     }
 
+    /// <summary>Starts a Google Analytics script tag and adds the measurement ID to the script URL query.</summary>
+    /// <param name="writer">UTF-8 sink for the page head.</param>
+    /// <param name="scriptUrl">Tracking script address.</param>
+    /// <param name="siteId">Validated Google Analytics measurement ID.</param>
+    private static void WriteGoogleScriptUrl(IBufferWriter<byte> writer, ReadOnlySpan<byte> scriptUrl, ReadOnlySpan<byte> siteId)
+    {
+        var fragmentStart = scriptUrl.IndexOf((byte)'#');
+        var address = fragmentStart < 0 ? scriptUrl : scriptUrl[..fragmentStart];
+        WriteScriptOpen(writer, "<script async src=\""u8, address);
+        var queryStart = address.IndexOf((byte)'?');
+        var parameter = queryStart switch
+        {
+            < 0 => "?id="u8,
+            _ when queryStart == address.Length - 1 || address[^1] is (byte)'&' => "id="u8,
+            _ => "&amp;id="u8,
+        };
+        HeadExtraWriter.WriteUtf8(writer, parameter);
+        HeadExtraWriter.WriteUtf8(writer, siteId);
+        HtmlEscape.EscapeAttribute(scriptUrl[address.Length..], writer);
+    }
+
     /// <summary>Validates a configured integrity hash and checks the script address.</summary>
     /// <param name="options">Analytics options.</param>
     /// <exception cref="ArgumentException">The integrity hash or the associated script URL is invalid.</exception>
     private static void ValidateIntegrity(AnalyticsOptions options)
     {
-        if (options.ScriptIntegrity is [])
+        var integrity = options.ScriptIntegrity.AsSpan();
+        if (integrity.IsEmpty)
         {
             return;
         }
 
-        if (options.ScriptUrl is [] || !IsIntegrityHash(options.ScriptIntegrity))
+        if (options.ScriptUrl is [] || !IsIntegrityHash(integrity))
         {
             throw new ArgumentException(
                 "ScriptIntegrity requires an explicit ScriptUrl and one Base64-encoded SHA-256, SHA-384 or SHA-512 integrity hash.",

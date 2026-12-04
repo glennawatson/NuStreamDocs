@@ -5,6 +5,7 @@
 using System.Buffers;
 using System.Runtime.CompilerServices;
 using NuStreamDocs.Common;
+using NuStreamDocs.Html;
 using NuStreamDocs.Markdown.Common;
 
 namespace NuStreamDocs.Keys;
@@ -15,12 +16,15 @@ internal static class KeysRewriter
     /// <summary>Width of the <c>++</c> opening/closing marker.</summary>
     private const int MarkerLength = 2;
 
+    /// <summary>Bytes that can start shortcuts or code.</summary>
+    private static readonly SearchValues<byte> ScanBytes = CodeAwareRewriter.CreateScanBytes("+"u8);
+
     /// <summary>Rewrites <paramref name="source"/> into <paramref name="writer"/>.</summary>
     /// <param name="source">UTF-8 markdown bytes.</param>
     /// <param name="writer">UTF-8 sink.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void Rewrite(ReadOnlySpan<byte> source, IBufferWriter<byte> writer) =>
-        CodeAwareRewriter.Run(source, writer, TryRewriteKeys);
+        CodeAwareRewriter.Run(source, writer, TryRewriteKeys, ScanBytes);
 
     /// <summary>Tries to match a <c>++…++</c> shortcut starting at <paramref name="offset"/>.</summary>
     /// <param name="source">UTF-8 source.</param>
@@ -48,13 +52,7 @@ internal static class KeysRewriter
             return false;
         }
 
-        var content = source[contentStart..contentEnd];
-        if (content.IsEmpty)
-        {
-            return false;
-        }
-
-        EmitKeysSpan(content, writer);
+        EmitKeysSpan(source[contentStart..contentEnd], writer);
         consumed = contentEnd + MarkerLength - offset;
         return true;
     }
@@ -122,11 +120,11 @@ internal static class KeysRewriter
         writer.Write("<kbd class=\"key-"u8);
         WriteSanitizedClass(writer, lookup);
         writer.Write("\">"u8);
-        writer.Write(token);
+        HtmlEscape.EscapeCode(token, writer);
         writer.Write("</kbd>"u8);
     }
 
-    /// <summary>Writes <paramref name="text"/> as UTF-8, replacing non-class-safe ASCII bytes with <c>-</c> and discarding non-ASCII bytes.</summary>
+    /// <summary>Writes a class suffix, replacing each byte outside lowercase ASCII letters, digits, or hyphens with <c>-</c>.</summary>
     /// <param name="writer">Sink.</param>
     /// <param name="text">Lower-cased UTF-8 token bytes.</param>
     private static void WriteSanitizedClass(IBufferWriter<byte> writer, ReadOnlySpan<byte> text)
@@ -143,13 +141,13 @@ internal static class KeysRewriter
 
     /// <summary>Searches for the matching <c>++</c> on the same line.</summary>
     /// <param name="source">UTF-8 source.</param>
-    /// <param name="start">Offset just past the opening <c>++</c>.</param>
+    /// <param name="start">Offset of an existing byte immediately after the opening <c>++</c>.</param>
     /// <param name="contentEnd">Offset of the first byte of the closing marker on success.</param>
     /// <returns>True when a closer was found.</returns>
     private static bool TryFindClose(ReadOnlySpan<byte> source, int start, out int contentEnd)
     {
         contentEnd = 0;
-        if (start >= source.Length || source[start] is (byte)' ' or (byte)'+' or (byte)'\n')
+        if (source[start] is (byte)' ' or (byte)'+' or (byte)'\n')
         {
             return false;
         }

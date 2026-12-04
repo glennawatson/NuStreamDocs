@@ -11,12 +11,15 @@ namespace NuStreamDocs.Emoji;
 /// <summary>Rewrites known <c>:shortcode:</c> tokens into <c>&lt;span class="twemoji"&gt;</c> wrappers. Code spans pass through; unknown shortcodes are left alone.</summary>
 internal static class EmojiRewriter
 {
+    /// <summary>Bytes that can start shortcodes or code.</summary>
+    private static readonly SearchValues<byte> ScanBytes = CodeAwareRewriter.CreateScanBytes(":"u8);
+
     /// <summary>Rewrites <paramref name="source"/> into <paramref name="writer"/>.</summary>
     /// <param name="source">UTF-8 markdown bytes.</param>
     /// <param name="writer">UTF-8 sink.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void Rewrite(ReadOnlySpan<byte> source, IBufferWriter<byte> writer) =>
-        CodeAwareRewriter.Run(source, writer, TryRewriteShortcode);
+        CodeAwareRewriter.Run(source, writer, TryRewriteShortcode, ScanBytes);
 
     /// <summary>Tries to match a <c>:shortcode:</c> at <paramref name="offset"/>.</summary>
     /// <param name="source">UTF-8 source.</param>

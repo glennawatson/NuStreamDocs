@@ -62,7 +62,13 @@ public sealed class AsyncApiContentLoader : IContentLoader
     {
         var raw = _inlineBytes
             ?? await SchemaSourceHelper.ReadLocalFileAsync(_specFile, context.InputRoot, "AsyncAPI", cancellationToken).ConfigureAwait(false);
-        var json = SchemaSourceHelper.NormalizeJsonOrYaml(raw);
-        return AsyncApiPageBuilder.Build(json, _routePrefix, _fallbackName);
+        if (SchemaSourceHelper.HasJsonOpeningDelimiter(raw))
+        {
+            return AsyncApiPageBuilder.Build(raw, _routePrefix, _fallbackName);
+        }
+
+        using var rental = PageBuilderPool.Rent(Math.Max(1, raw.Length));
+        SchemaSourceHelper.WriteYamlAsJson(raw, rental.Writer);
+        return AsyncApiPageBuilder.Build(rental.Writer.WrittenSpan, _routePrefix, _fallbackName);
     }
 }

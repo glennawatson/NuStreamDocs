@@ -2,7 +2,11 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
+using System.Text;
 using NuStreamDocs.Building;
+using NuStreamDocs.Common;
+using NuStreamDocs.Plugins;
 using NuStreamDocs.Plugins.ExtraAssets;
 
 namespace NuStreamDocs.Tests;
@@ -95,5 +99,93 @@ public class DocBuilderExtraAssetsExtensionsTests
         await Assert.That(builder.AddExtraJsLink("https://x.test/a.js")).IsSameReferenceAs(builder);
         await Assert.That(builder.AddExtraJsLink("https://x.test/a.js", "https://x.test/b.js"))
             .IsSameReferenceAs(builder);
+    }
+
+    /// <summary>Local, inline, embedded, and remote modules emit in registration order.</summary>
+    /// <param name="cancellationToken">Cancellation for fixture I/O.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task ModuleRegistrationShipsTheExpectedAssets(CancellationToken cancellationToken)
+    {
+        using var fixture = TempBuildFixture.Create();
+        var css = Path.Join(fixture.Input, "extra.css");
+        var script = Path.Join(fixture.Input, "plain.js");
+        var moduleA = Path.Join(fixture.Input, "first.js");
+        var moduleB = Path.Join(fixture.Input, "second.js");
+        await File.WriteAllTextAsync(css, "body{}", cancellationToken);
+        await File.WriteAllTextAsync(script, "plain();", cancellationToken);
+        await File.WriteAllTextAsync(moduleA, "export const first = 1;", cancellationToken);
+        await File.WriteAllTextAsync(moduleB, "export const second = 2;", cancellationToken);
+        var builder = new DocBuilder()
+            .AddExtraCss((FilePath)css)
+            .AddExtraJs((FilePath)script)
+            .AddExtraJsModule((FilePath)moduleA)
+            .AddExtraJsModule([moduleB])
+            .AddExtraJsModuleInline("inline.js", [.. "export {};"u8])
+            .AddExtraJsModuleEmbedded(typeof(DocBuilderExtraAssetsExtensionsTests).Assembly, "NuStreamDocs.Tests.sample.txt", "resource.js")
+            .AddExtraJsModuleLink("https://example.test/remote.js");
+        var plugin = builder.GetOrAddPlugin<ExtraAssetsPlugin>();
+
+        await plugin.ConfigureAsync(new(fixture.Input, fixture.Output, [plugin], new()), cancellationToken);
+
+        ArrayBufferWriter<byte> head = new();
+        plugin.WriteHeadExtra(head);
+        string[] expected =
+        [
+            "<link rel=\"stylesheet\" href=\"/assets/extra/extra.css\">",
+            "<script src=\"/assets/extra/plain.js\" defer></script>",
+            "<script src=\"/assets/extra/first.js\" type=\"module\"></script>",
+            "<script src=\"/assets/extra/second.js\" type=\"module\"></script>",
+            "<script src=\"/assets/extra/inline.js\" type=\"module\"></script>",
+            "<script src=\"/assets/extra/resource.js\" type=\"module\"></script>",
+            "<script src=\"https://example.test/remote.js\" type=\"module\"></script>",
+        ];
+        await Assert.That(Encoding.UTF8.GetString(head.WrittenSpan)).IsEqualTo(string.Concat(expected));
+        await Assert.That(plugin.StaticAssets.Length).IsEqualTo(expected.Length - 1);
+    }
+
+    /// <summary>Reconfiguring a reusable builder replaces the previous file bytes without adding duplicate paths.</summary>
+    /// <param name="cancellationToken">Cancellation for fixture I/O.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task ReconfigureReplacesPublishedAssetBytes(CancellationToken cancellationToken)
+    {
+        using var fixture = TempBuildFixture.Create();
+        var path = Path.Join(fixture.Input, "extra.js");
+        var builder = new DocBuilder().AddExtraJsModule((FilePath)path);
+        var plugin = builder.GetOrAddPlugin<ExtraAssetsPlugin>();
+        var context = new BuildConfigureContext(fixture.Input, fixture.Output, [plugin], new());
+        await File.WriteAllTextAsync(path, "old();", cancellationToken);
+        await plugin.ConfigureAsync(context, cancellationToken);
+        var initialAssets = plugin.StaticAssets;
+        await File.WriteAllTextAsync(path, "newer();", cancellationToken);
+
+        await plugin.ConfigureAsync(context, cancellationToken);
+
+        var assets = plugin.StaticAssets;
+        await Assert.That(assets.Length).IsEqualTo(1);
+        await Assert.That(Encoding.UTF8.GetString(assets[0].Bytes)).IsEqualTo("newer();");
+        await Assert.That(Encoding.UTF8.GetString(initialAssets[0].Bytes)).IsEqualTo("old();");
+    }
+
+    /// <summary>A missing file during reconfiguration leaves the previously published assets and tags intact.</summary>
+    /// <param name="cancellationToken">Cancellation for loading the configured assets.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task FailedReconfigureDoesNotPublishPartialAssets(CancellationToken cancellationToken)
+    {
+        using var fixture = TempBuildFixture.Create();
+        var builder = new DocBuilder().AddExtraJsModuleInline("first.js", [.. "export {};"u8]);
+        var plugin = builder.GetOrAddPlugin<ExtraAssetsPlugin>();
+        var context = new BuildConfigureContext(fixture.Input, fixture.Output, [plugin], new());
+        await plugin.ConfigureAsync(context, cancellationToken);
+        _ = builder.AddExtraJsModule((FilePath)Path.Join(fixture.Input, "missing.js"));
+
+        await Assert.That(() => plugin.ConfigureAsync(context, cancellationToken).AsTask()).Throws<FileNotFoundException>();
+
+        ArrayBufferWriter<byte> head = new();
+        plugin.WriteHeadExtra(head);
+        await Assert.That(plugin.StaticAssets.Length).IsEqualTo(1);
+        await Assert.That(Encoding.UTF8.GetString(head.WrittenSpan)).IsEqualTo("<script src=\"/assets/extra/first.js\" type=\"module\"></script>");
     }
 }

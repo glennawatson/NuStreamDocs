@@ -608,6 +608,10 @@ spelling changes upstream.
 
 - TUnit + Verify under `src/tests/`. Treat tests as documentation —
   the names and asserts should communicate the contract.
+- For an MTP coverage audit, use `--results-directory-layout per-module`
+  and inspect the original Cobertura report for each target framework.
+  The merged report can drop partially covered branch outcomes and report
+  100% even when neither original report reached it.
 - BenchmarkDotNet under `src/benchmarks/`. Always include
   `[MemoryDiagnoser]`; track allocations alongside throughput.
 - Add a benchmark when you add a hot-path feature; add a regression

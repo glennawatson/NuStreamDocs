@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using NuStreamDocs.Building;
@@ -51,6 +52,75 @@ public class BuildPipelineTests
         await Assert.That(count).IsEqualTo(ExpectedPageCount);
         await Assert.That(File.Exists(Path.Combine(fixture.Output, "a.html"))).IsTrue();
         await Assert.That(File.Exists(Path.Combine(fixture.Output, GuideDirectory, "b.html"))).IsTrue();
+    }
+
+    /// <summary>Writing a root page still works if the output root was removed before the write.</summary>
+    /// <param name="cancellationToken">Cancellation for reading back the test page.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task RootPageWriteRecreatesMissingOutputDirectory(CancellationToken cancellationToken)
+    {
+        using var fixture = TempBuildFixture.Create();
+        var file = Path.Combine(fixture.Output, IndexOutputFileName);
+        var outputRoot = $"{fixture.Output}{Path.DirectorySeparatorChar}";
+
+        BuildPipelinePageProcessor.WriteOutputPage(outputRoot, file, "rendered page"u8);
+
+        var result = await File.ReadAllBytesAsync(file, cancellationToken);
+        await Assert.That(result.AsSpan().SequenceEqual("rendered page"u8)).IsTrue();
+    }
+
+    /// <summary>A missing output filename is rejected without trying to create a directory from it.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task PageWriteRequiresAFileName()
+    {
+        using var fixture = TempBuildFixture.Create();
+        await Assert.That(() => BuildPipelinePageProcessor.WriteOutputPage(fixture.Output, string.Empty, "body"u8)).Throws<ArgumentException>();
+    }
+
+    /// <summary>An absent filter permits page discovery and authored asset copying.</summary>
+    /// <param name="cancellationToken">Cancellation for fixture preparation and building.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task AbsentFilterAllowsPagesAndAssets(CancellationToken cancellationToken)
+    {
+        using var fixture = TempBuildFixture.Create();
+        const string AssetName = "diagram.svg";
+        await File.WriteAllTextAsync(Path.Combine(fixture.Input, IndexFileName), "# Index", cancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(fixture.Input, AssetName), "<svg/>", cancellationToken);
+        var options = BuildPipelineOptions.Default with { Filter = null!, SiteName = null!, SiteUrl = null!, SiteAuthor = null! };
+
+        var count = await BuildPipeline.RunAsync(fixture.Input, fixture.Output, [new CountingPlugin()], options, cancellationToken);
+
+        await Assert.That(count).IsEqualTo(1);
+        await Assert.That(File.Exists(Path.Combine(fixture.Output, IndexOutputFileName))).IsTrue();
+        await Assert.That(File.Exists(Path.Combine(fixture.Output, AssetName))).IsTrue();
+    }
+
+    /// <summary>An empty cross-page marker is not registered for every rendered page.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyCrossPageMarkerIsRejected()
+    {
+        CrossPageMarkerRegistry registry = new();
+        await Assert.That(() => registry.Register([])).Throws<ArgumentException>();
+        await Assert.That(registry.Markers.Count).IsEqualTo(0);
+    }
+
+    /// <summary>A post-resolve plugin receives buffered pages even without a resolve plugin.</summary>
+    /// <param name="cancellationToken">Cancellation for fixture setup and building.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task BuildWithOnlyPostResolvePlugin(CancellationToken cancellationToken)
+    {
+        using var fixture = TempBuildFixture.Create();
+        await File.WriteAllTextAsync(Path.Combine(fixture.Input, IndexFileName), "# Index", cancellationToken);
+        var count = await BuildPipeline.RunAsync(fixture.Input, fixture.Output, [new AppendAfterResolve()], cancellationToken);
+
+        await Assert.That(count).IsEqualTo(1);
+        var html = await File.ReadAllTextAsync(Path.Combine(fixture.Output, IndexOutputFileName), cancellationToken);
+        await Assert.That(html).Contains("<!-- after resolve -->");
     }
 
     /// <summary>Plugins registered via the builder receive page-render hooks during the pipeline.</summary>
@@ -240,23 +310,29 @@ public class BuildPipelineTests
     }
 
     /// <summary>Multiple preprocessors thread the bytes through every one (ping-pong scratch buffers).</summary>
+    /// <param name="markdown">The source sent through the preprocessors.</param>
+    /// <param name="expected">The HTML fragment after both preprocessors.</param>
+    /// <param name="cancellationToken">The test cancellation token.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task MultiplePreprocessorsAreChained()
+    [Arguments("AAA\n", "<p>CCC</p>")]
+    [Arguments("[AAA][label]\n\n[label]: /AAA\n", "<a href=\"/CCC\">CCC</a>")]
+    [Arguments("[link][label]\n\n[label]: /help\n", "<a href=\"/help\">link</a>")]
+    public async Task MultiplePreprocessorsAreChained(string markdown, string expected, CancellationToken cancellationToken)
     {
         using var fixture = TempBuildFixture.Create();
-        await File.WriteAllTextAsync(Path.Combine(fixture.Input, "page.md"), "AAA\n");
+        await File.WriteAllTextAsync(Path.Combine(fixture.Input, "page.md"), markdown, cancellationToken);
 
         var processed = await BuildPipeline.RunAsync(
             fixture.Input,
             fixture.Output,
             [new ReplaceAToB(), new ReplaceBToC()],
             BuildPipelineOptions.Default,
-            CancellationToken.None);
+            cancellationToken);
 
         await Assert.That(processed).IsEqualTo(1);
-        var html = await File.ReadAllTextAsync(Path.Combine(fixture.Output, "page.html"));
-        await Assert.That(html).Contains("CCC");
+        var html = await File.ReadAllTextAsync(Path.Combine(fixture.Output, "page.html"), cancellationToken);
+        await Assert.That(html).Contains(expected);
     }
 
     /// <summary>Empty inputRoot or outputRoot or null plugins are rejected.</summary>
@@ -266,6 +342,27 @@ public class BuildPipelineTests
     {
         await Assert.That(static () => BuildPipeline.RunAsync(string.Empty, "/out", [])).Throws<ArgumentException>();
         await Assert.That(static () => BuildPipeline.RunAsync("/in", string.Empty, [])).Throws<ArgumentException>();
+    }
+
+    /// <summary>Marks pages written after the cross-page barrier.</summary>
+    private sealed class AppendAfterResolve : IPagePostResolvePlugin
+    {
+        /// <inheritdoc/>
+        public ReadOnlySpan<byte> Name => "append-after-resolve"u8;
+
+        /// <inheritdoc/>
+        public PluginPriority PostResolvePriority => PluginPriority.Normal;
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool NeedsRewrite(ReadOnlySpan<byte> html) => !html.IsEmpty;
+
+        /// <inheritdoc/>
+        public void Rewrite(in PagePostResolveContext context)
+        {
+            context.Output.Write(context.Html);
+            context.Output.Write("<!-- after resolve -->"u8);
+        }
     }
 
     /// <summary>Registers a generated index page.</summary>
@@ -320,7 +417,7 @@ public class BuildPipelineTests
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool NeedsRewrite(ReadOnlySpan<byte> source) => true;
+        public bool NeedsRewrite(ReadOnlySpan<byte> source) => source.Contains((byte)'A');
 
         /// <inheritdoc/>
         public void PreRender(in PagePreRenderContext context)
@@ -347,7 +444,7 @@ public class BuildPipelineTests
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool NeedsRewrite(ReadOnlySpan<byte> source) => true;
+        public bool NeedsRewrite(ReadOnlySpan<byte> source) => source.Contains((byte)'B');
 
         /// <inheritdoc/>
         public void PreRender(in PagePreRenderContext context)

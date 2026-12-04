@@ -68,6 +68,26 @@ public class SmartSymbolsParameterizedTests
     public async Task MalformedTokensUntouched(string malformed) =>
         await Assert.That(Rewrite($"a {malformed}")).IsEqualTo($"a {malformed}");
 
+    /// <summary>No single byte matches a smart-symbol token.</summary>
+    /// <param name="cancellationToken">Cancellation for the exhaustive input scan.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task SingleByteNeverMatches(CancellationToken cancellationToken)
+    {
+        var input = new byte[1];
+        var sink = new ArrayBufferWriter<byte>();
+        for (var value = 0; value <= byte.MaxValue; value++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            input[0] = (byte)value;
+            var matched = SmartSymbolsRewriter.TrySubstitute(input, 0, sink, out var consumed);
+            await Assert.That(matched).IsFalse();
+            await Assert.That(consumed).IsEqualTo(0);
+        }
+
+        await Assert.That(sink.WrittenCount).IsEqualTo(0);
+    }
+
     /// <summary>Helper that runs the rewriter and decodes UTF-8 output.</summary>
     /// <param name="input">Source text.</param>
     /// <returns>Rewritten text.</returns>

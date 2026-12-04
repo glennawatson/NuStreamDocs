@@ -40,16 +40,8 @@ internal sealed class PagefindProcess : IPagefindProcess
     }
 
     /// <inheritdoc/>
-    public void KillIfRunning()
-    {
-        try
-        {
-            _process.Kill(true);
-        }
-        catch (InvalidOperationException) when (_process.HasExited)
-        {
-        }
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void KillIfRunning() => _process.Kill(entireProcessTree: true);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

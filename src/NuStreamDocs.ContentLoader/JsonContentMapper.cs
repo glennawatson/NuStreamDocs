@@ -5,6 +5,7 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
+using NuStreamDocs.Common;
 using NuStreamDocs.ContentLoader.Logging;
 using NuStreamDocs.Plugins;
 
@@ -18,6 +19,9 @@ namespace NuStreamDocs.ContentLoader;
 /// </summary>
 internal static class JsonContentMapper
 {
+    /// <summary>Initial output capacity for the stages of a typical small Markdown page.</summary>
+    private const int PageBufferHint = 256;
+
     /// <summary>Maps <paramref name="json"/> through <paramref name="mapping"/>.</summary>
     /// <param name="json">UTF-8 JSON bytes.</param>
     /// <param name="mapping">Field mapping.</param>
@@ -37,24 +41,23 @@ internal static class JsonContentMapper
 
         var template = RouteTemplate.Parse(mapping.RouteTemplate)
                        ?? throw new ContentLoaderException("Route template has an unclosed '{' placeholder.");
-        var name = Encoding.UTF8.GetString(loaderName);
-        var routeTemplateText = Encoding.UTF8.GetString(mapping.RouteTemplate);
-
+        ApiCompatString warningName = default;
+        ApiCompatString warningTemplate = default;
         List<SyntheticPage> pages = [];
         try
         {
             Utf8JsonReader reader = new(json);
             if (!AdvanceToCollection(ref reader, mapping.CollectionPointer))
             {
-                ContentLoaderLoggingHelper.LogCollectionPointerMissed(
-                    logger,
-                    name,
-                    Encoding.UTF8.GetString(mapping.CollectionPointer));
+                LogMissingCollection(logger, loaderName, mapping.CollectionPointer);
                 return [];
             }
 
-            RenderBuffers buffers = new(template.PlaceholderCount);
-            while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+            using var markdown = PageBuilderPool.Rent(PageBufferHint);
+            using var frontmatter = PageBuilderPool.Rent(PageBufferHint);
+            using var body = PageBuilderPool.Rent(PageBufferHint);
+            RenderBuffers buffers = new(template.PlaceholderCount, markdown.Writer, frontmatter.Writer, body.Writer);
+            while (ReadNextToken(ref reader) != JsonTokenType.EndArray)
             {
                 if (reader.TokenType != JsonTokenType.StartObject)
                 {
@@ -69,9 +72,15 @@ internal static class JsonContentMapper
                 {
                     pages.Add(page);
                 }
-                else
+                else if (logger.IsEnabled(LogLevel.Warning))
                 {
-                    ContentLoaderLoggingHelper.LogSkippedEntry(logger, name, routeTemplateText);
+                    if (warningName.Value is null)
+                    {
+                        warningName = Encoding.UTF8.GetString(loaderName);
+                        warningTemplate = Encoding.UTF8.GetString(mapping.RouteTemplate);
+                    }
+
+                    ContentLoaderLoggingHelper.LogSkippedEntry(logger, warningName, warningTemplate);
                 }
             }
         }
@@ -83,23 +92,34 @@ internal static class JsonContentMapper
         return [.. pages];
     }
 
+    /// <summary>Warns that the collection pointer did not resolve to an array.</summary>
+    /// <param name="logger">Target logger.</param>
+    /// <param name="loaderName">Loader name.</param>
+    /// <param name="pointer">The dotted collection pointer.</param>
+    private static void LogMissingCollection(ILogger logger, ReadOnlySpan<byte> loaderName, ReadOnlySpan<byte> pointer)
+    {
+        if (logger.IsEnabled(LogLevel.Warning))
+        {
+            ContentLoaderLoggingHelper.LogCollectionPointerMissed(
+                logger,
+                Encoding.UTF8.GetString(loaderName),
+                Encoding.UTF8.GetString(pointer));
+        }
+    }
+
     /// <summary>Advances <paramref name="reader"/> to the start of the collection array (the root, or via the dotted pointer).</summary>
     /// <param name="reader">Reader at the document start.</param>
     /// <param name="pointer">Dotted object-property path; empty means the root is the array.</param>
     /// <returns><see langword="true"/> when the path resolves to a JSON array.</returns>
     private static bool AdvanceToCollection(ref Utf8JsonReader reader, byte[] pointer)
     {
-        if (!reader.Read())
-        {
-            return false;
-        }
-
+        var rootToken = ReadNextToken(ref reader);
         if (pointer.Length == 0)
         {
-            return reader.TokenType == JsonTokenType.StartArray;
+            return rootToken == JsonTokenType.StartArray;
         }
 
-        if (reader.TokenType != JsonTokenType.StartObject)
+        if (rootToken != JsonTokenType.StartObject)
         {
             return false;
         }
@@ -136,14 +156,10 @@ internal static class JsonContentMapper
     /// <returns><see langword="true"/> when found; the reader is then on the property's value.</returns>
     private static bool AdvanceToProperty(ref Utf8JsonReader reader, ReadOnlySpan<byte> name)
     {
-        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        while (ReadNextToken(ref reader) == JsonTokenType.PropertyName)
         {
             var match = reader.ValueTextEquals(name);
-            if (!reader.Read())
-            {
-                return false;
-            }
-
+            _ = reader.Read();
             if (match)
             {
                 return true;
@@ -200,22 +216,15 @@ internal static class JsonContentMapper
         RenderBuffers buffers)
     {
         Utf8JsonReader reader = new(entrySpan);
-        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
-        {
-            return;
-        }
+        _ = reader.Read();
 
-        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        while (ReadNextToken(ref reader) == JsonTokenType.PropertyName)
         {
             var slot = template.FindSlot(ref reader);
             var isBody = mapping.BodyKey is [_, ..] && reader.ValueTextEquals(mapping.BodyKey);
             var inFrontmatter = !isBody && IsWhitelisted(mapping.FrontmatterKeys, ref reader);
             var nameBytes = reader.ValueSpan;
-            if (!reader.Read())
-            {
-                return;
-            }
-
+            _ = reader.Read();
             ConsumeValue(ref reader, entrySpan, nameBytes, slot, isBody, inFrontmatter, buffers);
         }
     }
@@ -269,7 +278,7 @@ internal static class JsonContentMapper
     /// <returns><see langword="true"/> when the property should flow into frontmatter.</returns>
     private static bool IsWhitelisted(byte[][] whitelist, scoped ref Utf8JsonReader reader)
     {
-        if (whitelist is [])
+        if (whitelist.Length is 0)
         {
             return true;
         }
@@ -287,21 +296,23 @@ internal static class JsonContentMapper
 
     /// <summary>
     /// Captures the current value into placeholder slot <paramref name="slot"/> when it is a usable
-    /// scalar — the content of an unescaped string, or the literal of a number / boolean.
+    /// scalar: the decoded content of a string, or the literal of a number or boolean.
     /// </summary>
     /// <param name="reader">Reader positioned on a value token.</param>
     /// <param name="slot">Placeholder slot.</param>
     /// <param name="buffers">Buffers holding the placeholder store.</param>
     private static void CaptureScalarSlot(scoped ref Utf8JsonReader reader, int slot, RenderBuffers buffers)
     {
-        var isScalar = reader.TokenType is JsonTokenType.Number or JsonTokenType.True or JsonTokenType.False
-                       || (reader.TokenType == JsonTokenType.String && !reader.ValueIsEscaped);
-        if (!isScalar)
+        if (reader.TokenType is JsonTokenType.String && reader.ValueIsEscaped)
         {
+            buffers.CaptureEscapedSlot(slot, ref reader);
             return;
         }
 
-        buffers.CaptureSlot(slot, reader.ValueSpan);
+        if (reader.TokenType is JsonTokenType.String or JsonTokenType.Number or JsonTokenType.True or JsonTokenType.False)
+        {
+            buffers.CaptureSlot(slot, reader.ValueSpan);
+        }
     }
 
     /// <summary>Copies the unescaped UTF-8 bytes of the current string token to <paramref name="writer"/>.</summary>
@@ -318,12 +329,22 @@ internal static class JsonContentMapper
     /// <param name="writer">Destination.</param>
     private static void EnsureTrailingNewline(ArrayBufferWriter<byte> writer)
     {
-        if (writer.WrittenSpan is [.., var last] && last == (byte)'\n')
+        if (writer.WrittenSpan[^1] is (byte)'\n')
         {
             return;
         }
 
         writer.Write("\n"u8);
+    }
+
+    /// <summary>Advances the reader to the next token in the complete JSON buffer.</summary>
+    /// <param name="reader">The source reader.</param>
+    /// <returns>The token type.</returns>
+    private static JsonTokenType ReadNextToken(ref Utf8JsonReader reader)
+    {
+        // Inside a container, the final-block reader throws on incomplete JSON instead of returning at EOF.
+        _ = reader.Read();
+        return reader.TokenType;
     }
 
     /// <summary>One literal run or one <c>{field}</c> placeholder of a parsed route template.</summary>
@@ -451,9 +472,6 @@ internal static class JsonContentMapper
     /// <summary>Reused per-entry output buffers — Markdown, frontmatter, body, route, and a packed placeholder-value store.</summary>
     private sealed class RenderBuffers
     {
-        /// <summary>Initial Markdown buffer capacity; pages are typically a few hundred bytes.</summary>
-        private const int InitialMarkdownCapacity = 256;
-
         /// <summary>Packed placeholder-value bytes; <see cref="_slots"/> indexes into this.</summary>
         private readonly ArrayBufferWriter<byte> _placeholderStore = new();
 
@@ -462,16 +480,29 @@ internal static class JsonContentMapper
 
         /// <summary>Initializes a new instance of the <see cref="RenderBuffers"/> class.</summary>
         /// <param name="placeholderCount">Number of placeholder slots to track.</param>
-        public RenderBuffers(int placeholderCount) => _slots = new (int Start, int Length)[placeholderCount];
+        /// <param name="markdown">Destination for assembled Markdown.</param>
+        /// <param name="frontmatter">Destination for the frontmatter fields.</param>
+        /// <param name="body">Destination for body bytes.</param>
+        public RenderBuffers(
+            int placeholderCount,
+            ArrayBufferWriter<byte> markdown,
+            ArrayBufferWriter<byte> frontmatter,
+            ArrayBufferWriter<byte> body)
+        {
+            _slots = new (int Start, int Length)[placeholderCount];
+            Markdown = markdown;
+            Frontmatter = frontmatter;
+            Body = body;
+        }
 
         /// <summary>Gets the Markdown output buffer.</summary>
-        public ArrayBufferWriter<byte> Markdown { get; } = new(InitialMarkdownCapacity);
+        public ArrayBufferWriter<byte> Markdown { get; }
 
         /// <summary>Gets the frontmatter output buffer.</summary>
-        public ArrayBufferWriter<byte> Frontmatter { get; } = new();
+        public ArrayBufferWriter<byte> Frontmatter { get; }
 
         /// <summary>Gets the body output buffer.</summary>
-        public ArrayBufferWriter<byte> Body { get; } = new();
+        public ArrayBufferWriter<byte> Body { get; }
 
         /// <summary>Gets the route output buffer.</summary>
         public ArrayBufferWriter<byte> Route { get; } = new();
@@ -495,6 +526,26 @@ internal static class JsonContentMapper
             var start = _placeholderStore.WrittenCount;
             _placeholderStore.Write(value);
             _slots[slot] = (start, value.Length);
+        }
+
+        /// <summary>Records the decoded bytes of an escaped string in a route placeholder.</summary>
+        /// <param name="slot">Placeholder slot.</param>
+        /// <param name="reader">Reader positioned on a string token.</param>
+        public void CaptureEscapedSlot(int slot, scoped ref Utf8JsonReader reader)
+        {
+            var start = _placeholderStore.WrittenCount;
+            var destination = _placeholderStore.GetSpan(reader.ValueSpan.Length);
+            var length = reader.CopyString(destination);
+            var value = destination[..length];
+
+            // Control bytes and backslashes cannot occur literally in a JSON route string.
+            if (value.IndexOfAnyInRange((byte)0, (byte)0x1F) >= 0 || value.Contains((byte)'\\'))
+            {
+                return;
+            }
+
+            _placeholderStore.Advance(length);
+            _slots[slot] = (start, length);
         }
 
         /// <summary>Writes the captured bytes for placeholder slot <paramref name="slot"/> to <paramref name="writer"/>.</summary>

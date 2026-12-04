@@ -42,20 +42,22 @@ public sealed class LightboxPlugin : IPagePostRenderPlugin, IHeadExtraProvider
     /// <inheritdoc/>
     public void WriteHeadExtra(IBufferWriter<byte> writer)
     {
-        if (_options.StylesheetUrl is [_, ..])
+        var stylesheetUrl = _options.StylesheetUrl.AsSpan();
+        if (!stylesheetUrl.IsEmpty)
         {
             HeadExtraWriter.WriteUtf8(writer, "<link rel=\"stylesheet\" href=\""u8);
-            HeadExtraWriter.WriteUtf8(writer, _options.StylesheetUrl);
+            HeadExtraWriter.WriteUtf8(writer, stylesheetUrl);
             HeadExtraWriter.WriteUtf8(writer, "\">\n"u8);
         }
 
-        if (_options.ScriptUrl is not [_, ..])
+        var scriptUrl = _options.ScriptUrl.AsSpan();
+        if (scriptUrl.IsEmpty)
         {
             return;
         }
 
         HeadExtraWriter.WriteUtf8(writer, "<script defer src=\""u8);
-        HeadExtraWriter.WriteUtf8(writer, _options.ScriptUrl);
+        HeadExtraWriter.WriteUtf8(writer, scriptUrl);
         HeadExtraWriter.WriteUtf8(writer, "\"></script>\n"u8);
         HeadExtraWriter.WriteUtf8(
             writer,

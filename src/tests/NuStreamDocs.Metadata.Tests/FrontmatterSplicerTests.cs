@@ -58,6 +58,19 @@ public class FrontmatterSplicerTests
         await Assert.That(output).IsEqualTo("---\ntitle: Page\ntags:\n  - a\n  - b\n---\nbody");
     }
 
+    /// <summary>Skips standalone inherited comments and supplies a newline before the original closing fence.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task InheritedKeyWithoutFinalNewline_PreservesClosingFenceAtEndOfFile() =>
+        await Assert.That(Splice("---\ntitle: Page\n---", "# inherited\nauthor: Alice"))
+            .IsEqualTo("---\ntitle: Page\nauthor: Alice\n---");
+
+    /// <summary>Without either inheritance or source text, the splicer emits zero bytes.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyPageWithoutInheritance_StaysEmpty() =>
+        await Assert.That(Splice(string.Empty, string.Empty)).IsEmpty();
+
     /// <summary>Drives the splicer with UTF-8 encoded inputs.</summary>
     /// <param name="source">Page bytes.</param>
     /// <param name="extra">Inherited bytes.</param>

@@ -9,6 +9,7 @@ using System.Text;
 using BenchmarkDotNet.Attributes;
 using NuStreamDocs.Plugins;
 using NuStreamDocs.Theme.Material;
+using NuStreamDocs.Theme.Material3;
 
 namespace NuStreamDocs.Benchmarks;
 
@@ -34,6 +35,9 @@ public class ThemeWrapBenchmarks
     /// <summary>Pre-configured plugin instance reused across iterations.</summary>
     private MaterialThemePlugin _plugin = null!;
 
+    /// <summary>Material 3 theme configured with the same inputs.</summary>
+    private Material3ThemePlugin _material3 = null!;
+
     /// <summary>Pre-built UTF-8 body bytes copied into <c>html</c> at the start of every iteration.</summary>
     private byte[] _bodyTemplate = [];
 
@@ -42,12 +46,16 @@ public class ThemeWrapBenchmarks
 
     /// <summary>Configures the plugin and generates the body fixture once.</summary>
     /// <returns>A task representing the asynchronous setup.</returns>
+    /// <exception cref="InvalidDataException">Material 3 did not preserve the sample body in its layout.</exception>
     [GlobalSetup]
     public async Task Setup()
     {
         _plugin = new();
+        _material3 = new();
         BuildConfigureContext configureContext = new("/in", "/out", [_plugin], new());
-        await _plugin.ConfigureAsync(configureContext, CancellationToken.None);
+        await _plugin.ConfigureAsync(configureContext, CancellationToken.None).ConfigureAwait(false);
+        BuildConfigureContext material3Context = new("/in", "/out", [_material3], new());
+        await _material3.ConfigureAsync(material3Context, CancellationToken.None).ConfigureAwait(false);
 
         StringBuilder sb = new(BodyBytes);
         while (sb.Length < BodyBytes)
@@ -58,6 +66,12 @@ public class ThemeWrapBenchmarks
 
         _bodyTemplate = Encoding.UTF8.GetBytes(sb.ToString());
         _html = new(BodyBytes * WrappedPageGrowthFactor);
+        if (WrapMaterial3() <= _bodyTemplate.Length || _html.WrittenSpan.IndexOf("<p>This is a paragraph"u8) < 0)
+        {
+            throw new InvalidDataException("The Material 3 layout did not include the sample body.");
+        }
+
+        _html.ResetWrittenCount();
     }
 
     /// <summary>Resets the output writer before each iteration so the plugin sees a fresh sink.</summary>
@@ -72,6 +86,16 @@ public class ThemeWrapBenchmarks
     {
         PagePostRenderContext renderContext = new("guide/page.md", default, _bodyTemplate, _html);
         _plugin.PostRender(in renderContext);
+        return _html.WrittenCount;
+    }
+
+    /// <summary>Wraps the same body in the Material 3 layout.</summary>
+    /// <returns>Wrapped page byte count.</returns>
+    [Benchmark]
+    public int WrapMaterial3()
+    {
+        PagePostRenderContext renderContext = new("guide/page.md", default, _bodyTemplate, _html);
+        _material3.PostRender(in renderContext);
         return _html.WrittenCount;
     }
 }

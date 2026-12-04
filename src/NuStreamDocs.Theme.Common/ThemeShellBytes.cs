@@ -132,7 +132,7 @@ internal static class ThemeShellBytes
     internal static byte[] YearToken { get; } = [.. "{year}"u8];
 
     /// <summary>Gets the UTF-8 generator value emitted as <c>nustreamdocs-{version}</c>.</summary>
-    internal static byte[] Generator { get; } = BuildGeneratorBytes();
+    internal static byte[] Generator { get; } = BuildGeneratorBytes(typeof(ThemeShellBytes).Assembly);
 
     /// <summary>Gets the UTF-8 ISO 8601 build timestamp.</summary>
     internal static byte[] BuildDate { get; } = Encoding.UTF8.GetBytes(
@@ -143,12 +143,12 @@ internal static class ThemeShellBytes
         TimeProvider.System.GetUtcNow().Year.ToString(CultureInfo.InvariantCulture));
 
     /// <summary>Builds the <c>nustreamdocs-{version}</c> generator value.</summary>
+    /// <param name="assembly">Assembly whose informational version identifies the build.</param>
     /// <returns>UTF-8 bytes of the generator string.</returns>
-    private static byte[] BuildGeneratorBytes()
+    internal static byte[] BuildGeneratorBytes(Assembly assembly)
     {
         const string Prefix = "nustreamdocs-";
-        var informational = typeof(ThemeShellBytes).Assembly
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? string.Empty;
+        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? string.Empty;
         var span = informational.AsSpan();
         var plus = span.IndexOf('+');
         if (plus >= 0)

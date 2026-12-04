@@ -18,8 +18,8 @@ internal static class FenceAttrParser
     /// <summary>Combined byte length of an opening and closing quote pair.</summary>
     private const int QuotePairStep = 2;
 
-    /// <summary>Bytes that may start a recognized attribute (case-sensitive lower-ASCII first letters).</summary>
-    private static readonly SearchValues<byte> AttrStarts = SearchValues.Create("htl"u8);
+    /// <summary>Bytes that may start a recognized attribute or a quoted value.</summary>
+    private static readonly SearchValues<byte> AttrStarts = SearchValues.Create("htl\"'"u8);
 
     /// <summary>Tries to find a <c>title</c> attribute value in <paramref name="info"/>.</summary>
     /// <param name="info">UTF-8 fence-info bytes (already HTML-decoded by the caller).</param>
@@ -27,7 +27,7 @@ internal static class FenceAttrParser
     /// <returns>True when a title attribute was located.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool TryGetTitle(ReadOnlySpan<byte> info, out ReadOnlySpan<byte> value) =>
-        TryGet(info, "title"u8, out value);
+        TryGet(info, "title="u8, out value);
 
     /// <summary>Tries to find a <c>linenums</c> attribute value (the start line number, e.g. <c>"1"</c>).</summary>
     /// <param name="info">UTF-8 fence-info bytes.</param>
@@ -35,7 +35,7 @@ internal static class FenceAttrParser
     /// <returns>True when found.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool TryGetLineNums(ReadOnlySpan<byte> info, out ReadOnlySpan<byte> value) =>
-        TryGet(info, "linenums"u8, out value);
+        TryGet(info, "linenums="u8, out value);
 
     /// <summary>Tries to find a <c>hl_lines</c> attribute value (e.g. <c>"2 4-6"</c>).</summary>
     /// <param name="info">UTF-8 fence-info bytes.</param>
@@ -43,7 +43,7 @@ internal static class FenceAttrParser
     /// <returns>True when found.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool TryGetHighlightLines(ReadOnlySpan<byte> info, out ReadOnlySpan<byte> value) =>
-        TryGet(info, "hl_lines"u8, out value);
+        TryGet(info, "hl_lines="u8, out value);
 
     /// <summary>Tries to find a brace-enclosed highlight range token such as <c>{2,4-6}</c> outside quoted attribute values.</summary>
     /// <param name="info">UTF-8 fence-info bytes.</param>
@@ -86,7 +86,7 @@ internal static class FenceAttrParser
 
     /// <summary>Generic <c>key=...</c> lookup against <paramref name="info"/>.</summary>
     /// <param name="info">UTF-8 fence-info bytes.</param>
-    /// <param name="key">Attribute name (lowercase ASCII).</param>
+    /// <param name="key">Attribute name followed by an equals sign.</param>
     /// <param name="value">Resolved value bytes on success.</param>
     /// <returns>True when the attribute was found.</returns>
     private static bool TryGet(ReadOnlySpan<byte> info, ReadOnlySpan<byte> key, out ReadOnlySpan<byte> value)
@@ -103,12 +103,25 @@ internal static class FenceAttrParser
             }
 
             var start = p + rel;
-            if (TryReadAttribute(info, start, key, out value, out var consumed))
+            var candidate = info[start];
+            if (candidate is (byte)'"' or (byte)'\'' && start > 0 && info[start - 1] is (byte)'=')
+            {
+                var close = info[(start + 1)..].IndexOf(candidate);
+                if (close < 0)
+                {
+                    return false;
+                }
+
+                p = start + close + QuotePairStep;
+                continue;
+            }
+
+            if (TryReadAttribute(info, start, key, out value))
             {
                 return true;
             }
 
-            p = consumed > start ? consumed : start + 1;
+            p = start + 1;
         }
 
         return false;
@@ -117,86 +130,43 @@ internal static class FenceAttrParser
     /// <summary>Tries to read a single <c>key=value</c> attribute starting at <paramref name="start"/>.</summary>
     /// <param name="info">Source bytes.</param>
     /// <param name="start">Candidate offset.</param>
-    /// <param name="key">Expected key bytes.</param>
+    /// <param name="key">Expected attribute name followed by an equals sign.</param>
     /// <param name="value">Captured value on success.</param>
-    /// <param name="consumed">Offset to resume scanning from.</param>
     /// <returns>True on a successful key match.</returns>
     private static bool TryReadAttribute(
         ReadOnlySpan<byte> info,
         int start,
         ReadOnlySpan<byte> key,
-        out ReadOnlySpan<byte> value,
-        out int consumed)
+        out ReadOnlySpan<byte> value)
     {
         value = default;
-        consumed = start;
         if (start > 0 && info[start - 1] is not (byte)' ' and not (byte)'\t')
         {
             return false;
         }
 
-        if (start + key.Length >= info.Length || !info[start..].StartsWith(key)
-            || info[start + key.Length] is not (byte)'=')
+        var attr = info[start..];
+        if (attr.Length <= key.Length || !attr.StartsWith(key))
         {
             return false;
         }
 
-        var afterEq = start + key.Length + 1;
-        if (afterEq >= info.Length)
+        var remaining = attr[key.Length..];
+        var first = remaining[0];
+        if (first is (byte)'"' or (byte)'\'')
         {
-            return false;
+            var end = remaining[1..].IndexOf(first);
+            if (end < 0)
+            {
+                return false;
+            }
+
+            value = remaining.Slice(1, end);
+            return true;
         }
 
-        var first = info[afterEq];
-        return first is (byte)'"' or (byte)'\''
-            ? TryReadQuoted(info, afterEq, first, out value, out consumed)
-            : TryReadBare(info, afterEq, out value, out consumed);
-    }
-
-    /// <summary>Reads a quoted value (matching closing quote required).</summary>
-    /// <param name="info">Source.</param>
-    /// <param name="quoteOffset">Offset of opening quote.</param>
-    /// <param name="quote">Quote byte.</param>
-    /// <param name="value">Value span.</param>
-    /// <param name="consumed">Offset just past the closing quote.</param>
-    /// <returns>True when the quote was matched.</returns>
-    private static bool TryReadQuoted(
-        ReadOnlySpan<byte> info,
-        int quoteOffset,
-        byte quote,
-        out ReadOnlySpan<byte> value,
-        out int consumed)
-    {
-        value = default;
-        consumed = quoteOffset + 1;
-        var valStart = quoteOffset + 1;
-        var endRel = info[valStart..].IndexOf(quote);
-        if (endRel < 0)
-        {
-            return false;
-        }
-
-        value = info.Slice(valStart, endRel);
-        consumed = valStart + endRel + 1;
-        return true;
-    }
-
-    /// <summary>Reads a bare (unquoted) value up to the next whitespace.</summary>
-    /// <param name="info">Source.</param>
-    /// <param name="start">Value start offset.</param>
-    /// <param name="value">Value span.</param>
-    /// <param name="consumed">Offset of the terminating whitespace (or end of buffer).</param>
-    /// <returns>True (always — bare values can be empty).</returns>
-    private static bool TryReadBare(ReadOnlySpan<byte> info, int start, out ReadOnlySpan<byte> value, out int consumed)
-    {
-        var p = start;
-        while (p < info.Length && info[p] is not (byte)' ' and not (byte)'\t')
-        {
-            p++;
-        }
-
-        value = info[start..p];
-        consumed = p;
+        var separator = remaining.IndexOfAny(TokenMatchers.AsciiInlineWhitespace);
+        value = separator < 0 ? remaining : remaining[..separator];
         return true;
     }
 }

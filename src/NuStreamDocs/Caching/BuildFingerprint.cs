@@ -3,7 +3,10 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
+using System.Text;
 using NuStreamDocs.Building;
 using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
@@ -19,25 +22,30 @@ internal static class BuildFingerprint
     /// <summary>Estimated bytes contributed by each plugin identity.</summary>
     private const int PluginFingerprintCapacity = 96;
 
+    /// <summary>Length of a GUID in its canonical dashed form.</summary>
+    private const int ModuleIdLength = 36;
+
+    /// <summary>Assembly identity bytes for loaded plugin assemblies.</summary>
+    private static readonly ConditionalWeakTable<Assembly, byte[]> AssemblyIdentities = new();
+
     /// <summary>Returns the cache fingerprint for the current build configuration.</summary>
     /// <param name="plugins">Registered plugins, in execution order.</param>
     /// <param name="options">Pipeline options that affect emitted output.</param>
     /// <returns>Raw SHA-256 digest bytes for this build shape.</returns>
     internal static byte[] Create(IPlugin[] plugins, in BuildPipelineOptions options)
     {
-        ArrayBufferWriter<byte> buffer = new(CoreFingerprintCapacity + (plugins.Length * PluginFingerprintCapacity));
-        Write(buffer, "core="u8);
+        using var rental = PageBuilderPool.Rent(CoreFingerprintCapacity + (plugins.Length * PluginFingerprintCapacity));
+        var buffer = rental.Writer;
+        buffer.Write("core="u8);
         AppendTypeFingerprint(buffer, typeof(BuildPipeline));
-        Write(buffer, "|dir="u8);
-        Write(buffer, options.UseDirectoryUrls ? "1"u8 : "0"u8);
-        Write(buffer, "|drafts="u8);
-        Write(buffer, options.IncludeDrafts ? "1"u8 : "0"u8);
+        buffer.Write(options.UseDirectoryUrls ? "|dir=1"u8 : "|dir=0"u8);
+        buffer.Write(options.IncludeDrafts ? "|drafts=1"u8 : "|drafts=0"u8);
 
         for (var i = 0; i < plugins.Length; i++)
         {
-            Write(buffer, "|plugin="u8);
-            Write(buffer, plugins[i].Name);
-            Write(buffer, "|"u8);
+            buffer.Write("|plugin="u8);
+            Utf8StringWriter.Write(buffer, plugins[i].Name);
+            buffer.Write("|"u8);
             AppendTypeFingerprint(buffer, plugins[i].GetType());
         }
 
@@ -47,38 +55,28 @@ internal static class BuildFingerprint
     /// <summary>Appends the fingerprint components for <paramref name="type"/>.</summary>
     /// <param name="buffer">Fingerprint sink.</param>
     /// <param name="type">Type whose assembly identity is appended.</param>
-    private static void AppendTypeFingerprint(ArrayBufferWriter<byte> buffer, Type type)
+    internal static void AppendTypeFingerprint(ArrayBufferWriter<byte> buffer, Type type)
     {
-        var assembly = type.Assembly;
-        var assemblyName = assembly.GetName().Name;
-        if (!string.IsNullOrEmpty(assemblyName))
-        {
-            AsciiByteHelpers.EncodeStringInto(assemblyName, buffer);
-        }
-
-        Write(buffer, "|"u8);
-        AsciiByteHelpers.EncodeStringInto(assembly.ManifestModule.ModuleVersionId.ToString("D"), buffer);
-        Write(buffer, "|"u8);
+        buffer.Write(AssemblyIdentities.GetValue(type.Assembly, EncodeAssemblyIdentity));
         var fullName = type.FullName;
-        if (string.IsNullOrEmpty(fullName))
+        if (fullName is not null)
         {
-            return;
+            Utf8StringWriter.Write(buffer, fullName);
         }
-
-        AsciiByteHelpers.EncodeStringInto(fullName, buffer);
     }
 
-    /// <summary>Writes <paramref name="bytes"/> into <paramref name="buffer"/>.</summary>
-    /// <param name="buffer">Destination buffer.</param>
-    /// <param name="bytes">Bytes to append.</param>
-    private static void Write(ArrayBufferWriter<byte> buffer, ReadOnlySpan<byte> bytes)
+    /// <summary>Encodes the assembly name and module identifier for a fingerprint.</summary>
+    /// <param name="assembly">Assembly to identify.</param>
+    /// <returns>Assembly identity bytes ending just before the type name.</returns>
+    private static byte[] EncodeAssemblyIdentity(Assembly assembly)
     {
-        if (bytes.IsEmpty)
-        {
-            return;
-        }
-
-        bytes.CopyTo(buffer.GetSpan(bytes.Length));
-        buffer.Advance(bytes.Length);
+        var name = assembly.GetName().Name.AsSpan();
+        var nameLength = Encoding.UTF8.GetByteCount(name);
+        var identity = new byte[nameLength + 1 + ModuleIdLength + 1];
+        _ = Encoding.UTF8.GetBytes(name, identity);
+        identity[nameLength] = (byte)'|';
+        _ = assembly.ManifestModule.ModuleVersionId.TryFormat(identity.AsSpan(nameLength + 1, ModuleIdLength), out _);
+        identity[^1] = (byte)'|';
+        return identity;
     }
 }

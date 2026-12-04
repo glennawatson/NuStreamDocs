@@ -5,6 +5,7 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using NuStreamDocs.Common;
+using NuStreamDocs.Markdown.Common;
 using NuStreamDocs.Yaml;
 
 namespace NuStreamDocs.Llms;
@@ -17,9 +18,6 @@ internal static class LlmsMarkdownExtractor
 
     /// <summary>Tag value of a UTF-8 continuation byte (<c>0x80</c>).</summary>
     private const byte Utf8ContinuationTag = 0x80;
-
-    /// <summary>Minimum fence run length (<c>```</c> or <c>~~~</c>).</summary>
-    private const int MinFenceLength = 3;
 
     /// <summary>ASCII case offset between lowercase and uppercase letters.</summary>
     private const byte AsciiCaseOffset = 32;
@@ -162,20 +160,10 @@ internal static class LlmsMarkdownExtractor
     /// <returns>Trimmed heading text, or empty when no heading exists.</returns>
     internal static ReadOnlySpan<byte> FindFirstHeading(ReadOnlySpan<byte> body)
     {
-        var inFence = false;
         var cursor = 0;
-        while (cursor < body.Length)
+        while (TryReadUnfencedLine(body, ref cursor, out var line))
         {
-            var lineEnd = Utf8LineSpan.LfLineEnd(body, cursor);
-            var line = YamlByteScanner.TrimWhitespace(body[cursor..lineEnd]);
-            cursor = lineEnd;
-            if (IsFenceDelimiter(line))
-            {
-                inFence = !inFence;
-                continue;
-            }
-
-            if (inFence || !TryExtractAtxHeading(line, out var heading))
+            if (!TryExtractAtxHeading(line, out var heading))
             {
                 continue;
             }
@@ -191,20 +179,10 @@ internal static class LlmsMarkdownExtractor
     /// <returns>First prose line, or empty when none exists.</returns>
     internal static ReadOnlySpan<byte> FindFirstProseLine(ReadOnlySpan<byte> body)
     {
-        var inFence = false;
         var cursor = 0;
-        while (cursor < body.Length)
+        while (TryReadUnfencedLine(body, ref cursor, out var line))
         {
-            var lineEnd = Utf8LineSpan.LfLineEnd(body, cursor);
-            var line = YamlByteScanner.TrimWhitespace(body[cursor..lineEnd]);
-            cursor = lineEnd;
-            if (IsFenceDelimiter(line))
-            {
-                inFence = !inFence;
-                continue;
-            }
-
-            if (inFence || !IsProseStarter(line))
+            if (!IsProseStarter(line))
             {
                 continue;
             }
@@ -213,6 +191,33 @@ internal static class LlmsMarkdownExtractor
         }
 
         return [];
+    }
+
+    /// <summary>Reads the next Markdown line outside a fenced code example.</summary>
+    /// <param name="body">UTF-8 Markdown body.</param>
+    /// <param name="cursor">Next line offset, advanced past the returned line or code fence.</param>
+    /// <param name="line">Trimmed line when found.</param>
+    /// <returns>True when there is a line outside code.</returns>
+    private static bool TryReadUnfencedLine(ReadOnlySpan<byte> body, scoped ref int cursor, out ReadOnlySpan<byte> line)
+    {
+        while (cursor < body.Length)
+        {
+            var lineEnd = Utf8LineSpan.LfLineEnd(body, cursor);
+            var rawLine = body[cursor..lineEnd];
+            var content = YamlByteScanner.TrimLeading(rawLine);
+            if (MarkdownCodeScanner.TryConsumeFence(body, lineEnd - content.Length, out var afterFence))
+            {
+                cursor = afterFence;
+                continue;
+            }
+
+            cursor = lineEnd;
+            line = YamlByteScanner.TrimWhitespace(content);
+            return true;
+        }
+
+        line = default;
+        return false;
     }
 
     /// <summary>Extracts ATX heading text when <paramref name="line"/> begins with one or more <c>#</c> bytes followed by whitespace.</summary>
@@ -242,14 +247,6 @@ internal static class LlmsMarkdownExtractor
         return true;
     }
 
-    /// <summary>Returns <c>true</c> when <paramref name="line"/> opens or closes a backtick or tilde code fence.</summary>
-    /// <param name="line">Trimmed line bytes.</param>
-    /// <returns><c>true</c> for <c>```</c> or <c>~~~</c> prefixes.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool IsFenceDelimiter(ReadOnlySpan<byte> line) =>
-        line.Length >= MinFenceLength
-        && (line.StartsWith("```"u8) || line.StartsWith("~~~"u8));
-
     /// <summary>Returns <c>true</c> when <paramref name="line"/> starts ordinary paragraph prose rather than block syntax.</summary>
     /// <param name="line">Trimmed line bytes.</param>
     /// <returns><c>true</c> when suitable as a summary sentence.</returns>
@@ -274,7 +271,8 @@ internal static class LlmsMarkdownExtractor
     /// <returns>Humanized UTF-8 bytes.</returns>
     private static byte[] HumanizeChars(ReadOnlySpan<char> chars)
     {
-        var utf8 = Encoding.UTF8.GetBytes(chars.ToArray());
+        var utf8 = new byte[Encoding.UTF8.GetByteCount(chars)];
+        _ = Encoding.UTF8.GetBytes(chars, utf8);
         for (var i = 0; i < utf8.Length; i++)
         {
             if (utf8[i] is (byte)'-' or (byte)'_')

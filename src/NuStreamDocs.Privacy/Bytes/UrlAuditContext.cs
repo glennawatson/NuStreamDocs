@@ -8,5 +8,7 @@ namespace NuStreamDocs.Privacy.Bytes;
 
 /// <summary>Read-only context bundle passed down to URL byte audit walkers.</summary>
 /// <param name="Filter">Host filter.</param>
-/// <param name="Set">Concurrent set the matched URLs are added to (byte-array keyed).</param>
-internal sealed record UrlAuditContext(HostFilter Filter, ConcurrentDictionary<byte[], byte> Set);
+/// <param name="Set">Destination for distinct external URLs.</param>
+internal readonly record struct UrlAuditContext(
+    HostFilter Filter,
+    ConcurrentDictionary<byte[], byte>.AlternateLookup<ReadOnlySpan<byte>> Set);

@@ -5,6 +5,7 @@
 using System.Globalization;
 using System.Text;
 using NuStreamDocs.Common;
+using NuStreamDocs.Yaml;
 
 namespace NuStreamDocs.Blog.Common;
 
@@ -12,103 +13,158 @@ namespace NuStreamDocs.Blog.Common;
 /// Reads Wyam-style YAML frontmatter (simple <c>key: value</c> form) from
 /// a UTF-8 markdown source. Recognized keys: <c>Title</c>, <c>Lead</c>,
 /// <c>Description</c>, <c>Author</c>, <c>Published</c>, <c>Tags</c>,
-/// <c>IsBlog</c>. <c>Tags</c> accepts a single value or a comma-separated
-/// list.
+/// <c>IsBlog</c>. Text fields accept optional matching quotes. <c>Tags</c>
+/// accepts a single value or a comma-separated list.
 /// </summary>
 public static class WyamFrontmatterReader
 {
-    /// <summary>Initial tag capacity.</summary>
-    private const int InitialTagCapacity = 4;
-
-    /// <summary>Length of the frontmatter fence (<c>---</c>).</summary>
-    private const int FrontmatterFenceLength = 3;
-
-    /// <summary>Index of the third dash in the frontmatter fence.</summary>
-    private const int FrontmatterFenceLastIndex = 2;
-
     /// <summary>Parses frontmatter from the head of <paramref name="markdown"/>.</summary>
     /// <param name="markdown">Full UTF-8 markdown source.</param>
     /// <returns>The parsed frontmatter values plus the byte offset where the body begins.</returns>
     public static FrontmatterResult Parse(ReadOnlySpan<byte> markdown)
     {
-        if (!IsFrontmatterFence(markdown))
+        _ = TryLocateHeader(markdown, true, out var header, out var bodyStart);
+        return ParseHeader(markdown[header], bodyStart);
+    }
+
+    /// <summary>Locates the header and body without allocating any parsed fields.</summary>
+    /// <param name="markdown">Source bytes available so far.</param>
+    /// <param name="endOfInput">Whether there are no further bytes.</param>
+    /// <param name="header">Complete header lines, excluding the fences.</param>
+    /// <param name="bodyStart">Body offset, or zero when the source has no complete header.</param>
+    /// <returns>Whether the header and body boundary are known.</returns>
+    internal static bool TryLocateHeader(ReadOnlySpan<byte> markdown, bool endOfInput, out Range header, out int bodyStart)
+    {
+        header = default;
+        bodyStart = 0;
+        if (!markdown.StartsWith("---"u8))
         {
-            return new([], [], [], [], default, [], false, 0);
+            return endOfInput || !"---"u8.StartsWith(markdown);
         }
 
-        var firstLineEnd = markdown[FrontmatterFenceLength..].IndexOf((byte)'\n');
-        if (firstLineEnd < 0)
+        var headerStart = markdown.IndexOf((byte)'\n') + 1;
+        if (headerStart is 0)
         {
-            return new([], [], [], [], default, [], false, 0);
+            return endOfInput;
         }
 
-        firstLineEnd += FrontmatterFenceLength;
-        var bodyStart = -1;
-        var cursor = firstLineEnd + 1;
-        var state = new ParseState { Title = [], Lead = [], Description = [], Author = [], Tags = [with(InitialTagCapacity)], };
-
-        while (cursor < markdown.Length)
+        for (var cursor = headerStart; cursor < markdown.Length;)
         {
             var rest = markdown[cursor..];
             var lineEnd = rest.IndexOf((byte)'\n');
-            if (lineEnd < 0)
+            if (lineEnd < 0 && !endOfInput)
             {
-                lineEnd = rest.Length;
+                return false;
             }
 
-            var line = rest[..lineEnd].TrimEnd((byte)'\r');
-            if (IsFrontmatterFence(line))
+            var nextLine = cursor + (lineEnd < 0 ? rest.Length : lineEnd + 1);
+            if (rest.StartsWith("---"u8))
             {
-                bodyStart = cursor + lineEnd + 1;
-                break;
+                header = headerStart..cursor;
+                bodyStart = nextLine;
+                return true;
             }
 
-            ParseLine(line, ref state);
-            cursor += lineEnd + 1;
+            cursor = nextLine;
         }
 
-        return bodyStart < 0
-            ? new([], [], [], [], default, [], false, 0)
-            : new(
-                state.Title,
-                state.Lead,
-                state.Description,
-                state.Author,
-                state.Published,
-                [.. state.Tags],
-                state.IsBlog,
-                bodyStart);
+        return endOfInput;
+    }
+
+    /// <summary>Parses fields from the complete lines between the frontmatter fences.</summary>
+    /// <param name="header">Header lines returned by <see cref="TryLocateHeader"/>.</param>
+    /// <param name="bodyStart">Byte offset of the body in the source.</param>
+    /// <returns>The parsed fields and body offset.</returns>
+    internal static FrontmatterResult ParseHeader(ReadOnlySpan<byte> header, int bodyStart)
+    {
+        if (header.IsEmpty)
+        {
+            return new([], [], [], [], default, [], false, bodyStart);
+        }
+
+        var state = new ParseState { Title = [], Lead = [], Description = [], Author = [], };
+
+        // A single tag field can fill the final array without revisiting any header lines.
+        var firstTagValue = ReadOnlySpan<byte>.Empty;
+        var laterTagLines = ReadOnlySpan<byte>.Empty;
+        var tagCount = 0;
+        while (!header.IsEmpty)
+        {
+            var value = ParseLine(ReadLine(ref header), ref state);
+            if (value.IsEmpty)
+            {
+                continue;
+            }
+
+            if (tagCount is 0)
+            {
+                firstTagValue = value;
+                laterTagLines = header;
+            }
+
+            tagCount += ReadTags(value, default);
+        }
+
+        return new(state.Title, state.Lead, state.Description, state.Author, state.Published, BuildTags(firstTagValue, laterTagLines, tagCount), state.IsBlog, bodyStart);
+    }
+
+    /// <summary>Consumes one complete header line.</summary>
+    /// <param name="header">Remaining header lines, updated to skip the current line.</param>
+    /// <returns>The line without its terminator.</returns>
+    private static ReadOnlySpan<byte> ReadLine(scoped ref ReadOnlySpan<byte> header)
+    {
+        var lineEnd = header.IndexOf((byte)'\n');
+        var line = header[..lineEnd].TrimEnd((byte)'\r');
+        header = header[(lineEnd + 1)..];
+        return line;
+    }
+
+    /// <summary>Reads the key and value of a frontmatter field.</summary>
+    /// <param name="line">Header line.</param>
+    /// <param name="key">Field key without surrounding whitespace.</param>
+    /// <param name="value">Field value without surrounding whitespace.</param>
+    /// <returns>Whether the line has a field separator after its first byte.</returns>
+    private static bool TrySplitField(ReadOnlySpan<byte> line, out ReadOnlySpan<byte> key, out ReadOnlySpan<byte> value)
+    {
+        var separator = line.IndexOf((byte)':');
+        if (separator <= 0)
+        {
+            key = default;
+            value = default;
+            return false;
+        }
+
+        key = AsciiByteHelpers.TrimAsciiWhitespace(line[..separator]);
+        value = AsciiByteHelpers.TrimAsciiWhitespace(line[(separator + 1)..]);
+        return true;
     }
 
     /// <summary>Applies one frontmatter line to the running parse state.</summary>
     /// <param name="line">Trimmed line.</param>
     /// <param name="state">Mutable accumulator bundle.</param>
-    private static void ParseLine(ReadOnlySpan<byte> line, ref ParseState state)
+    /// <returns>The value of a tag field, or an empty span for other fields.</returns>
+    private static ReadOnlySpan<byte> ParseLine(ReadOnlySpan<byte> line, scoped ref ParseState state)
     {
-        var sep = line.IndexOf((byte)':');
-        if (sep <= 0)
+        if (!TrySplitField(line, out var key, out var value))
         {
-            return;
+            return [];
         }
-
-        var key = AsciiByteHelpers.TrimAsciiWhitespace(line[..sep]);
-        var value = AsciiByteHelpers.TrimAsciiWhitespace(line[(sep + 1)..]);
 
         if (AsciiByteHelpers.EqualsIgnoreAsciiCase(key, "title"u8))
         {
-            state.Title = value.ToArray();
+            state.Title = YamlByteScanner.Unquote(value).ToArray();
         }
         else if (AsciiByteHelpers.EqualsIgnoreAsciiCase(key, "lead"u8))
         {
-            state.Lead = value.ToArray();
+            state.Lead = YamlByteScanner.Unquote(value).ToArray();
         }
         else if (AsciiByteHelpers.EqualsIgnoreAsciiCase(key, "description"u8))
         {
-            state.Description = value.ToArray();
+            state.Description = YamlByteScanner.Unquote(value).ToArray();
         }
         else if (AsciiByteHelpers.EqualsIgnoreAsciiCase(key, "author"u8))
         {
-            state.Author = value.ToArray();
+            state.Author = YamlByteScanner.Unquote(value).ToArray();
         }
         else if (AsciiByteHelpers.EqualsIgnoreAsciiCase(key, "published"u8))
         {
@@ -119,24 +175,49 @@ public static class WyamFrontmatterReader
         }
         else if (AsciiByteHelpers.EqualsIgnoreAsciiCase(key, "tags"u8))
         {
-            ParseTags(value, state.Tags);
+            return value;
         }
         else if (AsciiByteHelpers.EqualsIgnoreAsciiCase(key, "isblog"u8))
         {
             state.IsBlog = AsciiByteHelpers.EqualsIgnoreAsciiCase(value, "true"u8);
         }
+
+        return [];
     }
 
-    /// <summary>Splits the <c>Tags:</c> right-hand-side on commas.</summary>
-    /// <param name="value">RHS of the <c>Tags</c> entry.</param>
-    /// <param name="tags">Accumulator.</param>
-    private static void ParseTags(ReadOnlySpan<byte> value, List<byte[]> tags)
+    /// <summary>Returns the tags in source order.</summary>
+    /// <param name="firstValue">Value from the first nonempty tag field.</param>
+    /// <param name="laterLines">Header lines after the first tag field.</param>
+    /// <param name="count">Number of nonempty tags across all fields.</param>
+    /// <returns>The owned tag array.</returns>
+    private static byte[][] BuildTags(ReadOnlySpan<byte> firstValue, ReadOnlySpan<byte> laterLines, int count)
     {
-        if (value.IsEmpty)
+        if (count is 0)
         {
-            return;
+            return [];
         }
 
+        var tags = new byte[count][];
+        var written = ReadTags(firstValue, tags);
+        while (written < count)
+        {
+            var line = ReadLine(ref laterLines);
+            if (TrySplitField(line, out var key, out var value) && AsciiByteHelpers.EqualsIgnoreAsciiCase(key, "tags"u8))
+            {
+                written += ReadTags(value, tags.AsSpan(written));
+            }
+        }
+
+        return tags;
+    }
+
+    /// <summary>Counts nonempty comma-separated tags and optionally writes them to the destination.</summary>
+    /// <param name="value">Value of a tag field.</param>
+    /// <param name="tags">Destination for the owned tag values, or empty to count only.</param>
+    /// <returns>The number of nonempty tags in the field.</returns>
+    private static int ReadTags(ReadOnlySpan<byte> value, Span<byte[]> tags)
+    {
+        var count = 0;
         for (var cursor = 0; cursor < value.Length;)
         {
             var rest = value[cursor..];
@@ -145,7 +226,12 @@ public static class WyamFrontmatterReader
             var trimmed = AsciiByteHelpers.TrimAsciiWhitespace(slice);
             if (!trimmed.IsEmpty)
             {
-                tags.Add(trimmed.ToArray());
+                if (!tags.IsEmpty)
+                {
+                    tags[count] = trimmed.ToArray();
+                }
+
+                count++;
             }
 
             if (next < 0)
@@ -155,6 +241,8 @@ public static class WyamFrontmatterReader
 
             cursor += next + 1;
         }
+
+        return count;
     }
 
     /// <summary>Parses an ASCII <c>yyyy-MM-dd</c> span without going through a string allocation.</summary>
@@ -179,15 +267,6 @@ public static class WyamFrontmatterReader
             DateTimeStyles.None,
             out parsed);
     }
-
-    /// <summary>Returns true when <paramref name="markdown"/> starts with a frontmatter fence.</summary>
-    /// <param name="markdown">Source markdown.</param>
-    /// <returns>True when the source starts with <c>---</c>.</returns>
-    private static bool IsFrontmatterFence(ReadOnlySpan<byte> markdown) =>
-        markdown.Length >= FrontmatterFenceLength
-        && markdown[0] is (byte)'-'
-        && markdown[1] is (byte)'-'
-        && markdown[FrontmatterFenceLastIndex] is (byte)'-';
 
     /// <summary>Result of parsing.</summary>
     /// <param name="Title">Parsed title bytes (or empty).</param>
@@ -223,9 +302,6 @@ public static class WyamFrontmatterReader
 
         /// <summary>Gets or sets the author accumulator.</summary>
         public byte[] Author { get; set; }
-
-        /// <summary>Gets or sets the tag accumulator.</summary>
-        public List<byte[]> Tags { get; init; }
 
         /// <summary>Gets or sets the published-date accumulator.</summary>
         public DateOnly Published { get; set; }

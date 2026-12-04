@@ -3,130 +3,67 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
-using System.Runtime.CompilerServices;
+
 namespace NuStreamDocs.Common;
 
-/// <summary>Merges whitespace-separated <c>rel</c> tokens, deduplicating case-insensitively and normalizing to single-space separators.</summary>
+/// <summary>Merges whitespace-separated <c>rel</c> tokens and normalizes their separators.</summary>
 public static class RelTokenMerger
 {
-    /// <summary>Maximum tokens we expect on either side; well above any real-world <c>rel</c> attribute.</summary>
-    private const int MaxTokens = 16;
-
-    /// <summary>Number of <see cref="int"/> slots per (start,end) range entry.</summary>
-    private const int RangeStride = 2;
-
     /// <summary>Emits <paramref name="existing"/> followed by any tokens from <paramref name="extra"/> that aren't already present, normalizing to single-space separators.</summary>
     /// <param name="existing">Current <c>rel</c> value (may contain irregular whitespace).</param>
     /// <param name="extra">Extra tokens to merge in.</param>
     /// <param name="sink">UTF-8 sink that receives the merged token list.</param>
     public static void MergeInto(ReadOnlySpan<byte> existing, ReadOnlySpan<byte> extra, IBufferWriter<byte> sink)
     {
-        Span<int> existingRanges = stackalloc int[MaxTokens * RangeStride];
-        var existingCount = IndexTokens(existing, existingRanges);
-
-        Span<int> extraRanges = stackalloc int[MaxTokens * RangeStride];
-        var extraCount = IndexTokens(extra, extraRanges);
-
-        var emittedAny = EmitNormalizedTokens(existing, existingRanges, existingCount, sink, true);
-
-        for (var i = 0; i < extraCount; i++)
+        var remaining = existing;
+        var hasOutput = false;
+        while (ReadToken(ref remaining) is [_, ..] and var token)
         {
-            var token = TokenAt(extra, extraRanges, i);
-            if (TokenInList(existing, existingRanges, existingCount, token))
+            EmitToken(token, sink, !hasOutput);
+            hasOutput = true;
+        }
+
+        remaining = extra;
+        while (!remaining.IsEmpty)
+        {
+            var prefixLength = extra.Length - remaining.Length;
+            var token = ReadToken(ref remaining);
+            if (token.IsEmpty || ContainsToken(existing, token) || ContainsToken(extra[..prefixLength], token))
             {
                 continue;
             }
 
-            if (TokenInList(extra, extraRanges, i, token))
-            {
-                continue;
-            }
-
-            EmitToken(token, sink, !emittedAny);
-            emittedAny = true;
+            EmitToken(token, sink, !hasOutput);
+            hasOutput = true;
         }
     }
 
-    /// <summary>Walks <paramref name="source"/> and records (start,end) byte offsets for each whitespace-separated token.</summary>
-    /// <param name="source">Source span.</param>
-    /// <param name="ranges">Destination buffer of (start, end) pairs.</param>
-    /// <returns>The count of tokens written into <paramref name="ranges"/>.</returns>
-    private static int IndexTokens(ReadOnlySpan<byte> source, in Span<int> ranges)
+    /// <summary>Reads the next whitespace-separated token and advances past it.</summary>
+    /// <param name="source">Remaining input.</param>
+    /// <returns>The next token, or an empty span at the end of input.</returns>
+    private static ReadOnlySpan<byte> ReadToken(ref ReadOnlySpan<byte> source)
     {
-        var count = 0;
-        var p = 0;
-        while (p < source.Length && (count * RangeStride) + 1 < ranges.Length)
+        var start = AsciiByteHelpers.SkipWhitespace(source, 0);
+        var end = start;
+        while (end < source.Length && !AsciiByteHelpers.IsAsciiWhitespace(source[end]))
         {
-            while (p < source.Length && AsciiByteHelpers.IsAsciiWhitespace(source[p]))
-            {
-                p++;
-            }
-
-            if (p >= source.Length)
-            {
-                break;
-            }
-
-            var start = p;
-            while (p < source.Length && !AsciiByteHelpers.IsAsciiWhitespace(source[p]))
-            {
-                p++;
-            }
-
-            ranges[count * RangeStride] = start;
-            ranges[(count * RangeStride) + 1] = p;
-            count++;
+            end++;
         }
 
-        return count;
+        var token = source[start..end];
+        source = source[end..];
+        return token;
     }
 
-    /// <summary>Emits the tokens described by <paramref name="ranges"/> into <paramref name="sink"/> with single-space separators.</summary>
-    /// <param name="source">Source span the ranges index into.</param>
-    /// <param name="ranges">Token-range buffer.</param>
-    /// <param name="count">Token count.</param>
-    /// <param name="sink">UTF-8 sink.</param>
-    /// <param name="isFirst">Whether the first token here is also the first overall (no leading space).</param>
-    /// <returns>True when at least one token was emitted.</returns>
-    private static bool EmitNormalizedTokens(
-        ReadOnlySpan<byte> source,
-        in ReadOnlySpan<int> ranges,
-        int count,
-        IBufferWriter<byte> sink,
-        bool isFirst)
+    /// <summary>Checks whether the source includes a token using ASCII case-insensitive matching.</summary>
+    /// <param name="source">Whitespace-separated tokens.</param>
+    /// <param name="candidate">Token to match.</param>
+    /// <returns>True when the token occurs in the source.</returns>
+    private static bool ContainsToken(ReadOnlySpan<byte> source, ReadOnlySpan<byte> candidate)
     {
-        for (var i = 0; i < count; i++)
+        while (ReadToken(ref source) is [_, ..] and var token)
         {
-            EmitToken(TokenAt(source, ranges, i), sink, isFirst && i is 0);
-        }
-
-        return count > 0;
-    }
-
-    /// <summary>Returns the byte slice of the i-th token described by <paramref name="ranges"/>.</summary>
-    /// <param name="source">Source span.</param>
-    /// <param name="ranges">Token-range buffer.</param>
-    /// <param name="i">Token index.</param>
-    /// <returns>Token byte span.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ReadOnlySpan<byte> TokenAt(ReadOnlySpan<byte> source, in ReadOnlySpan<int> ranges, int i) =>
-        source[ranges[i * RangeStride]..ranges[(i * RangeStride) + 1]];
-
-    /// <summary>Returns true when <paramref name="candidate"/> matches any of the first <paramref name="count"/> tokens in <paramref name="ranges"/> (case-insensitive).</summary>
-    /// <param name="source">Source span.</param>
-    /// <param name="ranges">Token-range buffer.</param>
-    /// <param name="count">Number of valid token entries to scan.</param>
-    /// <param name="candidate">Candidate token bytes.</param>
-    /// <returns>True when a duplicate already exists in the list.</returns>
-    private static bool TokenInList(
-        ReadOnlySpan<byte> source,
-        in ReadOnlySpan<int> ranges,
-        int count,
-        ReadOnlySpan<byte> candidate)
-    {
-        for (var i = 0; i < count; i++)
-        {
-            if (AsciiByteHelpers.EqualsIgnoreAsciiCase(TokenAt(source, ranges, i), candidate))
+            if (AsciiByteHelpers.CompareIgnoreAsciiCase(token, candidate) is 0)
             {
                 return true;
             }

@@ -44,6 +44,24 @@ public class InlineHiliteRewriterTests
     public async Task ShebangWithoutCodePassesThrough() =>
         await Assert.That(Rewrite("`#!python`")).IsEqualTo("`#!python`");
 
+    /// <summary>Invalid language tokens and unmatched backtick widths are left literal.</summary>
+    /// <param name="source">Invalid or incomplete inline highlight source.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("`#! code`")]
+    [Arguments("`#!lang")]
+    [Arguments("`#!bad/lang code`")]
+    [Arguments("``#!lang no matching closer`")]
+    public async Task Rewrite_InvalidOrIncompleteHighlight_PreservesSource(string source) =>
+        await Assert.That(Rewrite(source)).IsEqualTo(source);
+
+    /// <summary>Only a matching backtick width closes a valid span.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Rewrite_WiderDelimiter_PreservesOneBacktickInCode() =>
+        await Assert.That(Rewrite("``#!Lang-2._ x`y``"))
+            .IsEqualTo("<code class=\"highlight language-Lang-2._\">x`y</code>");
+
     /// <summary>Fenced code blocks pass through verbatim.</summary>
     /// <returns>Async test.</returns>
     [Test]

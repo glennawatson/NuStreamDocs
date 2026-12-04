@@ -18,9 +18,9 @@ internal static class AttrListElementRewriter
     /// <param name="advanceTo">Next scan cursor.</param>
     /// <returns>True when a rewrite succeeded.</returns>
     internal static bool TryRewriteInlinePaired(
-        ReadOnlySpan<byte> html,
+        scoped ReadOnlySpan<byte> html,
         int lt,
-        IBufferWriter<byte> sink,
+        ref AttrListStageOutput sink,
         ref int lastEmit,
         out int advanceTo)
     {
@@ -58,9 +58,10 @@ internal static class AttrListElementRewriter
             return false;
         }
 
-        sink.Write(html[lastEmit..nameEnd]);
-        AttrListMarker.EmitMerged(html, nameEnd, openGt, contentStart, contentEnd, sink);
-        sink.Write(html[openGt..afterClose]);
+        var writer = sink.GetWriter(html.Length);
+        Utf8StringWriter.Write(writer, html[lastEmit..nameEnd], hasContinuation: true);
+        AttrListMarker.EmitMerged(html, nameEnd, openGt, contentStart, contentEnd, writer);
+        Utf8StringWriter.Write(writer, html[openGt..afterClose], hasContinuation: markerEnd < html.Length);
         lastEmit = markerEnd;
         advanceTo = markerEnd;
         return true;
@@ -74,9 +75,9 @@ internal static class AttrListElementRewriter
     /// <param name="advanceTo">Next scan cursor.</param>
     /// <returns>True when a rewrite succeeded.</returns>
     internal static bool TryRewriteBlock(
-        ReadOnlySpan<byte> html,
+        scoped ReadOnlySpan<byte> html,
         int lt,
-        IBufferWriter<byte> sink,
+        ref AttrListStageOutput sink,
         ref int lastEmit,
         out int advanceTo)
     {
@@ -118,7 +119,7 @@ internal static class AttrListElementRewriter
 
         EmitRewrittenBlock(
             html,
-            sink,
+            sink.GetWriter(html.Length),
             ref lastEmit,
             new(nameEnd, openGt, prefixEnd, contentStart, contentEnd, suffixStart, closeStart, nameLen));
         advanceTo = closeStart + nameLen + AttrListTagScanner.CloseTagOverhead;
@@ -133,9 +134,9 @@ internal static class AttrListElementRewriter
     /// <param name="advanceTo">Next scan cursor.</param>
     /// <returns>True when a rewrite succeeded.</returns>
     internal static bool TryRewriteInlineVoid(
-        ReadOnlySpan<byte> html,
+        scoped ReadOnlySpan<byte> html,
         int lt,
-        IBufferWriter<byte> sink,
+        ref AttrListStageOutput sink,
         ref int lastEmit,
         out int advanceTo)
     {
@@ -160,9 +161,10 @@ internal static class AttrListElementRewriter
             return false;
         }
 
-        sink.Write(html[lastEmit..nameEnd]);
-        AttrListMarker.EmitMerged(html, nameEnd, slashStart, contentStart, contentEnd, sink);
-        sink.Write(html[slashStart..(gt + 1)]);
+        var writer = sink.GetWriter(html.Length);
+        Utf8StringWriter.Write(writer, html[lastEmit..nameEnd], hasContinuation: true);
+        AttrListMarker.EmitMerged(html, nameEnd, slashStart, contentStart, contentEnd, writer);
+        writer.Write(html[slashStart..(gt + 1)]);
         lastEmit = markerEnd;
         advanceTo = markerEnd;
         return true;
@@ -179,12 +181,12 @@ internal static class AttrListElementRewriter
         ref int lastEmit,
         in BlockMatch match)
     {
-        sink.Write(html[lastEmit..match.NameEnd]);
+        Utf8StringWriter.Write(sink, html[lastEmit..match.NameEnd], hasContinuation: true);
         AttrListMarker.EmitMerged(html, match.NameEnd, match.OpenGt, match.ContentStart, match.ContentEnd, sink);
         var openGtEnd = match.OpenGt + 1;
         sink.Write(html[match.OpenGt..openGtEnd]);
-        sink.Write(html[openGtEnd..match.PrefixEnd]);
-        sink.Write(html[match.SuffixStart..match.CloseStart]);
+        Utf8StringWriter.Write(sink, html[openGtEnd..match.PrefixEnd], hasContinuation: true);
+        Utf8StringWriter.Write(sink, html[match.SuffixStart..match.CloseStart], hasContinuation: true);
         var closeEnd = match.CloseStart + match.NameLen + AttrListTagScanner.CloseTagOverhead;
         sink.Write(html[match.CloseStart..closeEnd]);
         lastEmit = closeEnd;

@@ -18,6 +18,8 @@ public class BlogPostScannerFrontmatterTests
     [Arguments("title: Hello", "Hello")]
     [Arguments("title: With Spaces And Words", "With Spaces And Words")]
     [Arguments("title: With-symbol!", "With-symbol!")]
+    [Arguments("title: 'Release: Café #5'", "Release: Café #5")]
+    [Arguments("title: \"Release: Cafe #6\"", "Release: Cafe #6")]
     public async Task TitleShapes(string titleField, string expected)
     {
         using ScratchDir temp = new();
@@ -62,6 +64,43 @@ public class BlogPostScannerFrontmatterTests
             $"---\n{tagsField}\n---\nbody\n");
         var posts = BlogPostScanner.Scan(temp.Root, temp.Root);
         await Assert.That(posts[0].Tags.Length).IsEqualTo(expectedCount);
+    }
+
+    /// <summary>Preserves UTF-8 filename text in the slug, fallback title and URL while stripping the source BOM.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task UnicodeFilenameAndBomSource()
+    {
+        const string name = "2026-04-04-café-setup.md";
+        using ScratchDir temp = new();
+        await File.WriteAllBytesAsync(Path.Combine(temp.Root, name), [.. Encoding.UTF8.Preamble, .. "---\nauthor: Ada\n---\nPremière ligne"u8]);
+
+        var posts = BlogPostScanner.Scan(temp.Root, temp.Root);
+        await Assert.That(posts.Length).IsEqualTo(1);
+        await Assert.That(Encoding.UTF8.GetString(posts[0].Slug).Normalize()).IsEqualTo("café-setup");
+        await Assert.That(Encoding.UTF8.GetString(posts[0].Title).Normalize()).IsEqualTo("Café Setup");
+        await Assert.That(Encoding.UTF8.GetString(posts[0].RelativeUrlUtf8).Normalize()).IsEqualTo(name);
+        await Assert.That(Encoding.UTF8.GetString(posts[0].Author)).IsEqualTo("Ada");
+        await Assert.That(Encoding.UTF8.GetString(posts[0].Excerpt)).IsEqualTo("Première ligne");
+    }
+
+    /// <summary>Empty reads and unusual filename words retain valid fallback titles without inventing excerpts.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyBodiesAndFallbackTitleBoundaries()
+    {
+        const int ExpectedPostCount = 2;
+        using ScratchDir temp = new();
+        await File.WriteAllBytesAsync(Path.Combine(temp.Root, "2026-04-06----.md"), []);
+        await File.WriteAllBytesAsync(Path.Combine(temp.Root, "2026-04-05-2nd-桜.md"), [.. "---\nTags: \n---"u8]);
+        var posts = BlogPostScanner.Scan(temp.Root, temp.Root);
+
+        await Assert.That(posts.Length).IsEqualTo(ExpectedPostCount);
+        await Assert.That(posts[0].Title).IsEmpty();
+        await Assert.That(posts[0].Excerpt).IsEmpty();
+        await Assert.That(Encoding.UTF8.GetString(posts[1].Title)).IsEqualTo("2nd 桜");
+        await Assert.That(posts[1].Excerpt).IsEmpty();
+        await Assert.That(posts[1].Tags).IsEmpty();
     }
 
     /// <summary>Disposable scratch directory.</summary>

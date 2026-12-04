@@ -23,5 +23,38 @@ internal static class LexerTestExtensions
             HighlightEmitter.Emit(lexer, source.ToArray(), sink);
             return Encoding.UTF8.GetString(sink.WrittenSpan);
         }
+
+        /// <summary>Gets the first token emitted by the lexer.</summary>
+        /// <param name="source">Non-empty source text.</param>
+        /// <returns>First token contents and classification.</returns>
+        internal (string Text, TokenClass Class) FirstToken(string source)
+        {
+            var bytes = Encoding.UTF8.GetBytes(source);
+            FirstTokenSink sink = default;
+            lexer.Tokenize(bytes, ref sink);
+            return (Encoding.UTF8.GetString(bytes.AsSpan(0, sink.Length)), sink.Class);
+        }
+    }
+
+    /// <summary>Captures the first token without depending on HTML classes.</summary>
+    private struct FirstTokenSink : Lexer.ITokenSink
+    {
+        /// <summary>Gets the byte length of the first token.</summary>
+        public int Length { get; private set; }
+
+        /// <summary>Gets the classification of the first token.</summary>
+        public TokenClass Class { get; private set; }
+
+        /// <inheritdoc/>
+        public void OnToken(int offset, int length, TokenClass tokenClass)
+        {
+            if (offset is not 0)
+            {
+                return;
+            }
+
+            Length = length;
+            Class = tokenClass;
+        }
     }
 }

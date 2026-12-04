@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text;
 using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
@@ -145,6 +146,39 @@ public sealed class RedirectsPlugin : IBuildDiscoverPlugin, IBuildFinalizePlugin
         }
     }
 
+    /// <summary>Converts a source path relative to the docs directory to a flat HTML URL.</summary>
+    /// <param name="markdownPath">Source path relative to the docs directory.</param>
+    /// <returns>UTF-8 URL bytes with forward slashes; empty when the path is empty.</returns>
+    internal static byte[] ToHtmlUrlBytes(FilePath markdownPath)
+    {
+        if (markdownPath.IsEmpty)
+        {
+            return [];
+        }
+
+        var pathSpan = markdownPath.AsSpan();
+        var byteCount = Encoding.UTF8.GetByteCount(pathSpan);
+        var stripMd = pathSpan.EndsWith(".md", StringComparison.OrdinalIgnoreCase);
+        var output = new byte[stripMd ? byteCount - MarkdownExtension.Length + HtmlExtension.Length : byteCount];
+        var written = stripMd
+            ? Encoding.UTF8.GetBytes(pathSpan[..^MarkdownExtension.Length], output)
+            : Encoding.UTF8.GetBytes(pathSpan, output);
+        if (stripMd)
+        {
+            HtmlExtension.CopyTo(output.AsSpan(written));
+        }
+
+        for (var i = 0; i < output.Length; i++)
+        {
+            if (output[i] is (byte)'\\')
+            {
+                output[i] = (byte)'/';
+            }
+        }
+
+        return output;
+    }
+
     /// <summary>Reads a flat <c>key: value</c> top-level YAML mapping into <paramref name="sink"/>.</summary>
     /// <param name="bytes">UTF-8 YAML bytes.</param>
     /// <param name="sink">Destination dictionary; existing keys are overwritten when re-declared in the file.</param>
@@ -166,7 +200,7 @@ public sealed class RedirectsPlugin : IBuildDiscoverPlugin, IBuildFinalizePlugin
             var colon = line.IndexOf((byte)':');
             var rawValue = YamlByteScanner.TrimWhitespace(line[(colon + 1)..]);
             var value = YamlByteScanner.Unquote(rawValue);
-            if (key.IsEmpty || value.IsEmpty)
+            if (value.IsEmpty)
             {
                 continue;
             }
@@ -192,7 +226,7 @@ public sealed class RedirectsPlugin : IBuildDiscoverPlugin, IBuildFinalizePlugin
         {
             var lineEnd = Utf8LineSpan.LfLineEnd(source, cursor);
             var line = source[cursor..lineEnd];
-            if (line.TrimEnd((byte)'\n').TrimEnd((byte)'\r').SequenceEqual(YamlByteScanner.FrontmatterDelimiter))
+            if (IsFrontmatterDelimiterLine(line))
             {
                 return [];
             }
@@ -252,13 +286,7 @@ public sealed class RedirectsPlugin : IBuildDiscoverPlugin, IBuildFinalizePlugin
         {
             var lineEnd = Utf8LineSpan.LfLineEnd(source, cursor);
             var line = source[cursor..lineEnd];
-            if (line.IsEmpty)
-            {
-                break;
-            }
-
-            var first = line[0];
-            if (first is not ((byte)' ' or (byte)'\t' or (byte)'-'))
+            if (line[0] is not ((byte)' ' or (byte)'\t' or (byte)'-') || IsFrontmatterDelimiterLine(line))
             {
                 break;
             }
@@ -283,38 +311,12 @@ public sealed class RedirectsPlugin : IBuildDiscoverPlugin, IBuildFinalizePlugin
         return [.. result];
     }
 
-    /// <summary>Translates a source-relative markdown path to its rendered HTML URL bytes.</summary>
-    /// <param name="markdownPath">Source-relative path (e.g. <c>guide/intro.md</c>).</param>
-    /// <returns>UTF-8 bytes of the site-relative URL with the <c>.html</c> extension and forward slashes; empty for an empty input.</returns>
-    private static byte[] ToHtmlUrlBytes(string markdownPath)
-    {
-        if (string.IsNullOrEmpty(markdownPath))
-        {
-            return [];
-        }
-
-        var pathSpan = markdownPath.AsSpan();
-        var byteCount = Encoding.UTF8.GetByteCount(pathSpan);
-        var stripMd = pathSpan.EndsWith(".md", StringComparison.OrdinalIgnoreCase);
-        var output = new byte[stripMd ? byteCount - MarkdownExtension.Length + HtmlExtension.Length : byteCount];
-        var written = stripMd
-            ? Encoding.UTF8.GetBytes(pathSpan[..^MarkdownExtension.Length], output)
-            : Encoding.UTF8.GetBytes(pathSpan, output);
-        if (stripMd)
-        {
-            HtmlExtension.CopyTo(output.AsSpan(written));
-        }
-
-        for (var i = 0; i < output.Length; i++)
-        {
-            if (output[i] is (byte)'\\')
-            {
-                output[i] = (byte)'/';
-            }
-        }
-
-        return output;
-    }
+    /// <summary>Returns whether a complete source line is the frontmatter delimiter.</summary>
+    /// <param name="line">One source line, including any line terminator.</param>
+    /// <returns>True for a frontmatter boundary.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsFrontmatterDelimiterLine(ReadOnlySpan<byte> line) =>
+        line.TrimEnd((byte)'\n').TrimEnd((byte)'\r').SequenceEqual(YamlByteScanner.FrontmatterDelimiter);
 
     /// <summary>Normalizes an alias entry to a forward-slashed UTF-8 path with an <c>.html</c> extension.</summary>
     /// <param name="alias">Raw alias bytes.</param>
@@ -458,8 +460,7 @@ public sealed class RedirectsPlugin : IBuildDiscoverPlugin, IBuildFinalizePlugin
                 continue;
             }
 
-            var relative = Path.GetRelativePath(inputRoot.Value, path);
-            var pageUrl = ToHtmlUrlBytes(relative);
+            var pageUrl = ToHtmlUrlBytes(Path.GetRelativePath(inputRoot.Value, path));
             for (var a = 0; a < aliases.Length; a++)
             {
                 var alias = NormalizeAlias(aliases[a]);

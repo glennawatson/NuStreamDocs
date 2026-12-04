@@ -45,6 +45,22 @@ public class XrefMapRoundTripTests
         await Assert.That(text.Contains("baseUrl", StringComparison.Ordinal)).IsFalse();
     }
 
+    /// <summary>A shorter export after a large export contains only the new references.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task ConsecutiveExportsDoNotRetainWrittenBytes()
+    {
+        const int LongHrefSize = 4096;
+        using var temp = TempDir.Create();
+        var map = Path.Combine(temp.Root, MapFileName);
+        var longHref = Encoding.UTF8.GetBytes(new string('x', LongHrefSize));
+        XrefMapWriter.Write(map, [.. "https://other.test/"u8], [([.. "Old"u8], longHref)]);
+        XrefMapWriter.Write(map, [], [([.. "New"u8], [.. "new.html"u8])]);
+
+        var bytes = await File.ReadAllBytesAsync(map, CancellationToken.None);
+        await Assert.That(bytes.AsSpan().SequenceEqual("{\"references\":[{\"uid\":\"New\",\"href\":\"new.html\"}]}"u8)).IsTrue();
+    }
+
     /// <summary>Entries are emitted in ordinal-sorted UID order so diffs are stable.</summary>
     /// <returns>Async test.</returns>
     [Test]

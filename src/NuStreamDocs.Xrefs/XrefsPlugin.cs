@@ -84,35 +84,12 @@ public sealed class XrefsPlugin : IBuildConfigurePlugin, IBuildFinalizePlugin
         return ValueTask.CompletedTask;
     }
 
-    /// <summary>Resolves the effective URL prefix for an import — option override beats embedded <c>baseUrl</c>.</summary>
-    /// <param name="optionOverride">Caller-supplied base URL bytes.</param>
-    /// <param name="embedded">Embedded <c>baseUrl</c> bytes from the imported file.</param>
-    /// <returns>The effective prefix; empty when neither was set.</returns>
-    private static byte[] ResolvePrefix(byte[] optionOverride, byte[] embedded) =>
-        optionOverride.Length > 0 ? optionOverride : embedded;
-
-    /// <summary>Joins <paramref name="prefix"/> and <paramref name="suffix"/> bytes with one separating <c>/</c>; passes through when prefix is empty.</summary>
-    /// <param name="prefix">Base URL or path prefix bytes.</param>
-    /// <param name="suffix">Relative href bytes.</param>
-    /// <returns>Combined UTF-8 URL bytes.</returns>
-    private static byte[] CombineBytes(ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> suffix)
-    {
-        if (prefix.IsEmpty)
-        {
-            return suffix.ToArray();
-        }
-
-        var needsSlash = prefix[^1] is not (byte)'/' && (suffix.IsEmpty || suffix[0] is not (byte)'/');
-        return needsSlash
-            ? Utf8Concat.Concat(prefix, "/"u8, suffix)
-            : Utf8Concat.Concat(prefix, suffix);
-    }
-
     /// <summary>Reads <paramref name="source"/> as a local file (when it exists) or fetches it as <c>http(s)://</c>.</summary>
     /// <param name="source">Local path or URL.</param>
+    /// <param name="client">HTTP client for remote imports; null uses the shared client.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Document bytes; empty on miss or transport error.</returns>
-    private static async Task<byte[]> ReadImportBytesAsync(string source, CancellationToken cancellationToken)
+    internal static async Task<byte[]> ReadImportBytesAsync(ApiCompatString source, HttpClient? client, CancellationToken cancellationToken)
     {
         if (File.Exists(source))
         {
@@ -127,7 +104,7 @@ public sealed class XrefsPlugin : IBuildConfigurePlugin, IBuildFinalizePlugin
 
         try
         {
-            return await SharedClient.GetByteArrayAsync(uri, cancellationToken).ConfigureAwait(false);
+            return await (client ?? SharedClient).GetByteArrayAsync(uri, cancellationToken).ConfigureAwait(false);
         }
         catch (HttpRequestException)
         {
@@ -138,6 +115,27 @@ public sealed class XrefsPlugin : IBuildConfigurePlugin, IBuildFinalizePlugin
             return [];
         }
     }
+
+    /// <summary>Resolves the effective URL prefix for an import, using the override before the embedded <c>baseUrl</c>.</summary>
+    /// <param name="optionOverride">Caller-supplied base URL bytes.</param>
+    /// <param name="embedded">Embedded <c>baseUrl</c> bytes from the imported file.</param>
+    /// <returns>The effective prefix; empty when neither was set.</returns>
+    private static byte[] ResolvePrefix(byte[] optionOverride, byte[] embedded) =>
+        optionOverride.Length > 0 ? optionOverride : embedded;
+
+    /// <summary>Joins a prefix and a relative href with one slash at the boundary.</summary>
+    /// <param name="prefix">Base URL or path prefix bytes.</param>
+    /// <param name="suffix">Nonempty relative href bytes.</param>
+    /// <returns>Combined UTF-8 URL bytes.</returns>
+    private static byte[] CombineBytes(ReadOnlySpan<byte> prefix, byte[] suffix) =>
+        prefix.IsEmpty
+            ? suffix
+            : (prefix[^1], suffix[0]) switch
+            {
+                ((byte)'/', (byte)'/') => Utf8Concat.Concat(prefix, suffix.AsSpan(1)),
+                ((byte)'/', _) or (_, (byte)'/') => Utf8Concat.Concat(prefix, suffix),
+                _ => Utf8Concat.Concat(prefix, "/"u8, suffix),
+            };
 
     /// <summary>Encodes the option-override base URL to UTF-8 bytes once per import; returns an empty array when the option is unset.</summary>
     /// <param name="baseUrl">Option-supplied base URL.</param>
@@ -151,7 +149,7 @@ public sealed class XrefsPlugin : IBuildConfigurePlugin, IBuildFinalizePlugin
     /// <returns>A task tracking the fetch + register work.</returns>
     private async Task ImportOneAsync(XrefImport import, CancellationToken cancellationToken)
     {
-        var bytes = await ReadImportBytesAsync(import.Source, cancellationToken).ConfigureAwait(false);
+        var bytes = await ReadImportBytesAsync(import.Source, null, cancellationToken).ConfigureAwait(false);
         if (bytes.Length is 0)
         {
             return;
@@ -159,11 +157,12 @@ public sealed class XrefsPlugin : IBuildConfigurePlugin, IBuildFinalizePlugin
 
         var payload = XrefMapReader.Read(bytes);
         var prefixBytes = ResolvePrefix(EncodeImportBaseUrl(import.BaseUrl), payload.BaseUrl);
+        AutorefsRegistry.PrepareForImport(Registry, payload.Entries.Length);
         for (var i = 0; i < payload.Entries.Length; i++)
         {
             var (uid, href) = payload.Entries[i];
             var combined = CombineBytes(prefixBytes, href);
-            Registry.Register(uid, combined, default);
+            AutorefsRegistry.RegisterOwnedReference(Registry, uid, combined);
         }
     }
 }

@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Building;
 
 namespace NuStreamDocs.Macros.Tests;
@@ -26,6 +27,16 @@ public class DocBuilderMacrosExtensionsTests
     {
         DocBuilder builder = new();
         var result = builder.UseMacros(static opt => opt);
+        await Assert.That(result).IsSameReferenceAs(builder);
+    }
+
+    /// <summary>Configuration with a diagnostic logger registers the customized plugin.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task UseMacros_with_configure_and_logger_registers_plugin()
+    {
+        DocBuilder builder = new();
+        var result = builder.UseMacros(static options => options with { WarnOnMissing = true }, NullLogger.Instance);
         await Assert.That(result).IsSameReferenceAs(builder);
     }
 

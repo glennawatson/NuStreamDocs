@@ -44,6 +44,17 @@ public class CommentsPluginTests
         await Assert.That(html).Contains("data-nd-theme=\"preferred_color_scheme\"");
     }
 
+    /// <summary>Writes the configured matching and reaction flags instead of the defaults.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task PostRender_StrictWithoutReactions_EmitsConfiguredFlags()
+    {
+        var options = Sample with { Strict = true, ReactionsEnabled = false };
+        var html = Run(options, default, BodyBytes);
+
+        await Assert.That(html).Contains("data-strict=\"1\"").And.Contains("data-reactions-enabled=\"0\"");
+    }
+
     /// <summary>Attribute values are escaped.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -61,6 +72,21 @@ public class CommentsPluginTests
     {
         var html = Run(Sample, "---\ncomments: false\n---\n# Hi\n"u8, BodyBytes);
         await Assert.That(html).IsEqualTo(Body);
+    }
+
+    /// <summary>Honors title-cased frontmatter booleans from YAML files.</summary>
+    /// <param name="source">A page with an explicit comments setting.</param>
+    /// <param name="enabled">Whether the setting shows the comments section.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("---\ncomments: True\n---\n# Hi\n", true)]
+    [Arguments("---\ncomments: False\n---\n# Hi\n", false)]
+    public async Task PostRender_TitleCasedOverride_HonorsPageChoice(string source, bool enabled)
+    {
+        var options = Sample with { EnabledByDefault = !enabled };
+        var html = Run(options, Encoding.UTF8.GetBytes(source), BodyBytes);
+
+        await Assert.That(html.Contains("data-nd-comments", StringComparison.Ordinal)).IsEqualTo(enabled);
     }
 
     /// <summary>With the site default off, only <c>comments: true</c> pages get comments.</summary>
@@ -100,6 +126,18 @@ public class CommentsPluginTests
     {
         await Assert.That(new DocBuilder().UseGiscus("o/r"u8, "R_1"u8, "General"u8, "DIC_1"u8)).IsTypeOf<DocBuilder>();
         await Assert.That(new DocBuilder().UseGiscus(Sample)).IsTypeOf<DocBuilder>();
+    }
+
+    /// <summary>Identifies the late-stage plugin and accepts pages without an article body.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Metadata_EmptyHtml_StillRunsInLateBand()
+    {
+        var plugin = new CommentsPlugin(Sample);
+
+        await Assert.That(Encoding.UTF8.GetString(plugin.Name)).IsEqualTo("comments");
+        await Assert.That(plugin.PostRenderPriority.Band).IsEqualTo(PluginBand.Late);
+        await Assert.That(plugin.NeedsRewrite([])).IsTrue();
     }
 
     /// <summary>Runs one post-render call and returns the output.</summary>

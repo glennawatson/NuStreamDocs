@@ -173,7 +173,7 @@ internal static class MdInHtmlRewriter
         attrEnd = 0;
 
         // <tagname … >
-        if (offset + 1 >= source.Length || !IsTagNameStart(source[offset + 1]))
+        if (offset + 1 >= source.Length || !char.IsAsciiLetter((char)source[offset + 1]))
         {
             return false;
         }
@@ -375,8 +375,7 @@ internal static class MdInHtmlRewriter
         }
 
         var afterName = offset + 1 + name.Length;
-        if (afterName >= source.Length
-            || source[afterName] is not (byte)'>' and not (byte)' ' and not (byte)'\t' and not (byte)'\n')
+        if (source[afterName] is not ((byte)'>' or (byte)' ' or (byte)'\t' or (byte)'\n'))
         {
             return false;
         }
@@ -436,18 +435,9 @@ internal static class MdInHtmlRewriter
         return false;
     }
 
-    /// <summary>Returns true when <paramref name="b"/> can start an HTML tag name.</summary>
-    /// <param name="b">UTF-8 byte.</param>
-    /// <returns>True for an ASCII letter.</returns>
-    private static bool IsTagNameStart(byte b) =>
-        b is >= (byte)'A' and <= (byte)'Z' or >= (byte)'a' and <= (byte)'z';
-
     /// <summary>Returns true when <paramref name="b"/> can continue an HTML tag name.</summary>
     /// <param name="b">UTF-8 byte.</param>
     /// <returns>True for letters, digits, <c>-</c>, or <c>_</c>.</returns>
     private static bool IsTagNameByte(byte b) =>
-        b is >= (byte)'A' and <= (byte)'Z'
-            or >= (byte)'a' and <= (byte)'z'
-            or >= (byte)'0' and <= (byte)'9'
-            or (byte)'-' or (byte)'_';
+        char.IsAsciiLetterOrDigit((char)b) || b is (byte)'-' or (byte)'_';
 }

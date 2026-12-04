@@ -4,10 +4,12 @@
 
 using System.Globalization;
 using System.Net;
+using System.Net.WebSockets;
 using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace NuStreamDocs.Serve.Tests;
@@ -33,6 +35,18 @@ public class DevServerTests
 
     /// <summary>Index file name.</summary>
     private const string IndexFileName = "index.html";
+
+    /// <summary>Path used by both HTTP and WebSocket live-reload requests.</summary>
+    private const string LiveReloadPath = "/__livereload";
+
+    /// <summary>Maximum duration of the WebSocket exchange.</summary>
+    private const int ExchangeTimeoutSeconds = 5;
+
+    /// <summary>Poll interval for server-side WebSocket registration.</summary>
+    private const int RegistrationPollMilliseconds = 10;
+
+    /// <summary>Gets the message that tells connected browsers to reload.</summary>
+    private static ReadOnlySpan<byte> ReloadPayload => "reload"u8;
 
     /// <summary>Requests for missing paths return the synthesised 404.html body with a 404 status.</summary>
     /// <returns>Async test.</returns>
@@ -102,6 +116,54 @@ public class DevServerTests
         await Assert.That(body).Contains("__livereload");
     }
 
+    /// <summary>Rejects a plain HTTP request to the WebSocket-only endpoint.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task LiveReloadRejectsRequestsWithoutUpgrade(CancellationToken cancellationToken)
+    {
+        await using var fixture = await DevServerFixture.StartAsync(SeedHomeOnly);
+        using var response = await fixture.Client.GetAsync(new Uri(LiveReloadPath, UriKind.Relative), cancellationToken);
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+    }
+
+    /// <summary>Signals a connected browser and acknowledges its closing frame.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task LiveReloadSendsSignalAndClosesGracefully(CancellationToken cancellationToken)
+    {
+        await using var fixture = await DevServerFixture.StartAsync(SeedHomeOnly);
+        using var browser = new ClientWebSocket();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(ExchangeTimeoutSeconds));
+        var token = timeout.Token;
+        var broker = fixture.App.Services.GetRequiredService<LiveReloadBroker>();
+        var baseAddress = fixture.Client.BaseAddress!;
+        UriBuilder endpoint = new(baseAddress) { Scheme = "ws", Path = LiveReloadPath };
+        await browser.ConnectAsync(endpoint.Uri, token);
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(RegistrationPollMilliseconds));
+        while (broker.ConnectedCount is 0)
+        {
+            _ = await timer.WaitForNextTickAsync(token);
+        }
+
+        var buffer = new byte[ReloadPayload.Length];
+        await browser.SendAsync(ReadOnlyMemory<byte>.Empty, WebSocketMessageType.Text, true, token);
+        await Assert.That(await broker.ReloadAllAsync()).IsEqualTo(1);
+        var result = await browser.ReceiveAsync(buffer.AsMemory(), token);
+
+        await Assert.That(result.MessageType).IsEqualTo(WebSocketMessageType.Text);
+        await Assert.That(result.EndOfMessage).IsTrue();
+        await Assert.That(buffer.AsSpan(0, result.Count).SequenceEqual(ReloadPayload)).IsTrue();
+        await browser.CloseAsync(WebSocketCloseStatus.NormalClosure, string.Empty, token);
+
+        await Assert.That(browser.State).IsEqualTo(WebSocketState.Closed);
+        await Assert.That(broker.ConnectedCount).IsEqualTo(0);
+        await Assert.That(await broker.ReloadAllAsync()).IsEqualTo(0);
+    }
+
     /// <summary><see cref="DevServer.BuildUrl"/> renders <c>http://host:port</c> for both IP and DNS hosts.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -111,6 +173,52 @@ public class DevServerTests
         var url2 = DevServer.BuildUrl(new() { Host = "localhost", Port = DnsHostPort });
         await Assert.That(url1.Value).IsEqualTo("http://127.0.0.1:9100");
         await Assert.That(url2.Value).IsEqualTo("http://localhost:1234");
+    }
+
+    /// <summary>A host name binds a local endpoint without resolving or listening on a public address.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task ConfigureEndpoint_UsesLoopbackForLocalhost()
+    {
+        KestrelServerOptions kestrel = new();
+        IPEndPoint? bound = null;
+        kestrel.ConfigureEndpointDefaults(endpoint => bound = endpoint.IPEndPoint);
+
+        DevServer.ConfigureEndpoint(kestrel, new() { Host = "localhost", Port = DnsHostPort });
+
+        await Assert.That(bound).IsEqualTo(new(IPAddress.Loopback, DnsHostPort));
+    }
+
+    /// <summary>Only an open socket or a received close frame needs a server handshake.</summary>
+    /// <param name="state">State of the WebSocket.</param>
+    /// <param name="shouldClose">Whether a close handshake is needed.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments(WebSocketState.Open, true)]
+    [Arguments(WebSocketState.CloseReceived, true)]
+    [Arguments(WebSocketState.Closed, false)]
+    public async Task TryGracefulCloseAsync_OnlyClosesActiveConnections(WebSocketState state, bool shouldClose)
+    {
+        using ControlledReloadSocket socket = new() { SocketState = state };
+        await DevServer.TryGracefulCloseAsync(socket);
+        await Assert.That(socket.CloseCalls).IsEqualTo(shouldClose ? 1 : 0);
+        await Assert.That(socket.AbortCalls).IsEqualTo(0);
+        await Assert.That(socket.State).IsEqualTo(WebSocketState.Closed);
+    }
+
+    /// <summary>A close timeout or transport failure aborts the socket instead of hanging shutdown.</summary>
+    /// <param name="timeout">Whether the close failed because its deadline elapsed.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task TryGracefulCloseAsync_AbortsAnUnresponsiveConnection(bool timeout)
+    {
+        using ControlledReloadSocket socket = new() { CloseFailure = timeout ? new OperationCanceledException() : new WebSocketException() };
+        await DevServer.TryGracefulCloseAsync(socket);
+        await Assert.That(socket.CloseCalls).IsEqualTo(1);
+        await Assert.That(socket.AbortCalls).IsEqualTo(1);
+        await Assert.That(socket.State).IsEqualTo(WebSocketState.Aborted);
     }
 
     /// <summary><see cref="DevServer.StartAsync"/> rejects null/empty roots and a null broker.</summary>

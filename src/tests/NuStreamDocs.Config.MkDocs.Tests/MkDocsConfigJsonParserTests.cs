@@ -77,4 +77,18 @@ public class MkDocsConfigJsonParserTests
         var config = MkDocsConfigJsonParser.FromJson("{\"use_directory_urls\":\"not-a-bool\"}"u8);
         await Assert.That(config.UseDirectoryUrls).IsTrue();
     }
+
+    /// <summary>Null optional fields and explicit true preserve the documented defaults.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task NullFieldsAndExplicitDirectoryUrls()
+    {
+        var config = MkDocsConfigJsonParser.FromJson(
+            """{"site_name":null,"site_author":"Maintainer","use_directory_urls":true,"theme":{"name":null}}"""u8);
+
+        await Assert.That(config.SiteName).IsEqualTo(string.Empty);
+        await Assert.That(config.SiteAuthor).IsEqualTo("Maintainer");
+        await Assert.That(config.ThemeName).IsEqualTo(DefaultThemeName);
+        await Assert.That(config.UseDirectoryUrls).IsTrue();
+    }
 }

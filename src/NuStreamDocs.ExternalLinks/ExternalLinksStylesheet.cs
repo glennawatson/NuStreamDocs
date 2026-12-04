@@ -13,9 +13,6 @@ internal static class ExternalLinksStylesheet
     /// <summary>Gets the class that every processed link carries and that marks a page as using the stylesheet.</summary>
     public static ReadOnlySpan<byte> LinkClass => "nd-external"u8;
 
-    /// <summary>Gets the class that adds the icon.</summary>
-    public static ReadOnlySpan<byte> IconClass => "nd-external--icon"u8;
-
     /// <summary>Gets the stylesheet.</summary>
     public static ReadOnlySpan<byte> Css =>
         """

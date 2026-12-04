@@ -23,6 +23,17 @@ public class YamlByteScannerTests
     public async Task FrontmatterDelimiterIsThreeDashes() =>
         await Assert.That(Encoding.UTF8.GetString(YamlByteScanner.FrontmatterDelimiter)).IsEqualTo("---");
 
+    /// <summary>An incomplete or malformed opening delimiter does not begin frontmatter.</summary>
+    /// <param name="input">Markdown beginning with an apparent delimiter.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("---")]
+    [Arguments("--- nope\ntitle: not YAML\n---\n")]
+    [Arguments("\uFEFF---")]
+    [Arguments("\uFEFF--- nope\ntitle: not YAML\n---\n")]
+    public async Task MalformedOpeningDelimitersDoNotMatch(string input) =>
+        await Assert.That(YamlByteScanner.TryFindFrontmatter(Encoding.UTF8.GetBytes(input), out _, out _)).IsFalse();
+
     /// <summary>LineEnd returns past-the-newline offset and source length when no newline.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -64,6 +75,8 @@ public class YamlByteScannerTests
         await Assert.That(Encoding.UTF8.GetString(YamlByteScanner.Unquote(sq))).IsEqualTo("hi");
         await Assert.That(Encoding.UTF8.GetString(YamlByteScanner.Unquote(none))).IsEqualTo("hi");
         await Assert.That(Encoding.UTF8.GetString(YamlByteScanner.Unquote(mixed))).IsEqualTo("\"hi'");
+        await Assert.That(Encoding.UTF8.GetString(YamlByteScanner.Unquote("'"u8))).IsEqualTo("'");
+        await Assert.That(Encoding.UTF8.GetString(YamlByteScanner.Unquote("'hi\""u8))).IsEqualTo("'hi\"");
     }
 
     /// <summary>IsTopLevelKey: every rejection branch.</summary>
@@ -81,6 +94,7 @@ public class YamlByteScannerTests
         await Assert.That(YamlByteScanner.IsTopLevelKey("---"u8)).IsFalse();
         await Assert.That(YamlByteScanner.IsTopLevelKey("..."u8)).IsFalse();
         await Assert.That(YamlByteScanner.IsTopLevelKey("noColon"u8)).IsFalse();
+        await Assert.That(YamlByteScanner.IsTopLevelKey(": no key"u8)).IsFalse();
     }
 
     /// <summary>IsTopLevelKey accepts well-formed keys.</summary>
@@ -99,6 +113,7 @@ public class YamlByteScannerTests
     {
         await Assert.That(Encoding.UTF8.GetString(YamlByteScanner.KeyOf("title : Hi"u8))).IsEqualTo("title");
         await Assert.That(YamlByteScanner.KeyOf("noColon"u8).Length).IsEqualTo(0);
+        await Assert.That(YamlByteScanner.KeyOf(" \t: blank key"u8).IsEmpty).IsTrue();
     }
 
     /// <summary>AdvancePastValue skips indented continuations, list rows, comments, blank lines; stops at next top-level key.</summary>
@@ -106,7 +121,7 @@ public class YamlByteScannerTests
     [Test]
     public async Task AdvancePastValueIndents()
     {
-        byte[] src = [.. "  child: 1\n  - item\n# comment\n\nnext: x\n"u8];
+        byte[] src = [.. "  child: 1\n\tchild: 2\n- item\n# comment\r\n\r\n\nnext: x\n"u8];
         var cursor = YamlByteScanner.AdvancePastValue(src, 0);
         await Assert.That(cursor).IsGreaterThan(0);
 
@@ -122,5 +137,26 @@ public class YamlByteScannerTests
     {
         byte[] src = [.. "  child: 1\n"u8];
         await Assert.That(YamlByteScanner.AdvancePastValue(src, 0)).IsEqualTo(src.Length);
+    }
+
+    /// <summary>All possible leading bytes follow the single-line and continuation rules.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task LineClassificationForEveryLeadingByte()
+    {
+        byte[] line = [0, (byte)':', (byte)'\n'];
+        for (var first = 0; first <= byte.MaxValue; first++)
+        {
+            line[0] = (byte)first;
+            var continuation = " \t#-\r\n"u8.Contains(line[0]);
+            var next = continuation ? line.Length : 0;
+            if (line[0] is (byte)'\n')
+            {
+                next = 1;
+            }
+
+            await Assert.That(YamlByteScanner.IsTopLevelKey(line)).IsEqualTo(!continuation && line[0] is not (byte)':');
+            await Assert.That(YamlByteScanner.AdvancePastValue(line, 0)).IsEqualTo(next);
+        }
     }
 }

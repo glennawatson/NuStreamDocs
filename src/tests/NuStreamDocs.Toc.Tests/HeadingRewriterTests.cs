@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace NuStreamDocs.Toc.Tests;
@@ -12,6 +13,20 @@ public class HeadingRewriterTests
 {
     /// <summary>Initial capacity for rewritten heading fixtures.</summary>
     private const int OutputCapacity = 128;
+
+    /// <summary>Rewriting without headings passes through the source unchanged.</summary>
+    /// <param name="body">Heading-free HTML.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("")]
+    [Arguments("<p>Plain content</p>")]
+    public async Task NoHeadingsPassThrough(string body)
+    {
+        var html = Encoding.UTF8.GetBytes(body);
+        ArrayBufferWriter<byte> sink = new();
+        HeadingRewriter.Rewrite(html, HeadingScanner.Scan(html), "¶"u8, sink);
+        await Assert.That(sink.WrittenSpan.SequenceEqual(html)).IsTrue();
+    }
 
     /// <summary>Rewriter inserts id attributes and permalink anchors.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
@@ -70,5 +85,60 @@ public class HeadingRewriterTests
 
         await Assert.That(output).StartsWith("<p>before</p>");
         await Assert.That(output).EndsWith("<p>after</p>");
+    }
+
+    /// <summary>The first reservation includes existing and inserted IDs, the full slug, and the UTF-8 glyph.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ReservesTheWholeRewriteBeforeWriting()
+    {
+        var html = "<p>before</p><h2 id=\"known-anchor\">Known</h2><h3>Several words for a long new anchor</h3><p>after</p>"u8.ToArray();
+        var (headings, _) = HeadingSlugifier.AssignSlugs(html, HeadingScanner.Scan(html));
+        var sink = new RecordingWriter();
+
+        HeadingRewriter.Rewrite(html, headings, "↪¶↪"u8, sink);
+
+        await Assert.That(sink.FirstSizeHint).IsEqualTo(sink.WrittenCount);
+    }
+
+    /// <summary>Records the first reservation made by the heading renderer.</summary>
+    private sealed class RecordingWriter : IBufferWriter<byte>
+    {
+        /// <summary>Stores the result for the test.</summary>
+        private readonly ArrayBufferWriter<byte> _buffer = new();
+
+        /// <summary>Gets the first contiguous size request.</summary>
+        public int FirstSizeHint { get; private set; }
+
+        /// <summary>Gets the number of bytes actually written.</summary>
+        public int WrittenCount => _buffer.WrittenCount;
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Advance(int count) => _buffer.Advance(count);
+
+        /// <inheritdoc/>
+        public Memory<byte> GetMemory(int sizeHint)
+        {
+            RecordSize(sizeHint);
+            return _buffer.GetMemory(sizeHint);
+        }
+
+        /// <inheritdoc/>
+        public Span<byte> GetSpan(int sizeHint)
+        {
+            RecordSize(sizeHint);
+            return _buffer.GetSpan(sizeHint);
+        }
+
+        /// <summary>Saves the first requested size.</summary>
+        /// <param name="sizeHint">The requested number of bytes.</param>
+        private void RecordSize(int sizeHint)
+        {
+            if (FirstSizeHint is 0)
+            {
+                FirstSizeHint = sizeHint;
+            }
+        }
     }
 }

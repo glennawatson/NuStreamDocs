@@ -46,6 +46,7 @@ public class SmartSymbolsRewriterBranchTests
         await Assert.That(Rewrite("+/x")).IsEqualTo("+/x");
         await Assert.That(Rewrite("+x-")).IsEqualTo("+x-");
         await Assert.That(Rewrite("=x=")).IsEqualTo("=x=");
+        await Assert.That(Rewrite("=/x")).IsEqualTo("=/x");
         await Assert.That(Rewrite("==x")).IsEqualTo("==x");
     }
 
@@ -98,8 +99,8 @@ public class SmartSymbolsRewriterBranchTests
     [Test]
     public async Task TildeFences()
     {
-        const string Source = "~~~\n(c)\n~~~\nAfter (c).";
-        const string Expected = "~~~\n(c)\n~~~\nAfter ©.";
+        const string Source = "~~~\n(c)\n~~~\nAfter ~ (c).";
+        const string Expected = "~~~\n(c)\n~~~\nAfter ~ ©.";
         await Assert.That(Rewrite(Source)).IsEqualTo(Expected);
     }
 

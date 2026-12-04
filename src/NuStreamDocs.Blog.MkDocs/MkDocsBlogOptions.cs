@@ -44,7 +44,7 @@ public sealed record MkDocsBlogOptions(
             throw new ArgumentException("BlogSubdirectory must be non-empty.", nameof(BlogSubdirectory));
         }
 
-        if (IndexTitle is [_, ..])
+        if (!IndexTitle.AsSpan().IsEmpty)
         {
             return;
         }

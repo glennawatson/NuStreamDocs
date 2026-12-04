@@ -20,8 +20,18 @@ namespace NuStreamDocs.Blog.MkDocs;
 [System.Diagnostics.DebuggerDisplay("MkDocsBlogPlugin: {Name}")]
 public sealed class MkDocsBlogPlugin(MkDocsBlogOptions options, ILogger logger) : IBuildDiscoverPlugin, ISyntheticNavProvider
 {
+    /// <summary>Archive slug for a category with no filename-safe characters.</summary>
+    private static readonly byte[] CategoryFallbackSlug = [.. "category"u8];
+
     /// <summary>Configured options.</summary>
     private readonly MkDocsBlogOptions _options = ValidateOptions(options);
+
+    /// <summary>Navigation metadata for the configured blog index.</summary>
+    private readonly SyntheticNavEntry _indexEntry = new(
+        DirectoryPath.FromString(options.BlogSubdirectory).UrlJoin((UrlPath)"index.md"),
+        options.IndexTitle,
+        options.NavOrder,
+        false);
 
     /// <summary>Logger for diagnostics.</summary>
     private readonly ILogger _logger = logger;
@@ -51,13 +61,7 @@ public sealed class MkDocsBlogPlugin(MkDocsBlogOptions options, ILogger logger) 
         // Publish the blog index's nav metadata up front (title/order come from the options) so the
         // section is anchored even if generation fails; the per-post entries (publish-date order)
         // come back from the generator and are merged onto the disk page nodes by the nav grafter.
-        var indexEntry =
-            new SyntheticNavEntry(
-                DirectoryPath.FromString(_options.BlogSubdirectory).UrlJoin((UrlPath)"index.md"),
-                _options.IndexTitle,
-                _options.NavOrder,
-                false);
-        _navEntries = [indexEntry];
+        _navEntries = [_indexEntry];
 
         var blogRoot = context.InputRoot / _options.BlogSubdirectory;
         var postEntries = await BlogContentGenerator.GenerateAsync(
@@ -69,11 +73,14 @@ public sealed class MkDocsBlogPlugin(MkDocsBlogOptions options, ILogger logger) 
                 _options.IndexTitle,
                 _options.EmitCategoryArchives,
                 blogRoot / "category",
-                [.. "category"u8]),
+                CategoryFallbackSlug),
             context.SyntheticPages,
             cancellationToken).ConfigureAwait(false);
 
-        _navEntries = [indexEntry, .. postEntries];
+        if (postEntries.Length is not 0)
+        {
+            _navEntries = [_indexEntry, .. postEntries];
+        }
     }
 
     /// <summary>Validates and returns <paramref name="opts"/>.</summary>

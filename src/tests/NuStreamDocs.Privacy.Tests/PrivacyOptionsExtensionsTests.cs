@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Text;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Privacy.Tests;
 
@@ -21,6 +22,12 @@ public class PrivacyOptionsExtensionsTests
     /// <summary>Cdn Pattern used by the test cases.</summary>
     private const string CdnPattern = "https://*.cdn/**";
 
+    /// <summary>Alternate URL pattern for append operations.</summary>
+    private const string OtherPattern = "https://other.test/*";
+
+    /// <summary>Final URL pattern for ordered append operations.</summary>
+    private const string LastPattern = "https://last.test/*";
+
     /// <summary>Audit File Name used by the test cases.</summary>
     private const string AuditFileName = "audit.json";
 
@@ -38,6 +45,58 @@ public class PrivacyOptionsExtensionsTests
 
     /// <summary>Gets the tracker pattern used by the test cases.</summary>
     private static ReadOnlySpan<byte> TrackerPattern => "https://*.tracker/**"u8;
+
+    /// <summary>Verifies path overloads agree on Unicode and that a supplied span remains caller-owned.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task WithAssetDirectory_PathOrSpan_UsesEquivalentOwnedBytes()
+    {
+        DirectoryPath path = "assets/café";
+        byte[] bytes = [.. "assets/café"u8];
+        var byPath = PrivacyOptions.Default.WithAssetDirectory(path);
+        var bySpan = PrivacyOptions.Default.WithAssetDirectory(bytes.AsSpan());
+        bytes[0] = (byte)'X';
+
+        await Assert.That(bySpan.AssetDirectory.AsSpan().SequenceEqual(byPath.AssetDirectory)).IsTrue();
+        await Assert.That(static () => PrivacyOptions.Default.WithAssetDirectory(default(DirectoryPath))).Throws<ArgumentException>();
+    }
+
+    /// <summary>Verifies appending empty input leaves host filters unchanged and new bytes are appended in order.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task HostOptions_AppendAndReplace_PreservesOrderAndEmptyInput()
+    {
+        var initial = PrivacyOptions.Default.WithHostsAllowed(PrivacyTestHelpers.Utf8(FirstHost));
+        var unchanged = initial.AddHostsAllowed((string[])[]).AddHostsAllowed((byte[][])[]).AddHostsToSkip((byte[][])[]);
+        var extended = unchanged.AddHostsAllowed(PrivacyTestHelpers.Utf8(SecondHost));
+
+        await Assert.That(unchanged.HostsAllowed).IsSameReferenceAs(initial.HostsAllowed);
+        await Assert.That(unchanged.HostsToSkip).IsSameReferenceAs(initial.HostsToSkip);
+        await Assert.That(Decode(extended.HostsAllowed).AsSpan().SequenceEqual([FirstHost, SecondHost])).IsTrue();
+        await Assert.That(Encoding.UTF8.GetString(extended.HostsAllowed[1])).IsEqualTo(SecondHost);
+    }
+
+    /// <summary>Verifies that UTF-16 and UTF-8 pattern options can be mixed without changing order.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task UrlPatterns_AppendAndReplace_PreservesOrderAndEmptyInput()
+    {
+        var first = PrivacyOptions.Default.WithUrlIncludePatterns(PrivacyTestHelpers.Utf8(CdnPattern)).WithUrlExcludePatterns(CdnPattern);
+        var unchanged = first
+            .AddUrlIncludePatterns((string[])[])
+            .AddUrlIncludePatterns((byte[][])[])
+            .AddUrlExcludePatterns((string[])[])
+            .AddUrlExcludePatterns((byte[][])[]);
+        var more = unchanged
+            .AddUrlIncludePatterns(PrivacyTestHelpers.Utf8(OtherPattern))
+            .AddUrlExcludePatterns(OtherPattern)
+            .AddUrlExcludePatterns(PrivacyTestHelpers.Utf8(LastPattern));
+
+        await Assert.That(unchanged.UrlIncludePatterns).IsSameReferenceAs(first.UrlIncludePatterns);
+        await Assert.That(unchanged.UrlExcludePatterns).IsSameReferenceAs(first.UrlExcludePatterns);
+        await Assert.That(Decode(more.UrlIncludePatterns).AsSpan().SequenceEqual([CdnPattern, OtherPattern])).IsTrue();
+        await Assert.That(Decode(more.UrlExcludePatterns).AsSpan().SequenceEqual([CdnPattern, OtherPattern, LastPattern])).IsTrue();
+    }
 
     /// <summary><see cref="PrivacyOptions.Default"/> ships with the well-known never-localize hosts populated, so consumers don't have to repeat the boilerplate.</summary>
     /// <returns>Async test.</returns>

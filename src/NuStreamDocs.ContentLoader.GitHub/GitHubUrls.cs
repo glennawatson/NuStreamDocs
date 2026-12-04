@@ -52,16 +52,17 @@ internal static class GitHubUrls
     /// <summary>Builds the raw-content URL for a path within the repo at its reference.</summary>
     /// <param name="repo">Repository reference.</param>
     /// <param name="path">Repository-relative file path bytes.</param>
+    /// <param name="writer">Reusable storage for composing the URL.</param>
     /// <returns>The raw-content URL.</returns>
-    internal static UrlPath RawFileUrl(in GitHubRepoRef repo, ReadOnlySpan<byte> path)
+    internal static UrlPath RawFileUrl(in GitHubRepoRef repo, ReadOnlySpan<byte> path, ArrayBufferWriter<byte> writer)
     {
-        ArrayBufferWriter<byte> writer = new(UrlCapacity + path.Length);
+        writer.ResetWrittenCount();
         writer.Write(RawBase);
         AppendOwnerRepo(writer, in repo);
         writer.Write("/"u8);
         writer.Write(repo.Reference);
         writer.Write("/"u8);
-        writer.Write(path);
+        WriteRawPath(writer, path);
         return ToUrl(writer);
     }
 
@@ -81,6 +82,28 @@ internal static class GitHubUrls
         writer.Write(repo.Owner);
         writer.Write("/"u8);
         writer.Write(repo.Repo);
+    }
+
+    /// <summary>Appends a repository path without losing literal URL delimiters or escapes in file names.</summary>
+    /// <param name="writer">Destination.</param>
+    /// <param name="path">Repository-relative path bytes.</param>
+    private static void WriteRawPath(ArrayBufferWriter<byte> writer, ReadOnlySpan<byte> path)
+    {
+        var delimiter = path.IndexOfAny((byte)'#', (byte)'?', (byte)'%');
+        while (delimiter >= 0)
+        {
+            writer.Write(path[..delimiter]);
+            writer.Write(path[delimiter] switch
+            {
+                (byte)'#' => "%23"u8,
+                (byte)'?' => "%3F"u8,
+                _ => "%25"u8,
+            });
+            path = path[(delimiter + 1)..];
+            delimiter = path.IndexOfAny((byte)'#', (byte)'?', (byte)'%');
+        }
+
+        writer.Write(path);
     }
 
     /// <summary>Materialises the assembled UTF-8 bytes as a <see cref="UrlPath"/>.</summary>

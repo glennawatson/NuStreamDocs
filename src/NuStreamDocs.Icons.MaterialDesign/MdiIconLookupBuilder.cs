@@ -12,7 +12,10 @@ public sealed class MdiIconLookupBuilder
     private readonly List<byte> _blob = [];
 
     /// <summary>Per-icon name to slice mapping.</summary>
-    private readonly Dictionary<byte[], (int Offset, int Length)> _entries = [with(ByteArrayKeyComparer.Instance)];
+    private Dictionary<byte[], (int Offset, int Length)> _entries = [with(ByteArrayKeyComparer.Instance)];
+
+    /// <summary>Whether a published lookup uses the current slice mapping.</summary>
+    private bool _entriesShared;
 
     /// <summary>Adds an icon to the lookup.</summary>
     /// <param name="name">UTF-8 icon name (no <c>material-</c> prefix).</param>
@@ -20,18 +23,26 @@ public sealed class MdiIconLookupBuilder
     /// <returns>This builder for chaining.</returns>
     public MdiIconLookupBuilder Add(ReadOnlySpan<byte> name, ReadOnlySpan<byte> svg)
     {
-        var nameKey = name.ToArray();
-        var offset = _blob.Count;
-        for (var i = 0; i < svg.Length; i++)
+        // A published index must continue to address only the paths in its own blob.
+        if (_entriesShared)
         {
-            _blob.Add(svg[i]);
+            _entries = new(_entries, ByteArrayKeyComparer.Instance);
+            _entriesShared = false;
         }
 
+        var nameKey = name.ToArray();
+        var offset = _blob.Count;
+        _blob.AddRange(svg);
         _entries[nameKey] = (offset, svg.Length);
         return this;
     }
 
     /// <summary>Builds the immutable lookup.</summary>
     /// <returns>The composed <see cref="MdiIconLookup"/>.</returns>
-    public MdiIconLookup Build() => new([.. _blob], _entries);
+    public MdiIconLookup Build()
+    {
+        var lookup = new MdiIconLookup([.. _blob], _entries);
+        _entriesShared = true;
+        return lookup;
+    }
 }

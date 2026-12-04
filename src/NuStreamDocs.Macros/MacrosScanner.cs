@@ -90,17 +90,13 @@ internal static class MacrosScanner
             return true;
         }
 
-        if (cursor >= source.Length || source[cursor] is not (byte)'`')
+        if (source[cursor] is not (byte)'`')
         {
             return false;
         }
 
+        // A backtick at the cursor guarantees that at least the opening run is consumed.
         var inlineEnd = MarkdownCodeScanner.ConsumeInlineCode(source, cursor);
-        if (inlineEnd <= cursor)
-        {
-            return false;
-        }
-
         Write(writer, source[cursor..inlineEnd]);
         afterCode = inlineEnd;
         return true;
@@ -255,14 +251,17 @@ internal static class MacrosScanner
     /// <param name="writer">UTF-8 sink.</param>
     private static void EmitEntity(byte b, IBufferWriter<byte> writer)
     {
+        if (b is (byte)'"' or (byte)'\'')
+        {
+            Write(writer, b is (byte)'"' ? "&quot;"u8 : "&#39;"u8);
+            return;
+        }
+
         var entity = b switch
         {
             (byte)'&' => "&amp;"u8,
             (byte)'<' => "&lt;"u8,
-            (byte)'>' => "&gt;"u8,
-            (byte)'"' => "&quot;"u8,
-            (byte)'\'' => "&#39;"u8,
-            _ => default
+            _ => "&gt;"u8 // EscapeChars makes the right bracket the remaining match.
         };
         Write(writer, entity);
     }

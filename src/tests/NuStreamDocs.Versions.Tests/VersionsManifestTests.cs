@@ -74,6 +74,24 @@ public class VersionsManifestTests
         await Assert.That(merged[1].Version).IsEqualTo(LatestVersion);
     }
 
+    /// <summary>Replaces only the first match without altering the supplied array.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Upsert_DuplicateVersion_ReplacesFirstMatchInCopy()
+    {
+        var first = new VersionEntry(LatestVersion, "First entry", []);
+        var duplicate = new VersionEntry(LatestVersion, "Duplicate entry", []);
+        var updated = new VersionEntry(LatestVersion, LatestTitle, []);
+        VersionEntry[] existing = [first, duplicate];
+
+        var result = VersionsManifest.Upsert(existing, updated);
+
+        await Assert.That(result.Length).IsEqualTo(existing.Length);
+        await Assert.That(result[0]).IsEqualTo(updated);
+        await Assert.That(result[1]).IsEqualTo(duplicate);
+        await Assert.That(existing[0]).IsEqualTo(first);
+    }
+
     /// <summary>Reading an empty span yields no entries.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

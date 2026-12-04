@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.I18n;
@@ -11,9 +12,6 @@ internal static class LocaleRouteClassifier
 {
     /// <summary>Length of the <c>.md</c> extension.</summary>
     private const int MdExtensionLength = 3;
-
-    /// <summary>Length of the <c>./</c> root index marker in directory-URL mode.</summary>
-    private const int SelfDirLength = 2;
 
     /// <summary>Classifies <paramref name="relativePath"/> against the configured locale set.</summary>
     /// <param name="relativePath">Page path relative to input root.</param>
@@ -64,21 +62,12 @@ internal static class LocaleRouteClassifier
     /// <param name="baseUrl">Normalized trailing-slash site URL bytes (or empty for root-relative hrefs).</param>
     /// <param name="useDirectoryUrls">Directory-URL flag.</param>
     /// <returns>UTF-8 href bytes.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static byte[] ComposeHref(
         in FilePath relativePath,
         ReadOnlySpan<byte> baseUrl,
-        bool useDirectoryUrls)
-    {
-        var pageUrl = Utf8MarkdownUrl.FromRelativePath(relativePath, useDirectoryUrls).AsSpan();
-        if (pageUrl.SequenceEqual("./"u8))
-        {
-            pageUrl = pageUrl[SelfDirLength..];
-        }
-
-        return !baseUrl.IsEmpty
-            ? [.. baseUrl, .. pageUrl]
-            : [.. "/"u8, .. pageUrl];
-    }
+        bool useDirectoryUrls) =>
+        Utf8MarkdownUrl.FromRelativePath(relativePath, useDirectoryUrls, baseUrl.IsEmpty ? "/"u8 : baseUrl);
 
     /// <summary>Checks whether <paramref name="normalized"/> ends with <c>.{locale}.md</c> and strips the locale segment.</summary>
     /// <param name="normalized">Forward-slashed path.</param>

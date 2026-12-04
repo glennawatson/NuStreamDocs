@@ -25,42 +25,54 @@ internal static class AbbrRewriter
     /// <param name="writer">UTF-8 sink.</param>
     internal static void Rewrite(ReadOnlySpan<byte> source, IBufferWriter<byte> writer)
     {
-        Dictionary<byte[], byte[]> definitions = [with(ByteArrayComparer.Instance)];
-        var stripped = CollectAndStripDefinitions(source, definitions);
-        if (definitions.Count is 0)
+        using var rental = PageBuilderPool.Rent(source.Length);
+        var definitions = CollectAndStripDefinitions(source, rental.Writer);
+        if (definitions is null)
         {
-            writer.Write(stripped);
+            writer.Write(source);
             return;
         }
 
-        WrapAbbreviations(stripped, definitions, writer);
+        WrapAbbreviations(rental.Writer.WrittenSpan, source, definitions, writer);
     }
 
-    /// <summary>Walks <paramref name="source"/>, captures every definition into <paramref name="definitions"/>, and returns the body with those lines removed.</summary>
+    /// <summary>Collects definitions and writes the body with those lines removed.</summary>
     /// <param name="source">UTF-8 source bytes.</param>
-    /// <param name="definitions">Accumulator: token → title bytes.</param>
-    /// <returns>Source bytes with definition lines stripped.</returns>
-    private static byte[] CollectAndStripDefinitions(ReadOnlySpan<byte> source, Dictionary<byte[], byte[]> definitions)
+    /// <param name="sink">Destination for the body when definitions are present.</param>
+    /// <returns>Token-to-title ranges, or null when the source has no definitions.</returns>
+    private static Dictionary<byte[], Range>? CollectAndStripDefinitions(ReadOnlySpan<byte> source, IBufferWriter<byte> sink)
     {
-        ArrayBufferWriter<byte> sink = new(source.Length);
+        Dictionary<byte[], Range>? definitions = null;
+        var keptStart = 0;
         var cursor = 0;
         while (cursor < source.Length)
         {
-            var lineEnd = Utf8LineSpan.FindLineEnd(source, cursor);
-            var line = source[cursor..lineEnd];
-            if (TryParseDefinition(line, out var token, out var title))
+            if (MarkdownCodeScanner.TryConsumeFence(source, cursor, out var fenceEnd))
             {
-                definitions[[.. token]] = [.. title];
-                cursor = Utf8LineSpan.AdvancePastLineTerminator(source, lineEnd);
+                cursor = fenceEnd;
                 continue;
             }
 
+            var lineEnd = Utf8LineSpan.FindLineEnd(source, cursor);
             var nextCursor = Utf8LineSpan.AdvancePastLineTerminator(source, lineEnd);
-            sink.Write(source[cursor..nextCursor]);
+            if (TryParseDefinition(source[cursor..lineEnd], out var token, out var title))
+            {
+                definitions ??= [with(ByteArrayComparer.Instance)];
+                _ = source.Overlaps(title, out var titleStart);
+                definitions.AsUtf8Lookup()[token] = titleStart..(titleStart + title.Length);
+                sink.Write(source[keptStart..cursor]);
+                keptStart = nextCursor;
+            }
+
             cursor = nextCursor;
         }
 
-        return sink.WrittenSpan.ToArray();
+        if (definitions is not null)
+        {
+            sink.Write(source[keptStart..]);
+        }
+
+        return definitions;
     }
 
     /// <summary>Recognises <c>*[TOKEN]: definition</c> on a single line.</summary>
@@ -95,12 +107,10 @@ internal static class AbbrRewriter
 
     /// <summary>Walks the body bytes and wraps each definition-token occurrence in <c>&lt;abbr title="…"&gt;</c> elements.</summary>
     /// <param name="source">UTF-8 source bytes (definitions already stripped).</param>
+    /// <param name="original">Original source holding definition titles.</param>
     /// <param name="definitions">Token → title lookup.</param>
     /// <param name="writer">UTF-8 sink.</param>
-    private static void WrapAbbreviations(
-        ReadOnlySpan<byte> source,
-        Dictionary<byte[], byte[]> definitions,
-        IBufferWriter<byte> writer)
+    private static void WrapAbbreviations(ReadOnlySpan<byte> source, ReadOnlySpan<byte> original, Dictionary<byte[], Range> definitions, IBufferWriter<byte> writer)
     {
         var i = 0;
         while (i < source.Length)
@@ -111,7 +121,7 @@ internal static class AbbrRewriter
                 continue;
             }
 
-            if (TryEmitAbbrToken(source, i, definitions, writer, out var afterToken))
+            if (TryEmitAbbrToken(source, original, i, definitions, writer, out var afterToken))
             {
                 i = afterToken;
                 continue;
@@ -137,20 +147,20 @@ internal static class AbbrRewriter
         out int afterSkip)
     {
         afterSkip = offset;
+        if (MarkdownCodeScanner.AtLineStart(source, offset)
+            && MarkdownCodeScanner.TryConsumeFence(source, offset, out var fenceEnd))
+        {
+            writer.Write(source[offset..fenceEnd]);
+            afterSkip = fenceEnd;
+            return true;
+        }
+
         var b = source[offset];
         if (b is (byte)'`')
         {
             var inlineEnd = MarkdownCodeScanner.ConsumeInlineCode(source, offset);
             writer.Write(source[offset..inlineEnd]);
             afterSkip = inlineEnd;
-            return true;
-        }
-
-        if (MarkdownCodeScanner.AtLineStart(source, offset)
-            && MarkdownCodeScanner.TryConsumeFence(source, offset, out var fenceEnd))
-        {
-            writer.Write(source[offset..fenceEnd]);
-            afterSkip = fenceEnd;
             return true;
         }
 
@@ -172,6 +182,7 @@ internal static class AbbrRewriter
 
     /// <summary>Tries to wrap a defined abbreviation token at <paramref name="offset"/> in <c>&lt;abbr&gt;</c>.</summary>
     /// <param name="source">UTF-8 source.</param>
+    /// <param name="original">Original source holding definition titles.</param>
     /// <param name="offset">Cursor.</param>
     /// <param name="definitions">Token → title lookup.</param>
     /// <param name="writer">UTF-8 sink.</param>
@@ -179,8 +190,9 @@ internal static class AbbrRewriter
     /// <returns>True when a token was emitted.</returns>
     private static bool TryEmitAbbrToken(
         ReadOnlySpan<byte> source,
+        ReadOnlySpan<byte> original,
         int offset,
-        Dictionary<byte[], byte[]> definitions,
+        Dictionary<byte[], Range> definitions,
         IBufferWriter<byte> writer,
         out int afterToken)
     {
@@ -193,7 +205,7 @@ internal static class AbbrRewriter
         }
 
         writer.Write("<abbr title=\""u8);
-        writer.Write(title);
+        XmlEntityEscaper.WriteEscaped(writer, original[title], XmlEntityEscaper.Mode.HtmlAttribute);
         writer.Write("\">"u8);
         writer.Write(source.Slice(offset, tokenLength));
         writer.Write("</abbr>"u8);
@@ -208,11 +220,6 @@ internal static class AbbrRewriter
     private static int ConsumeMarkdownLinkSpan(ReadOnlySpan<byte> source, int offset)
     {
         var bracketStart = source[offset] is (byte)'!' ? offset + 1 : offset;
-        if (bracketStart >= source.Length || source[bracketStart] is not (byte)'[')
-        {
-            return offset;
-        }
-
         var labelEnd = FindMatching(source, bracketStart + 1, (byte)'[', (byte)']');
         if (labelEnd < 0 || labelEnd + 1 >= source.Length || source[labelEnd + 1] is not (byte)'(')
         {
@@ -261,22 +268,20 @@ internal static class AbbrRewriter
     /// <param name="offset">Cursor.</param>
     /// <param name="definitions">Token → title lookup.</param>
     /// <param name="tokenLength">Matched token length on success.</param>
-    /// <param name="title">Title bytes for the matched token on success.</param>
+    /// <param name="title">Title range in the original source on success.</param>
     /// <returns>True when a defined token starts at <paramref name="offset"/>.</returns>
     private static bool TryMatchToken(
         ReadOnlySpan<byte> source,
         int offset,
-        Dictionary<byte[], byte[]> definitions,
+        Dictionary<byte[], Range> definitions,
         out int tokenLength,
-        out ReadOnlySpan<byte> title)
+        out Range title)
     {
         tokenLength = 0;
         title = default;
-        var bestLen = 0;
-        byte[]? bestTitle = null;
         foreach (var (key, value) in definitions)
         {
-            if (key.Length <= bestLen)
+            if (key.Length <= tokenLength)
             {
                 continue;
             }
@@ -292,17 +297,10 @@ internal static class AbbrRewriter
                 continue;
             }
 
-            bestLen = key.Length;
-            bestTitle = value;
+            tokenLength = key.Length;
+            title = value;
         }
 
-        if (bestTitle is null)
-        {
-            return false;
-        }
-
-        tokenLength = bestLen;
-        title = bestTitle;
-        return true;
+        return tokenLength is not 0;
     }
 }

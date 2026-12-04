@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.ObjectPool;
 
 namespace NuStreamDocs.Serve;
 
@@ -16,6 +17,12 @@ internal static class HtmlInjectionMiddleware
     /// <summary>Length above which we don't try to splice (large HTML pages get the script appended at end-of-stream instead).</summary>
     private const int ScanLimitBytes = 64 * 1024;
 
+    /// <summary>Maximum number of idle response buffers retained by the development server.</summary>
+    private const int RetainedBufferCount = 4;
+
+    /// <summary>Reusable response buffers for the static file pipeline.</summary>
+    private static readonly DefaultObjectPool<ResponseBuffer> ResponseBuffers = new(new ResponseBufferPolicy(), RetainedBufferCount);
+
     /// <summary>Middleware entry point.</summary>
     /// <param name="ctx">Request context.</param>
     /// <param name="next">Next middleware delegate.</param>
@@ -23,7 +30,7 @@ internal static class HtmlInjectionMiddleware
     internal static async Task InvokeAsync(HttpContext ctx, RequestDelegate next)
     {
         var originalBody = ctx.Response.Body;
-        await using MemoryStream buffer = new();
+        var buffer = ResponseBuffers.Get();
         ctx.Response.Body = buffer;
         try
         {
@@ -34,6 +41,7 @@ internal static class HtmlInjectionMiddleware
         finally
         {
             ctx.Response.Body = originalBody;
+            ResponseBuffers.Return(buffer);
         }
     }
 
@@ -42,31 +50,44 @@ internal static class HtmlInjectionMiddleware
     /// <param name="buffer">Buffered response body.</param>
     /// <param name="originalBody">Real outbound stream.</param>
     /// <returns>Async task.</returns>
-    private static async Task CopyToWithInjectionAsync(HttpContext ctx, MemoryStream buffer, Stream originalBody)
+    private static async Task CopyToWithInjectionAsync(HttpContext ctx, ResponseBuffer buffer, Stream originalBody)
     {
         if (!IsHtmlResponse(ctx))
         {
-            await buffer.CopyToAsync(originalBody, ctx.RequestAborted).ConfigureAwait(false);
+            await WriteBufferedBodyAsync(buffer, originalBody, ctx.RequestAborted).ConfigureAwait(false);
             return;
         }
 
-        var span = buffer.GetBuffer().AsSpan(0, (int)buffer.Length);
-        var idx = LocateInjectionOffset(span);
+        var body = buffer.CapturedMemory;
+        var idx = LocateInjectionOffset(body.Span);
         if (idx < 0)
         {
             // Fall back to appending at end-of-stream when no </body> is found.
-            await TryAdjustContentLengthAsync(ctx, originalBody, buffer.Length + DevServer.ReloadScriptMarker.Length)
+            await TryAdjustContentLengthAsync(ctx, originalBody, body.Length + (long)DevServer.ReloadScriptMarker.Length)
                 .ConfigureAwait(false);
-            await buffer.CopyToAsync(originalBody, ctx.RequestAborted).ConfigureAwait(false);
+            await WriteBufferedBodyAsync(buffer, originalBody, ctx.RequestAborted).ConfigureAwait(false);
             await originalBody.WriteAsync(DevServer.ReloadScriptMemory, ctx.RequestAborted).ConfigureAwait(false);
             return;
         }
 
-        var newLength = buffer.Length + DevServer.ReloadScriptMarker.Length;
+        var newLength = body.Length + (long)DevServer.ReloadScriptMarker.Length;
         await TryAdjustContentLengthAsync(ctx, originalBody, newLength).ConfigureAwait(false);
-        await originalBody.WriteAsync(buffer.GetBuffer().AsMemory(0, idx), ctx.RequestAborted).ConfigureAwait(false);
+        await originalBody.WriteAsync(body[..idx], ctx.RequestAborted).ConfigureAwait(false);
         await originalBody.WriteAsync(DevServer.ReloadScriptMemory, ctx.RequestAborted).ConfigureAwait(false);
-        await originalBody.WriteAsync(buffer.GetBuffer().AsMemory(idx, (int)buffer.Length - idx), ctx.RequestAborted).ConfigureAwait(false);
+        await originalBody.WriteAsync(body[idx..], ctx.RequestAborted).ConfigureAwait(false);
+    }
+
+    /// <summary>Writes the captured response directly without renting a second copy buffer.</summary>
+    /// <param name="buffer">Buffered response body.</param>
+    /// <param name="destination">Real outbound stream.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
+    /// <returns>A task representing the write.</returns>
+    private static ValueTask WriteBufferedBodyAsync(ResponseBuffer buffer, Stream destination, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var body = buffer.CapturedMemory;
+        buffer.Position = body.Length;
+        return body.IsEmpty ? ValueTask.CompletedTask : destination.WriteAsync(body, cancellationToken);
     }
 
     /// <summary>Returns true when the buffered response is text/html (or unset and the URL ends in <c>.html</c>).</summary>
@@ -115,5 +136,81 @@ internal static class HtmlInjectionMiddleware
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>Resets reusable response streams and releases large or closed streams.</summary>
+    private sealed class ResponseBufferPolicy : PooledObjectPolicy<ResponseBuffer>
+    {
+        /// <summary>Maximum retained capacity per response stream.</summary>
+        private const int RetainedCapacity = 128 * 1024;
+
+        /// <inheritdoc/>
+        public override ResponseBuffer Create() => new();
+
+        /// <inheritdoc/>
+        public override bool Return(ResponseBuffer obj)
+        {
+            if (!obj.CanWrite || obj.Capacity > RetainedCapacity || obj.ExposedBackingArray)
+            {
+                obj.Dispose();
+                return false;
+            }
+
+            obj.ResetForReuse();
+            return true;
+        }
+    }
+
+    /// <summary>Captures response bytes in a stream that can be retained between requests.</summary>
+    private sealed class ResponseBuffer : MemoryStream
+    {
+        /// <summary>Largest length from before a downstream request resized the stream.</summary>
+        private int _maximumResizedLength;
+
+        /// <summary>Gets the response bytes for writing to the outbound stream.</summary>
+        public ReadOnlyMemory<byte> CapturedMemory => base.GetBuffer().AsMemory(0, (int)Length);
+
+        /// <summary>Gets a value indicating whether downstream can still hold the backing array.</summary>
+        public bool ExposedBackingArray { get; private set; }
+
+        /// <inheritdoc/>
+        public override byte[] GetBuffer()
+        {
+            ExposedBackingArray = true;
+            return base.GetBuffer();
+        }
+
+        /// <inheritdoc/>
+        public override bool TryGetBuffer(out ArraySegment<byte> buffer)
+        {
+            ExposedBackingArray = true;
+            return base.TryGetBuffer(out buffer);
+        }
+
+        /// <inheritdoc/>
+        public override void WriteTo(Stream stream)
+        {
+            // MemoryStream.WriteTo passes its array directly to the supplied stream.
+            ExposedBackingArray = true;
+            base.WriteTo(stream);
+        }
+
+        /// <inheritdoc/>
+        public override void SetLength(long value)
+        {
+            _ = base.TryGetBuffer(out var previous);
+            base.SetLength(value);
+            _maximumResizedLength = Math.Max(_maximumResizedLength, previous.Count);
+        }
+
+        /// <summary>Clears every byte the request could have written and resets the cursor for reuse.</summary>
+        public void ResetForReuse()
+        {
+            var buffer = base.GetBuffer();
+            var clearLength = Math.Min(buffer.Length, Math.Max((int)Length, _maximumResizedLength));
+            buffer.AsSpan(0, clearLength).Clear();
+            base.SetLength(0);
+            _maximumResizedLength = 0;
+        }
     }
 }

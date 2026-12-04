@@ -108,7 +108,7 @@ public sealed class BuildManifest
         try
         {
             var bytes = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
-            var manifest = Parse(bytes);
+            var manifest = Parse(bytes, cancellationToken);
             manifest._outputPaths = ResolveLegacyOutputs(manifest, outputRoot);
             CachingLoggingHelper.LogManifestLoaded(log, path, manifest.Count);
             return manifest;
@@ -214,6 +214,24 @@ public sealed class BuildManifest
         CachingLoggingHelper.LogManifestSaved(log, path, _entries.Count);
     }
 
+    /// <summary>Parses the manifest from a UTF-8 JSON byte buffer.</summary>
+    /// <param name="utf8">UTF-8 JSON bytes.</param>
+    /// <param name="cancellationToken">Cancellation for parsing the manifest.</param>
+    /// <returns>The parsed manifest, or an empty manifest on a schema mismatch.</returns>
+    internal static BuildManifest Parse(ReadOnlyMemory<byte> utf8, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var doc = JsonDocument.Parse(utf8);
+
+        if (!TryReadDocument(doc.RootElement, out var buildFingerprint, out var entries))
+        {
+            return Empty();
+        }
+
+        var outputPaths = ReadOutputPaths(doc.RootElement, cancellationToken);
+        return new(ReadEntries(entries, cancellationToken), buildFingerprint) { _outputPaths = outputPaths };
+    }
+
     /// <summary>Gets rendered paths recorded independently of cache validity.</summary>
     /// <returns>Output-relative paths owned by the preceding build.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -250,8 +268,9 @@ public sealed class BuildManifest
 
     /// <summary>Reads the independent inventory of generated output files.</summary>
     /// <param name="root">Manifest document.</param>
+    /// <param name="cancellationToken">Cancellation for reading output paths.</param>
     /// <returns>The recorded output-relative paths.</returns>
-    private static FilePath[] ReadOutputPaths(in JsonElement root)
+    private static FilePath[] ReadOutputPaths(in JsonElement root, CancellationToken cancellationToken)
     {
         if (!root.TryGetProperty("outputs"u8, out var outputs) || outputs.ValueKind is not JsonValueKind.Array)
         {
@@ -262,12 +281,13 @@ public sealed class BuildManifest
         var index = 0;
         foreach (var output in outputs.EnumerateArray())
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (output.ValueKind is not JsonValueKind.String)
             {
                 continue;
             }
 
-            FilePath path = output.GetString() ?? string.Empty;
+            FilePath path = output.GetString()!;
             if (path.IsEmpty)
             {
                 continue;
@@ -285,40 +305,6 @@ public sealed class BuildManifest
         return paths;
     }
 
-    /// <summary>Parses the manifest from a UTF-8 JSON byte buffer.</summary>
-    /// <param name="utf8">UTF-8 JSON bytes.</param>
-    /// <returns>The parsed manifest, or an empty manifest on a schema mismatch.</returns>
-    private static BuildManifest Parse(ReadOnlySpan<byte> utf8)
-    {
-        Utf8JsonReader reader = new(utf8, true, default);
-        using var doc = JsonDocument.ParseValue(ref reader);
-
-        if (!TryReadDocument(doc.RootElement, out var buildFingerprint, out var entries))
-        {
-            return Empty();
-        }
-
-        var outputPaths = ReadOutputPaths(doc.RootElement);
-        if (entries.GetArrayLength() is 0)
-        {
-            return new(EmptyCollections.DictionaryFor<FilePath, ManifestEntry>(), buildFingerprint) { _outputPaths = outputPaths };
-        }
-
-        var buffer = new ManifestEntry[entries.GetArrayLength()];
-        var count = ReadEntries(entries, buffer);
-        if (count == 0)
-        {
-            return new(EmptyCollections.DictionaryFor<FilePath, ManifestEntry>(), buildFingerprint) { _outputPaths = outputPaths };
-        }
-
-        if (count != buffer.Length)
-        {
-            Array.Resize(ref buffer, count);
-        }
-
-        return new(ManifestIndex.Build(buffer), buildFingerprint) { _outputPaths = outputPaths };
-    }
-
     /// <summary>Validates the document shape and exposes the build fingerprint and entries array.</summary>
     /// <param name="root">Root JSON element.</param>
     /// <param name="buildFingerprint">Build fingerprint on success.</param>
@@ -328,9 +314,7 @@ public sealed class BuildManifest
     {
         buildFingerprint = [];
         entries = default;
-        if (!root.TryGetProperty("schema"u8, out var schema)
-            || schema.ValueKind != JsonValueKind.Number
-            || schema.GetInt32() != SchemaVersion)
+        if (!HasCurrentSchema(root))
         {
             return false;
         }
@@ -340,17 +324,7 @@ public sealed class BuildManifest
             return false;
         }
 
-        byte[] fingerprint;
-        try
-        {
-            fingerprint = buildProp.GetBytesFromBase64();
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
-
-        if (fingerprint is [])
+        if (!buildProp.TryGetBytesFromBase64(out var fingerprint) || fingerprint.Length is 0)
         {
             return false;
         }
@@ -365,26 +339,36 @@ public sealed class BuildManifest
         return true;
     }
 
-    /// <summary>Materializes every well-formed entry from the JSON array.</summary>
+    /// <summary>Checks whether a document uses the current manifest schema.</summary>
+    /// <param name="root">Manifest document.</param>
+    /// <returns>True when the document declares the current schema.</returns>
+    private static bool HasCurrentSchema(in JsonElement root) =>
+        root.ValueKind is JsonValueKind.Object
+        && root.TryGetProperty("schema"u8, out var schema)
+        && schema.ValueKind is JsonValueKind.Number
+        && schema.TryGetInt32(out var version)
+        && version == SchemaVersion;
+
+    /// <summary>Indexes the valid entries, keeping the last entry for each path.</summary>
     /// <param name="entries">Entries JSON array.</param>
-    /// <param name="buffer">Destination buffer sized to the array length.</param>
-    /// <returns>Number of entries written.</returns>
-    private static int ReadEntries(in JsonElement entries, ManifestEntry[] buffer)
+    /// <param name="cancellationToken">Cancellation for reading entries.</param>
+    /// <returns>Lookup by relative path.</returns>
+    private static Dictionary<FilePath, ManifestEntry> ReadEntries(in JsonElement entries, CancellationToken cancellationToken)
     {
-        var count = 0;
-        var iter = entries.EnumerateArray();
-        while (iter.MoveNext())
+        Dictionary<FilePath, ManifestEntry>? indexed = null;
+        foreach (var item in entries.EnumerateArray())
         {
-            if (!TryReadEntry(iter.Current, out var entry))
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!TryReadEntry(item, out var entry))
             {
                 continue;
             }
 
-            buffer[count] = entry;
-            count++;
+            indexed ??= [with(entries.GetArrayLength())];
+            indexed[entry.RelativePath] = entry;
         }
 
-        return count;
+        return indexed ?? EmptyCollections.DictionaryFor<FilePath, ManifestEntry>();
     }
 
     /// <summary>Reads one entry object.</summary>
@@ -394,31 +378,36 @@ public sealed class BuildManifest
     private static bool TryReadEntry(in JsonElement item, out ManifestEntry entry)
     {
         entry = default;
-        if (item.ValueKind != JsonValueKind.Object
+        if (item.ValueKind is not JsonValueKind.Object
             || !item.TryGetProperty("path"u8, out var pathProp)
+            || pathProp.ValueKind is not JsonValueKind.String
             || !item.TryGetProperty("hash"u8, out var hashProp)
-            || !item.TryGetProperty("len"u8, out var lenProp))
+            || hashProp.ValueKind is not JsonValueKind.String
+            || !TryReadOutputLength(item, out var length))
         {
             return false;
         }
 
-        var path = pathProp.GetString();
-        if (path is null || hashProp.ValueKind != JsonValueKind.String)
+        FilePath path = pathProp.GetString()!;
+        if (path.IsEmpty || !hashProp.TryGetBytesFromBase64(out var hash))
         {
             return false;
         }
 
-        byte[] hash;
-        try
-        {
-            hash = hashProp.GetBytesFromBase64();
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
-
-        entry = new(path, hash, lenProp.GetInt64());
+        entry = new(path, hash, length);
         return true;
+    }
+
+    /// <summary>Reads a valid output length from an entry.</summary>
+    /// <param name="item">Entry object.</param>
+    /// <param name="length">Byte count on success.</param>
+    /// <returns>True when the entry records a nonnegative integer length.</returns>
+    private static bool TryReadOutputLength(in JsonElement item, out long length)
+    {
+        length = 0;
+        return item.TryGetProperty("len"u8, out var property)
+            && property.ValueKind is JsonValueKind.Number
+            && property.TryGetInt64(out length)
+            && length >= 0;
     }
 }

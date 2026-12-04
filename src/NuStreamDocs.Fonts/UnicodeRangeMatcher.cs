@@ -20,6 +20,9 @@ public static class UnicodeRangeMatcher
     /// <summary>Hex radix.</summary>
     private const int HexRadix = 16;
 
+    /// <summary>Maximum width of a CSS Unicode range codepoint or wildcard.</summary>
+    private const int MaxHexDigits = 6;
+
     /// <summary>Value offset for the hex letters <c>a-f</c> / <c>A-F</c>.</summary>
     private const int HexLetterOffset = 10;
 
@@ -138,7 +141,7 @@ public static class UnicodeRangeMatcher
     {
         lo = 0;
         hi = 0;
-        if (hex.Length is 0)
+        if (hex.Length is 0 or > MaxHexDigits)
         {
             return false;
         }

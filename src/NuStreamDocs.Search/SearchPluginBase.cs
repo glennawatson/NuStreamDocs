@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Text;
 using NuStreamDocs.Common;
 using NuStreamDocs.Links;
@@ -124,15 +125,27 @@ public abstract class SearchPluginBase(ISearchEngine engine, ILogger logger) : I
         }
 
         DirectoryPath searchRoot = Path.Combine(root.Value, OutputSubdirectory);
-        var docs = FilterAndSort(_documents, MinTokenLength);
-        SearchLoggingHelper.LogIndexBuildStart(_logger, docs.Length, _engine.FormatName, searchRoot);
+        var docs = FilterAndSort(_documents, MinTokenLength, out var count);
+        SearchLoggingHelper.LogIndexBuildStart(_logger, count, _engine.FormatName, searchRoot);
         _ = searchRoot.Create();
-        PrimaryIndexPath = _engine.Write(searchRoot, docs);
+        if (_engine is ISearchSpanEngine spanEngine)
+        {
+            PrimaryIndexPath = spanEngine.Write(searchRoot, docs.AsSpan(0, count));
+        }
+        else
+        {
+            if (count != docs.Length)
+            {
+                docs = docs.AsSpan(0, count).ToArray();
+            }
+
+            PrimaryIndexPath = _engine.Write(searchRoot, docs);
+        }
 
         await OnIndexWrittenAsync(root, cancellationToken).ConfigureAwait(false);
 
-        var totalBytes = TotalContentBytes(docs);
-        SearchLoggingHelper.LogIndexBuildComplete(_logger, docs.Length, totalBytes, searchRoot);
+        var totalBytes = TotalContentBytes(docs.AsSpan(0, count));
+        SearchLoggingHelper.LogIndexBuildComplete(_logger, count, totalBytes, searchRoot);
     }
 
     /// <inheritdoc/>
@@ -152,9 +165,47 @@ public abstract class SearchPluginBase(ISearchEngine engine, ILogger logger) : I
         WriteEngineHeadExtra(writer);
     }
 
+    /// <summary>Filters out documents shorter than <paramref name="minTokenLength"/> and sorts the rest deterministically.</summary>
+    /// <param name="bag">Harvested documents.</param>
+    /// <param name="minTokenLength">Minimum text length to keep.</param>
+    /// <param name="count">Number of kept documents at the start of the returned array.</param>
+    /// <returns>A snapshot whose first <paramref name="count"/> documents are ordinal-sorted.</returns>
+    internal static SearchDocument[] FilterAndSort(ConcurrentBag<SearchDocument> bag, int minTokenLength, out int count)
+    {
+        var min = Math.Max(0, minTokenLength);
+        var docs = bag.ToArray();
+        count = 0;
+        while (count < docs.Length && docs[count].Text.Length >= min)
+        {
+            count++;
+        }
+
+        // The retained prefix is already in place. Compact only after the first rejected item.
+        for (var i = count + 1; i < docs.Length; i++)
+        {
+            var doc = docs[i];
+            if (doc.Text.Length < min)
+            {
+                continue;
+            }
+
+            docs[count] = doc;
+            count++;
+        }
+
+        if (count is 0)
+        {
+            return [];
+        }
+
+        docs.AsSpan(0, count).Sort(static (a, b) => a.RelativeUrl.AsSpan().SequenceCompareTo(b.RelativeUrl.AsSpan()));
+        return docs;
+    }
+
     /// <summary>Snapshots the documents harvested so far; exposed for tests.</summary>
     /// <returns>A fresh array copy of the bag's contents.</returns>
-    internal SearchDocument[] DocumentsSnapshot() => [.. _documents];
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal SearchDocument[] DocumentsSnapshot() => _documents.ToArray();
 
     /// <summary>Override hook invoked after the engine writes its index; engines do post-write work here (CLI invocation, compression sidecars, etc.).</summary>
     /// <param name="siteRoot">Absolute path to the rendered site directory.</param>
@@ -184,26 +235,6 @@ public abstract class SearchPluginBase(ISearchEngine engine, ILogger logger) : I
         HeadExtraWriter.WriteUtf8(writer, "<meta name=\"nustreamdocs:search-section-priorities\" content=\""u8);
         HeadExtraWriter.WriteUtf8(writer, priorities);
         HeadExtraWriter.WriteUtf8(writer, "\">\n"u8);
-    }
-
-    /// <summary>Filters out documents shorter than <paramref name="minTokenLength"/> and sorts the rest deterministically.</summary>
-    /// <param name="bag">Harvested documents.</param>
-    /// <param name="minTokenLength">Minimum text length to keep.</param>
-    /// <returns>An ordinal-sorted array of kept documents.</returns>
-    private static SearchDocument[] FilterAndSort(ConcurrentBag<SearchDocument> bag, int minTokenLength)
-    {
-        var min = Math.Max(0, minTokenLength);
-        List<SearchDocument> docs = [with(bag.Count)];
-        foreach (var doc in bag)
-        {
-            if (doc.Text.Length >= min)
-            {
-                docs.Add(doc);
-            }
-        }
-
-        docs.Sort(static (a, b) => a.RelativeUrl.AsSpan().SequenceCompareTo(b.RelativeUrl.AsSpan()));
-        return [.. docs];
     }
 
     /// <summary>Translates a source-relative markdown path to its rendered page URL.</summary>
@@ -244,7 +275,7 @@ public abstract class SearchPluginBase(ISearchEngine engine, ILogger logger) : I
     /// <summary>Sums the UTF-8 byte length across every indexed document.</summary>
     /// <param name="docs">Documents to measure.</param>
     /// <returns>Total content bytes.</returns>
-    private static long TotalContentBytes(SearchDocument[] docs)
+    private static long TotalContentBytes(ReadOnlySpan<SearchDocument> docs)
     {
         long total = 0;
         for (var i = 0; i < docs.Length; i++)

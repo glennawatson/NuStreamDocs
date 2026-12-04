@@ -26,6 +26,58 @@ public class HtmlEmitterFencedCodeTests
         await Assert.That(html).Contains("</code></pre>");
     }
 
+    /// <summary>Tabs delimit a fenced code language and any trailing metadata.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task TabsSeparateLanguageAndMetadata()
+    {
+        var html = Render("```\tcs\t \ttitle=\"Sample\"\t\ncode\n```\n");
+
+        await Assert.That(html).Contains("<pre><code class=\"language-cs\" data-info=\"title=&quot;Sample&quot;\">");
+    }
+
+    /// <summary>A literal quote in the info token stays inside the emitted attribute.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task QuotedLanguageTokenIsEscapedAsAttributeText()
+    {
+        var html = Render("```c\"sharp\ncode\n```\n");
+
+        await Assert.That(html).Contains("<pre><code class=\"language-c&quot;sharp\">");
+    }
+
+    /// <summary>Emitting a span fragment keeps code content even if the opener was omitted.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task CodeContentFragmentRemainsVisible()
+    {
+        var source = "```\n*body*\n```\n"u8;
+        ArrayBufferWriter<BlockSpan> blocks = new();
+        _ = BlockScanner.Scan(source, blocks);
+        ArrayBufferWriter<byte> html = new();
+
+        HtmlEmitter.Emit(source, blocks.WrittenSpan.Slice(1, 1), html);
+
+        await Assert.That(Encoding.UTF8.GetString(html.WrittenSpan)).IsEqualTo("<p><em>body</em></p>\n");
+    }
+
+    /// <summary>When a caller omits a closing descriptor, the next non-code block still renders.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task FenceFragmentDoesNotConsumeFollowingHeading()
+    {
+        const int OpenerAndBody = 2;
+        var source = "```\nbody\n```\n# Next\n"u8;
+        ArrayBufferWriter<BlockSpan> blocks = new();
+        _ = BlockScanner.Scan(source, blocks);
+        ReadOnlySpan<BlockSpan> withoutCloser = [.. blocks.WrittenSpan[..OpenerAndBody], blocks.WrittenSpan[^1]];
+        ArrayBufferWriter<byte> html = new();
+
+        HtmlEmitter.Emit(source, withoutCloser, html);
+
+        await Assert.That(Encoding.UTF8.GetString(html.WrittenSpan)).IsEqualTo("<pre><code>body\n</code></pre>\n<h1>Next</h1>\n");
+    }
+
     /// <summary>Renders a fenced code block with no language.</summary>
     /// <returns>Async test.</returns>
     [Test]

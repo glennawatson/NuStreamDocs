@@ -6,7 +6,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="CsCheck"/>
     <ProjectReference Include="..\..\NuStreamDocs.Search.Lunr\NuStreamDocs.Search.Lunr.csproj"/>
+    <ProjectReference Include="../../tools/NuStreamDocs.Search.Lunr.Refresh/NuStreamDocs.Search.Lunr.Refresh.csproj"/>
   </ItemGroup>
 
 </Project>

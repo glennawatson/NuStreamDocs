@@ -43,7 +43,7 @@ internal static class BuildPipelinePluginOrchestrator
         {
             var plugin = configures[i];
             BuildPipelineLoggingHelper.LogPluginConfigure(log, plugin.Name);
-            using (pluginTiming.Measure(plugin.Name))
+            using (pluginTiming.MeasureHook(plugin.Name))
             {
                 await plugin.ConfigureAsync(context, cancellationToken).ConfigureAwait(false);
             }
@@ -79,7 +79,7 @@ internal static class BuildPipelinePluginOrchestrator
         {
             var plugin = discovers[i];
             BuildPipelineLoggingHelper.LogPluginConfigure(log, plugin.Name);
-            using (pluginTiming.Measure(plugin.Name))
+            using (pluginTiming.MeasureHook(plugin.Name))
             {
                 await plugin.DiscoverAsync(context, cancellationToken).ConfigureAwait(false);
             }
@@ -110,7 +110,7 @@ internal static class BuildPipelinePluginOrchestrator
         {
             var plugin = resolves[i];
             BuildPipelineLoggingHelper.LogPluginFinalize(log, plugin.Name);
-            using (pluginTiming.Measure(plugin.Name))
+            using (pluginTiming.MeasureHook(plugin.Name))
             {
                 await plugin.ResolveAsync(context, cancellationToken).ConfigureAwait(false);
             }
@@ -141,7 +141,7 @@ internal static class BuildPipelinePluginOrchestrator
         {
             var plugin = finalizes[i];
             BuildPipelineLoggingHelper.LogPluginFinalize(log, plugin.Name);
-            using (pluginTiming.Measure(plugin.Name))
+            using (pluginTiming.MeasureHook(plugin.Name))
             {
                 await plugin.FinalizeAsync(context, cancellationToken).ConfigureAwait(false);
             }

@@ -9,6 +9,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
@@ -71,6 +72,45 @@ internal static class DevServer
     internal static UrlPath BuildUrl(in WatchAndServeOptions options) =>
         string.Create(CultureInfo.InvariantCulture, $"http://{options.Host}:{options.Port}");
 
+    /// <summary>Binds a literal IP address as supplied, or uses loopback for a host name.</summary>
+    /// <param name="kestrel">Server endpoints to configure.</param>
+    /// <param name="options">Requested host and port.</param>
+    internal static void ConfigureEndpoint(KestrelServerOptions kestrel, in WatchAndServeOptions options)
+    {
+        if (IPAddress.TryParse(options.Host, out var ip))
+        {
+            kestrel.Listen(ip, options.Port);
+            return;
+        }
+
+        kestrel.ListenLocalhost(options.Port);
+    }
+
+    /// <summary>Closes <paramref name="socket"/> with a 1-second timeout so a misbehaving browser can't hang shutdown.</summary>
+    /// <param name="socket">Socket to close.</param>
+    /// <returns>Async task.</returns>
+    internal static async Task TryGracefulCloseAsync(WebSocket socket)
+    {
+        if (socket.State is not (WebSocketState.Open or WebSocketState.CloseReceived))
+        {
+            return;
+        }
+
+        using CancellationTokenSource cts = new(TimeSpan.FromSeconds(1));
+        try
+        {
+            await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "shutdown", cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            socket.Abort();
+        }
+        catch (WebSocketException)
+        {
+            socket.Abort();
+        }
+    }
+
     /// <summary>Builds the slim WebApplication without starting it.</summary>
     /// <param name="outputRoot">Static-file root.</param>
     /// <param name="options">Watch + serve options.</param>
@@ -82,16 +122,7 @@ internal static class DevServer
         LiveReloadBroker broker)
     {
         var builder = WebApplication.CreateSlimBuilder();
-        _ = builder.WebHost.ConfigureKestrel((_, kestrel) =>
-        {
-            if (IPAddress.TryParse(options.Host, out var ip))
-            {
-                kestrel.Listen(ip, options.Port);
-                return;
-            }
-
-            kestrel.ListenLocalhost(options.Port);
-        });
+        _ = builder.WebHost.ConfigureKestrel((_, kestrel) => ConfigureEndpoint(kestrel, options));
         _ = builder.Services.AddSingleton(broker);
         var app = builder.Build();
         ConfigurePipeline(app, outputRoot, options);
@@ -142,37 +173,14 @@ internal static class DevServer
         if (ctx.WebSockets.IsWebSocketRequest)
         {
             var broker = ctx.RequestServices.GetRequiredService<LiveReloadBroker>();
-            var socket = await ctx.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+            using var socket = await ctx.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
             await broker.TrackAsync(socket, ctx.RequestAborted).ConfigureAwait(false);
             await TryGracefulCloseAsync(socket).ConfigureAwait(false);
             return;
         }
 
+        // An empty upgrade error must not re-execute the missing-page handler.
         ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
-    }
-
-    /// <summary>Closes <paramref name="socket"/> with a 1-second timeout so a misbehaving browser can't hang shutdown.</summary>
-    /// <param name="socket">Socket to close.</param>
-    /// <returns>Async task.</returns>
-    private static async Task TryGracefulCloseAsync(WebSocket socket)
-    {
-        if (socket.State is not WebSocketState.Open)
-        {
-            return;
-        }
-
-        using CancellationTokenSource cts = new(TimeSpan.FromSeconds(1));
-        try
-        {
-            await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "shutdown", cts.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            socket.Abort();
-        }
-        catch (WebSocketException)
-        {
-            socket.Abort();
-        }
+        ctx.Response.ContentLength = 0;
     }
 }

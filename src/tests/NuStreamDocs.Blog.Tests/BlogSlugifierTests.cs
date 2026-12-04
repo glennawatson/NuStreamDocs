@@ -52,4 +52,28 @@ public class BlogSlugifierTests
     [Test]
     public async Task EmptyReturnsFallback() =>
         await Assert.That(BlogSlugifier.Slugify([], "fb"u8).AsSpan().SequenceEqual("fb"u8)).IsTrue();
+
+    /// <summary>Every possible input byte follows the documented ASCII filename rules.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task MapsEveryByte()
+    {
+        var source = new byte[1];
+        for (var index = 0; index <= byte.MaxValue; index++)
+        {
+            var character = (char)index;
+            source[0] = (byte)character;
+            var expected = character switch
+            {
+                ' ' or '/' => (byte)'-',
+                '-' or '_' => (byte)character,
+                _ when char.IsAsciiLetterOrDigit(character) => (byte)char.ToLowerInvariant(character),
+                _ => (byte)'?',
+            };
+
+            var slug = BlogSlugifier.Slugify(source, "?"u8);
+            await Assert.That(slug.Length).IsEqualTo(1);
+            await Assert.That(slug[0]).IsEqualTo(expected);
+        }
+    }
 }

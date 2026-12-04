@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Text;
 using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
@@ -18,11 +19,11 @@ namespace NuStreamDocs.Social;
 [System.Diagnostics.DebuggerDisplay("SocialPlugin: {Name}")]
 public sealed class SocialPlugin : IBuildConfigurePlugin, IPagePostRenderPlugin, IBuildFinalizePlugin
 {
+    /// <summary>Initial buffer space for a rendered social card.</summary>
+    private const int InitialSvgCapacity = 2048;
+
     /// <summary>Tiebreak placing social tag injection after the theme shell and before <c>CspPlugin</c> (100) so JSON-LD scripts are hashed into strict CSP automatically.</summary>
     private const int PostRenderTiebreak = 40;
-
-    /// <summary>Length of the <c>./</c> self-directory marker produced for root <c>index.md</c> in directory-URL mode.</summary>
-    private const int SelfDirPrefixLength = 2;
 
     /// <summary>Queued SVG card render jobs keyed by card slug.</summary>
     private readonly ConcurrentDictionary<string, (byte[] Title, byte[] Description)> _cardJobs = new(StringComparer.Ordinal);
@@ -125,15 +126,19 @@ public sealed class SocialPlugin : IBuildConfigurePlugin, IPagePostRenderPlugin,
         }
 
         var socialDir = (context.OutputRoot / "assets" / "social").Create();
+        using var rental = PageBuilderPool.Rent(InitialSvgCapacity);
+        var writer = rental.Writer;
         foreach (var entry in _cardJobs)
         {
-            var svg = SocialSvgGenerator.RenderCard(
+            writer.ResetWrittenCount();
+            SocialSvgGenerator.WriteCard(
+                writer,
                 entry.Value.Title,
                 entry.Value.Description,
                 _siteName,
                 _baseUrl,
                 _options);
-            await socialDir.File($"{entry.Key}.svg").WriteAllBytesAsync(svg, cancellationToken).ConfigureAwait(false);
+            await socialDir.File($"{entry.Key}.svg").WriteAllBytesAsync(writer.WrittenMemory, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -142,24 +147,12 @@ public sealed class SocialPlugin : IBuildConfigurePlugin, IPagePostRenderPlugin,
     /// <param name="relativePath">Source-relative page path.</param>
     /// <param name="useDirectoryUrls">Directory-URL flag.</param>
     /// <returns>UTF-8 canonical URL bytes, or empty.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static byte[] ComposeCanonicalUrl(
         ReadOnlySpan<byte> baseUrl,
         in FilePath relativePath,
-        bool useDirectoryUrls)
-    {
-        if (baseUrl.IsEmpty)
-        {
-            return [];
-        }
-
-        var pageUrl = Utf8MarkdownUrl.FromRelativePath(relativePath, useDirectoryUrls).AsSpan();
-        if (pageUrl.SequenceEqual("./"u8))
-        {
-            pageUrl = pageUrl[SelfDirPrefixLength..];
-        }
-
-        return [.. baseUrl, .. pageUrl];
-    }
+        bool useDirectoryUrls) =>
+        baseUrl.IsEmpty ? [] : Utf8MarkdownUrl.FromRelativePath(relativePath, useDirectoryUrls, baseUrl);
 
     /// <summary>Resolves the image URL for a page from either its frontmatter override or its generated SVG card path.</summary>
     /// <param name="metadata">Extracted page metadata.</param>

@@ -14,16 +14,13 @@ internal static class LanguageDetector
     /// <summary>Maximum body bytes inspected.</summary>
     private const int ScanLimit = 2048;
 
-    /// <summary>Maximum number of profile scores stored on the stack.</summary>
-    private const int StackProfileLimit = 64;
-
     /// <summary>Minimum score required for a match to be reported.</summary>
     private const int MinScore = 3;
 
     /// <summary>Winning score must beat the runner-up by at least this multiplier (rounded).</summary>
     private const int LeaderRunnerUpRatio = 2;
 
-    /// <summary>Profile table; aliases match <see cref="LexerRegistry"/>'s built-in lexers.</summary>
+    /// <summary>Built-in language profiles in tie-break order. Their aliases are available in every lexer registry.</summary>
     private static readonly LanguageProfile[] Profiles =
     [
         new(
@@ -293,18 +290,13 @@ internal static class LanguageDetector
             ])
     ];
 
-    /// <summary>
-    /// Tries to identify the language of <paramref name="escapedBody"/>; only languages with a registered
-    /// lexer in <paramref name="registry"/> (and on the optional <paramref name="allowList"/>) are considered.
-    /// </summary>
+    /// <summary>Tries to identify the language using the built-in profiles permitted by the allow-list.</summary>
     /// <param name="escapedBody">HTML-escaped UTF-8 body bytes.</param>
-    /// <param name="registry">Active lexer registry; restricts candidates to languages the highlighter can colour.</param>
     /// <param name="allowList">Optional language-alias allow-list (lowercase UTF-8); empty means no restriction.</param>
     /// <param name="languageId">On success, the lowercased alias bytes (do not mutate — tied to a static buffer).</param>
     /// <returns>True when a confident match was found.</returns>
     internal static bool TryDetect(
         ReadOnlySpan<byte> escapedBody,
-        LexerRegistry registry,
         byte[][] allowList,
         out ReadOnlySpan<byte> languageId)
     {
@@ -316,13 +308,7 @@ internal static class LanguageDetector
             return false;
         }
 
-        var scores = Profiles.Length <= StackProfileLimit ? stackalloc int[Profiles.Length] : new int[Profiles.Length];
-        for (var i = 0; i < Profiles.Length; i++)
-        {
-            scores[i] = ScoreProfile(scan, in Profiles[i]);
-        }
-
-        var (bestIndex, bestScore, runnerUpScore) = PickWinner(scores, registry, allowList);
+        var (bestIndex, bestScore, runnerUpScore) = PickWinner(scan, allowList);
         if (bestIndex < 0 || bestScore < MinScore)
         {
             return false;
@@ -356,14 +342,12 @@ internal static class LanguageDetector
         return total;
     }
 
-    /// <summary>Returns the winning profile and the top two scores, restricted to candidates the registry/allow-list permits.</summary>
-    /// <param name="scores">Per-profile scores indexed parallel to <see cref="Profiles"/>.</param>
-    /// <param name="registry">Active lexer registry.</param>
+    /// <summary>Returns the winning profile and the top two scores for candidates permitted by the allow-list.</summary>
+    /// <param name="scan">Code bytes to inspect.</param>
     /// <param name="allowList">Optional alias allow-list (empty = no restriction).</param>
     /// <returns>Winner profile index (or <c>-1</c>), winning score, and runner-up score.</returns>
     private static (int BestIndex, int BestScore, int RunnerUp) PickWinner(
-        ReadOnlySpan<int> scores,
-        LexerRegistry registry,
+        ReadOnlySpan<byte> scan,
         byte[][] allowList)
     {
         var bestIndex = -1;
@@ -371,12 +355,12 @@ internal static class LanguageDetector
         var runnerUp = 0;
         for (var i = 0; i < Profiles.Length; i++)
         {
-            if (!IsCandidate(Profiles[i].LanguageId, registry, allowList))
+            if (!IsCandidate(Profiles[i].LanguageId, allowList))
             {
                 continue;
             }
 
-            var score = scores[i];
+            var score = ScoreProfile(scan, in Profiles[i]);
             if (score > bestScore)
             {
                 runnerUp = bestScore;
@@ -392,18 +376,12 @@ internal static class LanguageDetector
         return (bestIndex, bestScore, runnerUp);
     }
 
-    /// <summary>True when <paramref name="languageId"/> can be considered: a lexer is registered AND the optional allow-list either is empty or contains the alias.</summary>
+    /// <summary>Checks whether the optional allow-list permits a profile.</summary>
     /// <param name="languageId">Profile language alias.</param>
-    /// <param name="registry">Active lexer registry.</param>
     /// <param name="allowList">Caller-declared allow-list; empty means "no restriction".</param>
     /// <returns>True when the profile is in scope.</returns>
-    private static bool IsCandidate(byte[] languageId, LexerRegistry registry, byte[][] allowList)
+    private static bool IsCandidate(byte[] languageId, byte[][] allowList)
     {
-        if (!registry.TryGet(languageId, out _))
-        {
-            return false;
-        }
-
         if (allowList.Length is 0)
         {
             return true;

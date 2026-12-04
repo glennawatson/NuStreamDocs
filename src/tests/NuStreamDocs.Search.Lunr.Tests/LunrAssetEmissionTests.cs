@@ -19,6 +19,17 @@ public class LunrAssetEmissionTests
     /// <summary>Rejects a truncated binding script.</summary>
     private const int MinimumGlueBytes = 500;
 
+    /// <summary>A missing resource identifies the runtime bundle that is available.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ReadEmbeddedResource_UnknownName_ListsBundledResource()
+    {
+        const string UnknownName = "missing.js";
+        var exception = await Assert.That(static () => LunrAssets.ReadEmbeddedResource(UnknownName)).Throws<InvalidOperationException>();
+        await Assert.That(exception?.Message).Contains(UnknownName);
+        await Assert.That(exception?.Message).Contains("NuStreamDocs.Search.Lunr.Assets.lunr.min.js");
+    }
+
     /// <summary><see cref="LunrSearchPlugin.PinnedRuntimeVersion"/> matches the vendored <c>lunr.min.js</c>.</summary>
     /// <returns>Async test.</returns>
     [Test]

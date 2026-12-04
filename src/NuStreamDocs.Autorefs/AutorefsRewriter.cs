@@ -71,7 +71,7 @@ public static class AutorefsRewriter
     /// <summary>Rewrites a single output file in place.</summary>
     /// <param name="path">Absolute path to the HTML file.</param>
     /// <param name="registry">Registry to resolve against.</param>
-    /// <returns>True when the file contained at least one resolvable marker.</returns>
+    /// <returns>True when the file contained at least one marker.</returns>
     public static bool RewriteOne(in FilePath path, AutorefsRegistry registry)
     {
         ArgumentException.ThrowIfNullOrEmpty(path.Value);
@@ -85,11 +85,7 @@ public static class AutorefsRewriter
 
         using var rental = PageBuilderPool.Rent(source.Length);
         var sink = rental.Writer;
-        if (!RewriteSpan(source, registry, sink))
-        {
-            return false;
-        }
-
+        _ = RewriteSpan(source, registry, sink);
         File.WriteAllBytes(path.Value, sink.WrittenSpan);
         return true;
     }
@@ -102,7 +98,7 @@ public static class AutorefsRewriter
     public static bool RewriteSpan(ReadOnlySpan<byte> source, AutorefsRegistry registry, IBufferWriter<byte> sink)
     {
         RewriteTotals totals = default;
-        return RewriteSpanCore(source, registry, sink, null, null, ref totals);
+        return RewriteSpanCore(source, registry, sink, null, default, ref totals);
     }
 
     /// <summary>Streams a rewrite of <paramref name="source"/> into <paramref name="sink"/>, emitting per-reference log events.</summary>
@@ -144,11 +140,7 @@ public static class AutorefsRewriter
         FilePath sourcePage = path.FileName;
         using var rental = PageBuilderPool.Rent(source.Length);
         var sink = rental.Writer;
-        if (!RewriteSpanCore(source, registry, sink, logger, sourcePage, ref totals))
-        {
-            return;
-        }
-
+        _ = RewriteSpanCore(source, registry, sink, logger, sourcePage, ref totals);
         File.WriteAllBytes(path.Value, sink.WrittenSpan);
     }
 
@@ -157,7 +149,7 @@ public static class AutorefsRewriter
     /// <param name="registry">Registry to resolve against.</param>
     /// <param name="sink">Output sink.</param>
     /// <param name="logger">Optional logger; null disables per-reference events.</param>
-    /// <param name="sourcePage">Page identifier surfaced in unresolved warnings; null when logging is disabled.</param>
+    /// <param name="sourcePage">Page identifier surfaced in unresolved warnings.</param>
     /// <param name="totals">Resolved / missing accumulator.</param>
     /// <returns>True when at least one marker was substituted.</returns>
     private static bool RewriteSpanCore(
@@ -165,7 +157,7 @@ public static class AutorefsRewriter
         AutorefsRegistry registry,
         IBufferWriter<byte> sink,
         ILogger? logger,
-        FilePath? sourcePage,
+        in FilePath sourcePage,
         ref RewriteTotals totals)
     {
         var changed = false;
@@ -179,7 +171,8 @@ public static class AutorefsRewriter
             }
 
             sink.Write(source[cursor..match.MarkerStart]);
-            changed |= EmitOneMatch(source, in match, registry, sink, logger, sourcePage, ref totals);
+            EmitOneMatch(source, in match, registry, sink, logger, sourcePage, ref totals);
+            changed = true;
             cursor = match.IdEnd;
         }
 
@@ -194,50 +187,56 @@ public static class AutorefsRewriter
     /// <param name="logger">Optional logger.</param>
     /// <param name="sourcePage">Page identifier for unresolved warnings.</param>
     /// <param name="totals">Resolved / missing accumulator.</param>
-    /// <returns>True when the marker resolved.</returns>
-    private static bool EmitOneMatch(
+    private static void EmitOneMatch(
         ReadOnlySpan<byte> source,
         in AutorefMatch match,
         AutorefsRegistry registry,
         IBufferWriter<byte> sink,
         ILogger? logger,
-        FilePath? sourcePage,
+        in FilePath sourcePage,
         ref RewriteTotals totals)
     {
-        var idLength = match.IdEnd - match.IdStart;
-        var idSpan = idLength > 0 ? source.Slice(match.IdStart, idLength) : default;
-        if (idLength > 0 && registry.TryResolveInto(idSpan, sink))
+        var id = source[match.IdStart..match.IdEnd];
+        if (!id.IsEmpty && TryWriteResolved(id, registry, sink, logger))
         {
             totals = totals with { Resolved = totals.Resolved + 1 };
-            if (logger is null)
-            {
-                return true;
-            }
-
-            if (!registry.TryResolve(idSpan, out var urlBytes))
-            {
-                return true;
-            }
-
-            AutorefsLoggingHelper.LogReferenceResolved(logger, urlBytes, idSpan);
-
-            return true;
+            return;
         }
 
         // Unresolved marker → emit '#' (no-op same-page anchor) instead of the literal marker bytes.
         // The browser renders a clickable link that scrolls to top rather than 404-ing on
         // the literal '@autoref:T:Foo' URL, and the link validator's same-page-anchor branch
         // sees an empty target + empty fragment and skips it. Diagnostic still goes to the log
-        // so the corpus-completeness gap is surfaced for the maintainer to fix. Returns true
-        // because we still wrote bytes that differ from the input marker.
+        // so the missing reference is surfaced for the maintainer to fix.
         sink.Write("#"u8);
         totals = totals with { Missing = totals.Missing + 1 };
-        if (logger is null || sourcePage is null)
+        if (logger is not null)
         {
-            return true;
+            AutorefsLoggingHelper.LogReferenceUnresolved(logger, id, sourcePage);
+        }
+    }
+
+    /// <summary>Tries to write the reference URL and log the same target when debug logging is enabled.</summary>
+    /// <param name="id">UTF-8 reference ID.</param>
+    /// <param name="registry">Registry to resolve against.</param>
+    /// <param name="sink">Output sink.</param>
+    /// <param name="logger">Optional diagnostic destination.</param>
+    /// <returns>True when the registry resolved the ID.</returns>
+    private static bool TryWriteResolved(ReadOnlySpan<byte> id, AutorefsRegistry registry, IBufferWriter<byte> sink, ILogger? logger)
+    {
+        if (logger is null || !logger.IsEnabled(LogLevel.Debug))
+        {
+            return registry.TryResolveInto(id, sink);
         }
 
-        AutorefsLoggingHelper.LogReferenceUnresolved(logger, idSpan, sourcePage.Value);
+        // Use one lookup for both output and diagnostics even if another page updates the registry.
+        if (!registry.TryResolve(id, out var url))
+        {
+            return false;
+        }
+
+        sink.Write(url);
+        AutorefsLoggingHelper.LogReferenceResolved(logger, url, id);
         return true;
     }
 }

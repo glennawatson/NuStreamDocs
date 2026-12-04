@@ -9,11 +9,6 @@ using NuStreamDocs.Plugins;
 namespace NuStreamDocs.Search.Pagefind.Tests;
 
 /// <summary>Coverage tests for <see cref="PagefindSearchPlugin"/>.</summary>
-/// <remarks>
-/// End-to-end CLI invocation lives in <c>PagefindCliIntegrationTests</c> — that's where the
-/// real-Pagefind smoke runs against a hand-rolled HTML fixture. These tests cover the
-/// scan/finalize/head-extra plumbing exclusively.
-/// </remarks>
 public class PagefindSearchPluginTests
 {
     /// <summary>Empty Scan input is skipped without adding a document.</summary>
@@ -60,6 +55,27 @@ public class PagefindSearchPluginTests
         await Assert.That(plugin.DocumentsSnapshot().Length).IsEqualTo(0);
     }
 
+    /// <summary>Finalizing marks excluded HTML even when the external indexer is disabled.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task FinalizeAsync_CliDisabled_MarksExcludedPages(CancellationToken cancellationToken)
+    {
+        using var files = new PagefindTestFiles();
+        var page = Path.Combine(files.Root, "index.html");
+        await File.WriteAllTextAsync(page, "<body>Unindexed</body>", cancellationToken);
+        var options = PagefindOptions.Default.WithRunCli(false).WithExcludePathPrefixes([[.. "index.html"u8]]);
+        var logger = new PagefindRecordingLogger();
+        var plugin = new PagefindSearchPlugin(options, logger);
+
+        await plugin.FinalizeAsync(new(files.Root, []), cancellationToken);
+
+        await Assert.That(await File.ReadAllTextAsync(page, cancellationToken)).IsEqualTo("<body data-pagefind-ignore>Unindexed</body>");
+        await Assert.That(logger.Messages.Exists(static entry => entry.Message.Contains("Marked 1 page(s)", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(PagefindEngine.Instance.FormatName.SequenceEqual("pagefind"u8)).IsTrue();
+        await Assert.That(PagefindEngine.Instance.Write(files.Root, []).IsEmpty).IsTrue();
+    }
+
     /// <summary>
     /// WriteHeadExtra omits the universal <c>nustreamdocs:search-index</c> meta tag — Pagefind
     /// doesn't ship a JSON manifest the theme should fetch — and instead injects the loader +
@@ -77,6 +93,11 @@ public class PagefindSearchPluginTests
         await Assert.That(rendered).DoesNotContain("nustreamdocs:search-index");
         await Assert.That(rendered).Contains("/pagefind/pagefind.js");
         await Assert.That(rendered).Contains("/assets/javascripts/pagefind-bind.js");
+
+        var assets = plugin.StaticAssets;
+        await Assert.That(assets).HasSingleItem();
+        await Assert.That(assets[0].Path.Value).IsEqualTo("assets/javascripts/pagefind-bind.js");
+        await Assert.That(Encoding.UTF8.GetString(assets[0].Bytes)).Contains("import(PAGEFIND_LOADER)");
     }
 
     /// <summary>Name returns "search".</summary>

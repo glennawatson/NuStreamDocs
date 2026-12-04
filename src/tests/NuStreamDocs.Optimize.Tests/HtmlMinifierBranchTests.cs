@@ -10,12 +10,6 @@ namespace NuStreamDocs.Optimize.Tests;
 /// <summary>Branch-coverage edge cases for HtmlMinifier.</summary>
 public class HtmlMinifierBranchTests
 {
-    /// <summary>Tag without a closing > is copied to end-of-input.</summary>
-    /// <returns>Async test.</returns>
-    [Test]
-    public async Task UnclosedTagCopiedToEnd() =>
-        await Assert.That(Minify("<div ")).Contains("<div");
-
     /// <summary>Comment without a closing --> consumes to end-of-input.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -63,6 +57,44 @@ public class HtmlMinifierBranchTests
         var result = Minify("<pre>  never ends");
         await Assert.That(result).Contains("<pre>  never ends");
     }
+
+    /// <summary>Incomplete tags at end-of-input are copied literally, including inside preserve blocks.</summary>
+    /// <param name="html">Source ending partway through a tag.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("<div ")]
+    [Arguments("<")]
+    [Arguments("</")]
+    [Arguments("<pre>  text\n</pre")]
+    [Arguments("<pre>  text\n</pre ")]
+    [Arguments("<pre>  text\n</pr")]
+    [Arguments("<pre>  text\n<")]
+    [Arguments("<pre")]
+    public async Task IncompleteTagAtEnd_IsCopiedVerbatim(string html) =>
+        await Assert.That(Minify(html)).IsEqualTo(html);
+
+    /// <summary>Close-tag lookalikes cannot end a preserved body.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task PreserveBlock_IgnoresLookalikeClosingTags()
+    {
+        const string Block = "<pre class=\"sample\">  <em>raw</em>\n</wrong>\n</prefix>  </pre>";
+
+        await Assert.That(Minify($"{Block}   <p> after </p>")).IsEqualTo($"{Block}<p>after</p>");
+    }
+
+    /// <summary>Declarations and complete block names still remove visually irrelevant whitespace.</summary>
+    /// <param name="tag">A declaration, processing instruction, or self-closing block tag.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("<!doctype html>")]
+    [Arguments("<?xml version=\"1.0\"?>")]
+    [Arguments("<br/>")]
+    [Arguments("<div\tdata-one=\"1\"></div>")]
+    [Arguments("<div\ndata-one=\"1\"></div>")]
+    [Arguments("<div\rdata-one=\"1\"></div>")]
+    public async Task BlockTagBoundaries_RemoveOnlyOutsideWhitespace(string tag) =>
+        await Assert.That(Minify($"a   {tag}   b")).IsEqualTo($"a{tag}b");
 
     /// <summary>Drives the minifier with default options.</summary>
     /// <param name="html">Source.</param>

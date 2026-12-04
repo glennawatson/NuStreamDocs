@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Text.Json;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Config.MkDocs;
 
@@ -47,12 +48,12 @@ public static class MkDocsConfigJsonParser
     /// <summary>Reads the <c>theme</c> name from the config root.</summary>
     /// <param name="root">Root JSON element.</param>
     /// <returns>The configured theme name; defaults to <c>material</c>.</returns>
-    private static string ReadThemeName(in JsonElement root) =>
+    private static ApiCompatString ReadThemeName(in JsonElement root) =>
         !root.TryGetProperty("theme"u8, out var theme)
             ? DefaultThemeName
             : theme.ValueKind switch
             {
-                JsonValueKind.String => theme.GetString() ?? DefaultThemeName,
+                JsonValueKind.String => theme.GetString(),
                 JsonValueKind.Object when theme.TryGetProperty("name"u8, out var name) => name.GetString()
                     ?? DefaultThemeName,
                 _ => DefaultThemeName

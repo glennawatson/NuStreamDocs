@@ -33,6 +33,9 @@ public sealed class FeedPlugin(FeedOptions options, TimeProvider timeProvider, I
     /// <summary>Input root captured from the configure phase.</summary>
     private DirectoryPath _inputRoot;
 
+    /// <summary>Whether published posts use trailing-slash URLs.</summary>
+    private bool _useDirectoryUrls;
+
     /// <summary>Initializes a new instance of the <see cref="FeedPlugin"/> class.</summary>
     /// <param name="options">Plugin options.</param>
     public FeedPlugin(FeedOptions options)
@@ -61,6 +64,7 @@ public sealed class FeedPlugin(FeedOptions options, TimeProvider timeProvider, I
     public ValueTask ConfigureAsync(BuildConfigureContext context, CancellationToken cancellationToken)
     {
         _inputRoot = context.InputRoot;
+        _useDirectoryUrls = context.UseDirectoryUrls;
         _ = cancellationToken;
         return ValueTask.CompletedTask;
     }
@@ -84,7 +88,7 @@ public sealed class FeedPlugin(FeedOptions options, TimeProvider timeProvider, I
         var outputDir = Path.Combine(context.OutputRoot, _options.OutputSubdirectory);
         _ = Directory.CreateDirectory(outputDir);
         var generatedAt = _timeProvider.GetUtcNow();
-        _ = FeedEmitter.WriteEnabledFormats(_options, outputDir, posts, generatedAt, _logger);
+        _ = FeedEmitter.WriteEnabledFormats(_options, outputDir, posts, generatedAt, _useDirectoryUrls, _logger);
 
         return ValueTask.CompletedTask;
     }

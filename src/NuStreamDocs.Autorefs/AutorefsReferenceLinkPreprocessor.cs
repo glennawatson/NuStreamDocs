@@ -174,43 +174,29 @@ public static class AutorefsReferenceLinkPreprocessor
 
             if (cursor >= source.Length || source[cursor] is not (byte)'[')
             {
-                cursor = AdvanceToNextLineStart(source, cursor);
+                cursor = Utf8LineSpan.LfLineEnd(source, cursor);
                 continue;
             }
 
             var labelStart = cursor + 1;
             if (!TryFindLabelClose(source, labelStart, out var labelEnd))
             {
-                cursor = AdvanceToNextLineStart(source, cursor);
+                cursor = Utf8LineSpan.LfLineEnd(source, cursor);
                 continue;
             }
 
             var afterLabel = labelEnd + 1;
             if (afterLabel >= source.Length || source[afterLabel] is not (byte)':')
             {
-                cursor = AdvanceToNextLineStart(source, cursor);
+                cursor = Utf8LineSpan.LfLineEnd(source, cursor);
                 continue;
             }
 
             _ = labels.Add(Encoding.UTF8.GetString(source.Slice(labelStart, labelEnd - labelStart)));
-            cursor = AdvanceToNextLineStart(source, afterLabel);
+            cursor = Utf8LineSpan.LfLineEnd(source, afterLabel);
         }
 
         return labels;
-    }
-
-    /// <summary>Steps <paramref name="cursor"/> to the start of the next line.</summary>
-    /// <param name="source">UTF-8 source.</param>
-    /// <param name="cursor">Starting cursor.</param>
-    /// <returns>Index just past the next <c>\n</c>, or <paramref name="source"/>.Length when none remains.</returns>
-    private static int AdvanceToNextLineStart(ReadOnlySpan<byte> source, int cursor)
-    {
-        while (cursor < source.Length && source[cursor] is not (byte)'\n')
-        {
-            cursor++;
-        }
-
-        return cursor < source.Length ? cursor + 1 : cursor;
     }
 
     /// <summary>Returns true when the bytes between <paramref name="idStart"/> and <paramref name="idEnd"/> match a label declared by a CommonMark <c>[label]: url</c> definition.</summary>
@@ -253,7 +239,7 @@ public static class AutorefsReferenceLinkPreprocessor
         }
 
         idStart = afterLabel + 1;
-        return TryFindLabelClose(source, idStart, out idEnd) && idEnd > idStart;
+        return TryFindLabelClose(source, idStart, out idEnd);
     }
 
     /// <summary>Walks <paramref name="source"/> from <paramref name="start"/> looking for the closing <c>]</c> on the same line.</summary>
