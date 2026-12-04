@@ -142,9 +142,7 @@ public sealed record CSharpApiGeneratorOptions(
                 }
 
             default:
-                throw new ArgumentException(
-                    StringCompose.Concat("Unknown input shape: ", input.GetType().FullName ?? "<null>"),
-                    nameof(input));
+                throw CSharpApiGeneratorInput.CreateUnknownInputException(input);
         }
     }
 }

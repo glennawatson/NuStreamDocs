@@ -16,6 +16,12 @@ public class NavTreeBuilderParameterizedTests
     /// <summary>The PageMarkdown fixture value.</summary>
     private const string PageMarkdown = "# Page\n";
 
+    /// <summary>Page whose navigation title is under test.</summary>
+    private const string LeafPage = "page.md";
+
+    /// <summary>Text length that spans more than the heading probe reads.</summary>
+    private const int LongTextLength = 8192;
+
     /// <summary>Each <see cref="NavSortBy"/> mode produces a tree with the expected page count.</summary>
     /// <param name="sort">Sort mode.</param>
     /// <returns>Async test.</returns>
@@ -23,6 +29,7 @@ public class NavTreeBuilderParameterizedTests
     [Arguments(NavSortBy.FileName)]
     [Arguments(NavSortBy.Title)]
     [Arguments(NavSortBy.None)]
+    [Arguments((NavSortBy)int.MaxValue)]
     public async Task SortModes(NavSortBy sort)
     {
         const int ExpectedCount = 2;
@@ -113,6 +120,78 @@ public class NavTreeBuilderParameterizedTests
 
         var root = NavTreeBuilder.Build(temp.Root, NavOptions.Default);
         await Assert.That(Encoding.UTF8.GetString(root.Children[0].Title)).IsEqualTo("Getting Started with ReactiveUI");
+    }
+
+    /// <summary>Uses a complete ATX or Setext heading before a long page body.</summary>
+    /// <param name="intro">Markdown before the long body.</param>
+    /// <param name="expected">Expected title text.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("# Early title\r\n", "Early title")]
+    [Arguments("---\nother: value\n---\nSetext title\n===\n", "Setext title")]
+    public async Task CompleteEarlyHeadingWins(string intro, string expected)
+    {
+        using ScratchTree temp = new();
+        await temp.WriteAsync(LeafPage, intro + new string('x', LongTextLength));
+
+        var root = NavTreeBuilder.Build(temp.Root, NavOptions.Default);
+        await Assert.That(Encoding.UTF8.GetString(root.Children[0].Title)).IsEqualTo(expected);
+    }
+
+    /// <summary>Does not treat the cutoff in a long first heading as end of line.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task HeadingAcrossReadBoundaryIsNotTruncated()
+    {
+        using ScratchTree temp = new();
+        var heading = new string('z', LongTextLength);
+        await temp.WriteAsync(LeafPage, $"# {heading} ###");
+
+        var root = NavTreeBuilder.Build(temp.Root, NavOptions.Default);
+        await Assert.That(Encoding.UTF8.GetString(root.Children[0].Title)).IsEqualTo(heading);
+    }
+
+    /// <summary>A leading probe can re-read the current file when its observed length is stale.</summary>
+    /// <param name="wasOversized">Whether the preceding length was too large for an array.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task StaleLengthCanStillResolveCurrentHeading(bool wasOversized)
+    {
+        using ScratchTree temp = new();
+        await temp.WriteAsync(LeafPage, "# Fresh title");
+        FilePath file = Path.Combine(temp.Root, LeafPage);
+        using var handle = File.OpenHandle(file);
+        var observedLength = wasOversized ? (long)Array.MaxLength + 1 : 0;
+        var title = NavTreeBuilder.ReadOpenLeafHeading(file, handle, observedLength);
+        await Assert.That(Encoding.UTF8.GetString(title)).IsEqualTo("Fresh title");
+    }
+
+    /// <summary>Waits for the front-matter close before considering heading syntax.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task HeadingInLongFrontmatterIsIgnored()
+    {
+        using ScratchTree temp = new();
+        var value = new string('x', LongTextLength);
+        await temp.WriteAsync(LeafPage, $"---\n# YAML comment\nother: {value}\n---\n# Body title\n");
+
+        var root = NavTreeBuilder.Build(temp.Root, NavOptions.Default);
+        await Assert.That(Encoding.UTF8.GetString(root.Children[0].Title)).IsEqualTo("Body title");
+    }
+
+    /// <summary>Cannot read beyond the available bytes when a file has been shortened.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task ShortenedHeadingFileCannotReturnAPartialResult()
+    {
+        using ScratchTree temp = new();
+        await temp.WriteAsync(LeafPage, PageMarkdown);
+        using var handle = File.OpenHandle(Path.Combine(temp.Root, LeafPage));
+
+        await Assert.That(() => NavTreeBuilder.ReadFullHeading(handle, [], PageMarkdown.Length + 1))
+            .Throws<EndOfStreamException>();
     }
 
     /// <summary>Section titles humanize the directory token when no override is present.</summary>

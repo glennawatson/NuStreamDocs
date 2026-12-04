@@ -9,6 +9,9 @@ namespace NuStreamDocs.Announcement.Tests;
 /// <summary>Registration tests for the <c>UseAnnouncement</c> builder extensions.</summary>
 public class AnnouncementRegistrationTests
 {
+    /// <summary>Gets the site announcement used to test registration.</summary>
+    private static ReadOnlySpan<byte> AnnouncementContent => "Hello"u8;
+
     /// <summary>The parameterless overload registers a page-only plugin.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -24,12 +27,32 @@ public class AnnouncementRegistrationTests
     /// <summary>The byte-array overload registers a dismissible bar.</summary>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task UseAnnouncementByteArraysRegisters() =>
-        await Assert.That(new DocBuilder().UseAnnouncement([.. "v1"u8], [.. "Hello"u8])).IsTypeOf<DocBuilder>();
+    public async Task UseAnnouncementByteArraysRegisters()
+    {
+        var builder = new DocBuilder();
+
+        await Assert.That(builder.UseAnnouncement("v1"u8.ToArray(), AnnouncementContent.ToArray())).IsSameReferenceAs(builder);
+    }
+
+    /// <summary>Rejects null arguments to the byte-array overload before building options.</summary>
+    /// <param name="missingId">True when the id is missing; false when the content is missing.</param>
+    /// <param name="parameterName">Name of the rejected argument.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(true, "id")]
+    [Arguments(false, "content")]
+    public async Task UseAnnouncement_NullByteArrayArgument_Throws(bool missingId, string parameterName)
+    {
+        var id = missingId ? null : "v1"u8.ToArray();
+        var content = missingId ? AnnouncementContent.ToArray() : null;
+
+        var error = await Assert.That(() => new DocBuilder().UseAnnouncement(id!, content!)).Throws<ArgumentNullException>();
+        await Assert.That(error?.ParamName).IsEqualTo(parameterName);
+    }
 
     /// <summary>The span overload registers a dismissible bar.</summary>
     /// <returns>Async test.</returns>
     [Test]
     public async Task UseAnnouncementSpansRegisters() =>
-        await Assert.That(new DocBuilder().UseAnnouncement("v1"u8, "Hello"u8)).IsTypeOf<DocBuilder>();
+        await Assert.That(new DocBuilder().UseAnnouncement("v1"u8, AnnouncementContent)).IsTypeOf<DocBuilder>();
 }

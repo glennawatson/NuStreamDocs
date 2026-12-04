@@ -4,7 +4,6 @@
 
 using System.Buffers;
 using NuStreamDocs.Common;
-using NuStreamDocs.Markdown.Common;
 using NuStreamDocs.MarkdownExtensions.Internal;
 
 namespace NuStreamDocs.MarkdownExtensions.Details;
@@ -26,8 +25,7 @@ internal static class DetailsRewriter
         var i = 0;
         while (i < source.Length)
         {
-            if (MarkdownCodeScanner.AtLineStart(source, i)
-                && TryParseOpener(source, i, out var opener))
+            if (TryParseOpener(source, i, out var opener))
             {
                 var bodyEnd = IndentedBlockScanner.ConsumeBody(source, opener.HeaderEnd);
                 EmitDetails(
@@ -57,12 +55,12 @@ internal static class DetailsRewriter
 
         bool openByDefault;
         ReadOnlySpan<byte> marker;
-        if (offset + OpenerOpen.Length <= source.Length && source[offset..].StartsWith(OpenerOpen))
+        if (source[offset..].StartsWith(OpenerOpen))
         {
             openByDefault = true;
             marker = OpenerOpen;
         }
-        else if (offset + Opener.Length <= source.Length && source[offset..].StartsWith(Opener))
+        else if (source[offset..].StartsWith(Opener))
         {
             openByDefault = false;
             marker = Opener;

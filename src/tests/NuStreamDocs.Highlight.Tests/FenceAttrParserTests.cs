@@ -68,6 +68,8 @@ public class FenceAttrParserTests
     [Test]
     [Arguments("title=foo", "foo")]
     [Arguments("title=\"My Title\"", "My Title")]
+    [Arguments("description=compiler's title=actual", "actual")]
+    [Arguments("title=One words", "One")]
     public async Task TryGetTitle_finds_value(string info, string expected)
     {
         var bytes = Encoding.UTF8.GetBytes(info);
@@ -76,4 +78,13 @@ public class FenceAttrParserTests
         await Assert.That(success).IsTrue();
         await Assert.That(valueString).IsEqualTo(expected);
     }
+
+    /// <summary>An incomplete quoted attribute cannot introduce a title from inside its value.</summary>
+    /// <param name="info">Fence info ending in an unterminated value.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("title=\"unfinished")]
+    [Arguments("note=\"not an attribute title=misleading")]
+    public async Task UnterminatedQuotesDoNotExposeNestedTitles(string info) =>
+        await Assert.That(FenceAttrParser.TryGetTitle(Encoding.UTF8.GetBytes(info), out _)).IsFalse();
 }

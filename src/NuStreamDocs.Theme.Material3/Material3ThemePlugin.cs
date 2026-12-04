@@ -34,15 +34,5 @@ public sealed class Material3ThemePlugin : ThemePluginBase<Material3Theme, Mater
     internal Material3Theme Theme => LoadedTheme;
 
     /// <inheritdoc/>
-    protected override byte[]? TryReadThemeAsset(FilePath relativePath)
-    {
-        try
-        {
-            return EmbeddedAsset.ReadBytes(relativePath);
-        }
-        catch (FileNotFoundException)
-        {
-            return null;
-        }
-    }
+    protected override byte[]? TryReadThemeAsset(FilePath relativePath) => EmbeddedAsset.TryReadBytes(relativePath);
 }

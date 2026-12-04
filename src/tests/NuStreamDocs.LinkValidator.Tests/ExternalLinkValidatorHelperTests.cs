@@ -38,12 +38,23 @@ public class ExternalLinkValidatorHelperTests
         await Assert.That(ExternalLinkValidator.BucketByHost(corpus).Count).IsEqualTo(0);
     }
 
+    /// <summary>Incomplete HTTP URLs are skipped before grouping requests.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task InvalidAbsoluteUrlDoesNotEnterAHostBucket()
+    {
+        var page = ValidationCorpus.Scan("index.html"u8.ToArray(), "<a href=\"https://\">Broken</a>"u8);
+        var corpus = ValidationCorpus.FromPages(new Dictionary<byte[], PageLinks> { [page.PageUrl] = page });
+        await Assert.That(ExternalLinkValidator.BucketByHost(corpus)).IsEmpty();
+    }
+
     /// <summary>BuildPipeline returns a non-null pipeline for default options.</summary>
     /// <returns>Async test.</returns>
     [Test]
     public async Task BuildPipelineConstructs()
     {
-        var pipeline = ExternalLinkPipelineFactory.Create(ExternalLinkValidatorOptions.Default);
+        await using var limiter = ExternalLinkPipelineFactory.CreateHostLimiter(ExternalLinkValidatorOptions.Default);
+        var pipeline = ExternalLinkPipelineFactory.Create(ExternalLinkValidatorOptions.Default, limiter);
         await Assert.That(pipeline).IsNotNull();
     }
 

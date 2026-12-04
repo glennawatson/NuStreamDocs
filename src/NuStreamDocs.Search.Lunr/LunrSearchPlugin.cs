@@ -77,49 +77,64 @@ public sealed class LunrSearchPlugin : SearchPluginBase, IStaticAssetProvider
            <script src="/assets/javascripts/lunr-bind.js" defer></script>
            """u8;
 
-    /// <inheritdoc/>
-    protected override async ValueTask OnIndexWrittenAsync(DirectoryPath siteRoot, CancellationToken cancellationToken)
+    /// <summary>Writes compression sidecars when the index is present and compression is enabled.</summary>
+    /// <param name="primary">The index path, or an empty path when no index was written.</param>
+    /// <param name="compression">The sidecar formats to emit.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A task that completes after writing the requested sidecars.</returns>
+    internal static async ValueTask WriteCompressionSidecarsAsync(FilePath primary, SearchCompression compression, CancellationToken cancellationToken)
     {
-        var primary = PrimaryIndexPath;
-        if (_options.Compression is SearchCompression.None || primary.IsEmpty || !primary.Exists())
+        if (compression is SearchCompression.None || primary.IsEmpty || !primary.Exists())
         {
             return;
         }
 
-        var raw = await File.ReadAllBytesAsync(primary.Value, cancellationToken).ConfigureAwait(false);
-        await WriteGzipAsync($"{primary.Value}.gz", raw, cancellationToken).ConfigureAwait(false);
-        if (_options.Compression is SearchCompression.Smallest)
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var input = new FileStream(
+            primary.Value,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            bufferSize: 0,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await WriteGzipAsync(StringCompose.Concat(primary.Value, ".gz"), input, cancellationToken).ConfigureAwait(false);
+        if (compression is not SearchCompression.Smallest)
         {
-            await WriteBrotliAsync($"{primary.Value}.br", raw, cancellationToken).ConfigureAwait(false);
+            return;
         }
 
-        _ = siteRoot;
+        input.Position = 0;
+        await WriteBrotliAsync(StringCompose.Concat(primary.Value, ".br"), input, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <inheritdoc/>
+    protected override ValueTask OnIndexWrittenAsync(DirectoryPath siteRoot, CancellationToken cancellationToken) =>
+        WriteCompressionSidecarsAsync(PrimaryIndexPath, _options.Compression, cancellationToken);
 
     /// <inheritdoc/>
     protected override void WriteEngineHeadExtra(IBufferWriter<byte> writer) => writer.Write(HeadExtraBytes);
 
-    /// <summary>Writes <paramref name="raw"/> through <see cref="GZipStream"/> at the smallest compression level.</summary>
+    /// <summary>Writes the index as a gzip file.</summary>
     /// <param name="path">Absolute output path.</param>
-    /// <param name="raw">Bytes to compress.</param>
+    /// <param name="input">Index stream positioned at the start.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A task that completes when the file has been written.</returns>
-    private static async Task WriteGzipAsync(string path, byte[] raw, CancellationToken cancellationToken)
+    private static async Task WriteGzipAsync(FilePath path, FileStream input, CancellationToken cancellationToken)
     {
-        await using var output = File.Create(path);
+        await using var output = File.Create(path.Value);
         await using GZipStream gzip = new(output, CompressionLevel.SmallestSize, false);
-        await gzip.WriteAsync(raw, cancellationToken).ConfigureAwait(false);
+        await input.CopyToAsync(gzip, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Writes <paramref name="raw"/> through <see cref="BrotliStream"/> at the smallest compression level.</summary>
+    /// <summary>Writes the index as a Brotli file.</summary>
     /// <param name="path">Absolute output path.</param>
-    /// <param name="raw">Bytes to compress.</param>
+    /// <param name="input">Index stream positioned at the start.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A task that completes when the file has been written.</returns>
-    private static async Task WriteBrotliAsync(string path, byte[] raw, CancellationToken cancellationToken)
+    private static async Task WriteBrotliAsync(FilePath path, FileStream input, CancellationToken cancellationToken)
     {
-        await using var output = File.Create(path);
+        await using var output = File.Create(path.Value);
         await using BrotliStream brotli = new(output, CompressionLevel.SmallestSize, false);
-        await brotli.WriteAsync(raw, cancellationToken).ConfigureAwait(false);
+        await input.CopyToAsync(brotli, cancellationToken).ConfigureAwait(false);
     }
 }

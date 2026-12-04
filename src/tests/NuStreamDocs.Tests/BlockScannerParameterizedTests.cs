@@ -14,6 +14,27 @@ public class BlockScannerParameterizedTests
     /// <summary>Fence Boundary Count used by the test cases.</summary>
     private const int FenceBoundaryCount = 2;
 
+    /// <summary>Sizes block storage to match the scanner's treatment of line endings.</summary>
+    /// <param name="source">Markdown with the line endings under test.</param>
+    /// <param name="expectedCount">Number of blocks the scanner should write.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("", 0)]
+    [Arguments("\n", 1)]
+    [Arguments("a\n\n", 2)]
+    [Arguments("a\r\nb", 2)]
+    [Arguments("a\r\nb\r\n", 2)]
+    [Arguments("a\rb", 1)]
+    public async Task CountLines_MatchesScan(string source, int expectedCount)
+    {
+        var utf8 = Encoding.UTF8.GetBytes(source);
+        ArrayBufferWriter<BlockSpan> writer = new();
+        var actualCount = BlockScanner.Scan(utf8, writer);
+
+        await Assert.That(BlockScanner.CountLines(utf8)).IsEqualTo(expectedCount);
+        await Assert.That(actualCount).IsEqualTo(expectedCount);
+    }
+
     /// <summary>Each ATX heading level produces an AtxHeading block with the right level.</summary>
     /// <param name="hashes">ATX prefix.</param>
     /// <param name="expectedLevel">Expected level recorded on the block.</param>

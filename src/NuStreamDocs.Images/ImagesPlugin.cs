@@ -113,9 +113,17 @@ public sealed class ImagesPlugin : IBuildConfigurePlugin, IPagePostRenderPlugin,
 
         using var stream = File.OpenRead(filePath);
         var toRead = (int)Math.Min(stream.Length, MaxHeaderProbeBytes);
-        var buffer = new byte[toRead];
-        var totalRead = stream.ReadAtLeast(buffer, toRead, throwOnEndOfStream: false);
-        return ImageHeaderReader.TryReadDimensions(buffer.AsSpan(0, totalRead), out var dims) ? dims : null;
+        var buffer = ArrayPool<byte>.Shared.Rent(toRead);
+        try
+        {
+            var header = buffer.AsSpan(0, toRead);
+            var totalRead = stream.ReadAtLeast(header, toRead, throwOnEndOfStream: false);
+            return ImageHeaderReader.TryReadDimensions(header[..totalRead], out var dims) ? dims : null;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     /// <summary>
@@ -150,7 +158,16 @@ public sealed class ImagesPlugin : IBuildConfigurePlugin, IPagePostRenderPlugin,
 
         var fullRoot = Path.GetFullPath(inputRoot.Value);
         var fullCandidate = Path.GetFullPath(Path.Combine(baseDir, normalizedRel));
-        return fullCandidate.StartsWith(fullRoot, StringComparison.Ordinal) ? fullCandidate : null;
+        if (!fullCandidate.StartsWith(fullRoot, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return fullCandidate.Length == fullRoot.Length
+            || Path.EndsInDirectorySeparator(fullRoot)
+            || fullCandidate[fullRoot.Length] == Path.DirectorySeparatorChar
+            ? fullCandidate
+            : null;
     }
 
     /// <summary>Strips <c>?query</c> and <c>#fragment</c> suffixes from a URI byte span.</summary>
@@ -166,7 +183,7 @@ public sealed class ImagesPlugin : IBuildConfigurePlugin, IPagePostRenderPlugin,
     /// <param name="srcBytes">UTF-8 <c>src</c> bytes.</param>
     /// <param name="pageDir">Page directory relative to input root.</param>
     /// <returns>Cached <see cref="ImageDimensions"/> or <c>null</c>.</returns>
-    private ImageDimensions? ResolveDimensions(byte[] srcBytes, in DirectoryPath pageDir)
+    private ImageDimensions? ResolveDimensions(ReadOnlySpan<byte> srcBytes, in DirectoryPath pageDir)
     {
         var resolvedPath = ResolveCandidateFilePath(_inputRoot, pageDir, srcBytes);
         return resolvedPath is null

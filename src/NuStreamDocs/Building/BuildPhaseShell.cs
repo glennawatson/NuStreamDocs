@@ -9,7 +9,7 @@ namespace NuStreamDocs.Building;
 
 /// <summary>Bundle of shared build-wide state threaded through fire helpers.</summary>
 /// <param name="InputRoot">Absolute input root.</param>
-/// <param name="OutputRoot">Absolute output root.</param>
+/// <param name="OutputRoot">Existing absolute output root.</param>
 /// <param name="Options">Pipeline options.</param>
 /// <param name="PluginTiming">Per-plugin time accumulator.</param>
 /// <param name="Log">Logger.</param>
@@ -21,5 +21,5 @@ internal readonly record struct BuildPhaseShell(
     ILogger Log)
 {
     /// <summary>Gets the output destinations owned by the current build.</summary>
-    public PageOutputRegistry? PageOutputs { get; init; }
+    public PageOutputRegistry PageOutputs { get; } = new(OutputRoot);
 }

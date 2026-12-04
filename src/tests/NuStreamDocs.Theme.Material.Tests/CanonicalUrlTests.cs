@@ -12,6 +12,12 @@ public class CanonicalUrlTests
     /// <summary>Value for the source path of the introduction page.</summary>
     private const string IntroSourcePath = "intro.md";
 
+    /// <summary>Default emitted file for a directory URL.</summary>
+    private const string DirectoryOutputName = "index.html";
+
+    /// <summary>Site URL without a trailing separator.</summary>
+    private const string SiteUrl = "https://example.test";
+
     /// <summary>Pretty URLs map <c>foo/bar.md</c> to a directory-slug canonical URL.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -29,7 +35,7 @@ public class CanonicalUrlTests
             .UseMaterialTheme(static opts => opts.WithSiteName("Site").WithSiteUrl("https://example.test/"))
             .BuildAsync();
 
-        var html = await File.ReadAllTextAsync(Path.Combine(fixture.Site, "guide", "intro", "index.html"));
+        var html = await File.ReadAllTextAsync(Path.Combine(fixture.Site, "guide", "intro", DirectoryOutputName));
         await Assert.That(html).Contains("rel=\"canonical\" href=\"https://example.test/guide/intro/\"");
         await Assert.That(html).Contains("property=\"og:url\" content=\"https://example.test/guide/intro/\"");
         await Assert.That(html).Contains("property=\"og:site_name\" content=\"Site\"");
@@ -46,7 +52,7 @@ public class CanonicalUrlTests
         await new DocBuilder()
             .WithInput(fixture.Docs)
             .WithOutput(fixture.Site)
-            .UseMaterialTheme(static opts => opts.WithSiteUrl("https://example.test"))
+            .UseMaterialTheme(static opts => opts.WithSiteUrl(SiteUrl))
             .BuildAsync();
 
         var html = await File.ReadAllTextAsync(Path.Combine(fixture.Site, "intro.html"));
@@ -84,10 +90,33 @@ public class CanonicalUrlTests
             .WithInput(fixture.Docs)
             .WithOutput(fixture.Site)
             .UseDirectoryUrls()
-            .UseMaterialTheme(static opts => opts.WithSiteUrl("https://example.test"))
+            .UseMaterialTheme(static opts => opts.WithSiteUrl(SiteUrl))
             .BuildAsync();
 
-        var html = await File.ReadAllTextAsync(Path.Combine(fixture.Site, "index.html"));
+        var html = await File.ReadAllTextAsync(Path.Combine(fixture.Site, DirectoryOutputName));
         await Assert.That(html).Contains("rel=\"canonical\" href=\"https://example.test/\"");
+    }
+
+    /// <summary>Only a file named index collapses to its parent, and names retain their UTF-8 text.</summary>
+    /// <param name="name">Non-index page name.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("reindex")]
+    [Arguments("café")]
+    public async Task CanonicalUsesTheActualDirectoryPageName(string name)
+    {
+        using var fixture = TempBuildTree.Create();
+        await File.WriteAllTextAsync(Path.Combine(fixture.Docs, $"{name}.md"), "# Topic", CancellationToken.None);
+
+        await new DocBuilder()
+            .WithInput(fixture.Docs)
+            .WithOutput(fixture.Site)
+            .UseDirectoryUrls()
+            .UseMaterialTheme(static opts => opts.WithSiteUrl(SiteUrl).WithRepoUrl("https://git.example.test/owner/repo").WithEditUri("edit"))
+            .BuildAsync();
+
+        var html = await File.ReadAllTextAsync(Path.Combine(fixture.Site, name, DirectoryOutputName), CancellationToken.None);
+        await Assert.That(html).Contains($"rel=\"canonical\" href=\"https://example.test/{name}/\"");
+        await Assert.That(html).Contains($"https://git.example.test/owner/repo/edit/{name}.md");
     }
 }

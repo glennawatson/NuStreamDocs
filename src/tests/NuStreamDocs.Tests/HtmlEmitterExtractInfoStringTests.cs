@@ -62,6 +62,21 @@ public class HtmlEmitterExtractInfoStringTests
         await Assert.That(Decode(bytes, bytes.Length)).IsEqualTo(CSharpLanguage);
     }
 
+    /// <summary>The metadata accessor excludes the language and surrounding horizontal whitespace.</summary>
+    /// <param name="line">Source fence opener.</param>
+    /// <param name="expected">Remaining metadata after the language.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("```cs", "")]
+    [Arguments("```\tcsharp \t title=\"Sample value\"\t ", "title=\"Sample value\"")]
+    public async Task InfoTailTrimsTheSeparatingWhitespace(string line, string expected)
+    {
+        var bytes = Encoding.UTF8.GetBytes(line);
+        BlockSpan opener = new(BlockKind.FencedCode, 0, bytes.Length, FenceMarkerLength);
+
+        await Assert.That(Encoding.UTF8.GetString(HtmlEmitter.ExtractInfoStringTail(bytes, opener))).IsEqualTo(expected);
+    }
+
     /// <summary>Wraps the helper with the small bytes/openerLength dance ExtractInfoString needs.</summary>
     /// <param name="bytes">Opener-line bytes.</param>
     /// <param name="openerLength">Length the BlockSpan should report.</param>

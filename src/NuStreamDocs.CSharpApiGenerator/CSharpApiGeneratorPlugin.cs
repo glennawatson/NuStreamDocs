@@ -155,7 +155,7 @@ public sealed class CSharpApiGeneratorPlugin(CSharpApiGeneratorOptions options, 
         // Single UTF-8 → string decode at the BCL boundary; UrlJoin then composes with
         // explicit '/' separators (no Path.Combine, so Windows / Linux match).
         var emitterRelativePath = (UrlPath)Encoding.UTF8.GetString(emitterRelative);
-        return subdir.IsEmpty ? (FilePath)emitterRelativePath.Value : DirectoryPath.FromString(subdir).UrlJoin(emitterRelativePath);
+        return DirectoryPath.FromString(subdir).UrlJoin(emitterRelativePath);
     }
 
     /// <summary>Drains <paramref name="reader"/>; the channel is already fully written and completed by the time render enumerates this.</summary>
@@ -207,11 +207,6 @@ public sealed class CSharpApiGeneratorPlugin(CSharpApiGeneratorOptions options, 
             (_options.IndexTitle ?? []).AsSpan(),
             (_options.IndexIntroduction ?? []).AsSpan(),
             _options.IndexOrder);
-        if (indexBytes.Length is 0)
-        {
-            return;
-        }
-
         _ = writer.TryWrite(new(BuildVirtualPath(subdir, "index.md"u8.ToArray()), indexBytes));
     }
 }

@@ -33,9 +33,6 @@ public static class InlineRenderer
     /// <summary>Bang byte (image label start).</summary>
     private const byte Bang = (byte)'!';
 
-    /// <summary>Less-than byte (autolink open).</summary>
-    private const byte Lt = (byte)'<';
-
     /// <summary>Line-feed byte (hard-break trigger).</summary>
     private const byte Lf = (byte)'\n';
 
@@ -155,7 +152,7 @@ public static class InlineRenderer
     /// <param name="source">UTF-8 source.</param>
     /// <param name="pos">Cursor; advanced past handled construct on success.</param>
     /// <param name="pendingTextStart">Start of the pending escaped-text run.</param>
-    /// <param name="b">Byte at <paramref name="pos"/>.</param>
+    /// <param name="b">Opening bracket, bang, or less-than sign at <paramref name="pos"/>.</param>
     /// <param name="writer">UTF-8 sink.</param>
     /// <param name="table">Render state of the whole source.</param>
     /// <returns>True when the byte opened a known structural construct.</returns>
@@ -170,8 +167,7 @@ public static class InlineRenderer
         {
             OpenBracket => LinkSpan.TryHandle(source, ref pos, ref pendingTextStart, writer, ref table),
             Bang => MarkElement(ImageSpan.TryHandle(source, ref pos, ref pendingTextStart, writer), ref table),
-            Lt => MarkElement(AutoLink.TryHandle(source, ref pos, ref pendingTextStart, writer), ref table)
-                  || RawHtml.TryHandle(source, ref pos, ref pendingTextStart, writer),
-            _ => false
+            _ => MarkElement(AutoLink.TryHandle(source, ref pos, ref pendingTextStart, writer), ref table)
+                 || RawHtml.TryHandle(source, ref pos, ref pendingTextStart, writer)
         };
 }

@@ -5,6 +5,7 @@
 using System.Buffers;
 using System.Text;
 using NuStreamDocs.Common;
+using NuStreamDocs.Markdown.Common;
 
 namespace NuStreamDocs.I18n;
 
@@ -25,15 +26,17 @@ internal static class I18nSitemapEnricher
 
     /// <summary>Rewrites <paramref name="sitemapXml"/> by injecting <c>xhtml:link</c> siblings after matching <c>&lt;loc&gt;</c> elements.</summary>
     /// <param name="sitemapXml">Existing <c>sitemap.xml</c> UTF-8 bytes.</param>
-    /// <param name="alternatesByLocUrl">Alternate links indexed by canonical <c>&lt;loc&gt;</c> URL string.</param>
+    /// <param name="alternatesByLocUrl">Alternate links indexed by decoded UTF-8 sitemap URL.</param>
     /// <param name="defaultLocale">Configured default locale code.</param>
     /// <returns>Enriched <c>sitemap.xml</c> UTF-8 bytes.</returns>
     internal static byte[] Enrich(
         ReadOnlySpan<byte> sitemapXml,
-        Dictionary<string, LocaleAlternateLink[]> alternatesByLocUrl,
-        string defaultLocale)
+        Dictionary<byte[], LocaleAlternateLink[]> alternatesByLocUrl,
+        ApiCompatString defaultLocale)
     {
-        var writer = new ArrayBufferWriter<byte>(sitemapXml.Length * CapacityMultiplier);
+        using var output = PageBuilderPool.Rent(sitemapXml.Length * CapacityMultiplier);
+        var writer = output.Writer;
+        var lookup = alternatesByLocUrl.AsUtf8Lookup();
         var cursor = EnsureXhtmlNamespace(sitemapXml, writer);
 
         while (cursor < sitemapXml.Length)
@@ -56,16 +59,47 @@ internal static class I18nSitemapEnricher
             var afterLocClose = valStart + closeRel + LocClose.Length;
             writer.Write(sitemapXml[cursor..afterLocClose]);
 
-            var locUrl = Encoding.UTF8.GetString(sitemapXml.Slice(valStart, closeRel));
-            if (alternatesByLocUrl.TryGetValue(locUrl, out var alternates))
+            var location = sitemapXml.Slice(valStart, closeRel);
+            if (location.Contains((byte)'&'))
             {
-                WriteXhtmlLinks(writer, alternates, defaultLocale);
+                using var decoded = PageBuilderPool.Rent(location.Length);
+                HtmlEntityDecoder.DecodeInto(decoded.Writer, location);
+                AppendAlternates(writer, decoded.Writer.WrittenSpan, lookup, defaultLocale);
+            }
+            else
+            {
+                AppendAlternates(writer, location, lookup, defaultLocale);
             }
 
             cursor = afterLocClose;
         }
 
         return writer.WrittenSpan.ToArray();
+    }
+
+    /// <summary>Adds alternate links for a decoded sitemap location if it has translations.</summary>
+    /// <param name="writer">Destination.</param>
+    /// <param name="location">Decoded location text.</param>
+    /// <param name="lookup">UTF-8 URL lookup.</param>
+    /// <param name="defaultLocale">Configured default locale.</param>
+    private static void AppendAlternates(
+        IBufferWriter<byte> writer,
+        ReadOnlySpan<byte> location,
+        Dictionary<byte[], LocaleAlternateLink[]>.AlternateLookup<ReadOnlySpan<byte>> lookup,
+        ApiCompatString defaultLocale)
+    {
+        // Sitemap writes the directory home page with a final './'; alternate URLs omit it.
+        if (location.EndsWith("/./"u8))
+        {
+            location = location[..^"./"u8.Length];
+        }
+
+        if (!lookup.TryGetValue(location, out var alternates))
+        {
+            return;
+        }
+
+        WriteXhtmlLinks(writer, alternates, defaultLocale);
     }
 
     /// <summary>Ensures <c>xmlns:xhtml="http://www.w3.org/1999/xhtml"</c> is present on <c>&lt;urlset&gt;</c> and returns the byte offset after the opening tag.</summary>
@@ -106,14 +140,14 @@ internal static class I18nSitemapEnricher
     private static void WriteXhtmlLinks(
         IBufferWriter<byte> writer,
         LocaleAlternateLink[] alternates,
-        string defaultLocale)
+        ApiCompatString defaultLocale)
     {
         byte[]? defaultHref = null;
         for (var i = 0; i < alternates.Length; i++)
         {
             var alt = alternates[i];
             WriteSingleXhtmlLink(writer, Encoding.UTF8.GetBytes(alt.LocaleCode), alt.Href);
-            if (string.Equals(alt.LocaleCode, defaultLocale, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(alt.LocaleCode, defaultLocale.Value, StringComparison.OrdinalIgnoreCase))
             {
                 defaultHref = alt.Href;
             }

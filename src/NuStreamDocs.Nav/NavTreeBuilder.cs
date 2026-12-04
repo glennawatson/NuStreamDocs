@@ -8,9 +8,9 @@ using System.Text;
 using Microsoft.Extensions.FileSystemGlobbing;
 using Microsoft.Extensions.FileSystemGlobbing.Abstractions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Win32.SafeHandles;
 using NuStreamDocs.Building;
 using NuStreamDocs.Common;
-using NuStreamDocs.Logging;
 using NuStreamDocs.Markdown;
 using NuStreamDocs.Nav.Logging;
 using NuStreamDocs.Plugins;
@@ -26,6 +26,9 @@ internal static class NavTreeBuilder
 
     /// <summary>File name of the literate-nav override (<c>.pages</c>) read from each section directory.</summary>
     private const string PagesFileName = ".pages";
+
+    /// <summary>Number of initial Markdown bytes checked for a page heading.</summary>
+    private const int HeadingPeekBytes = 4096;
 
     /// <summary>Builds the nav tree rooted at <paramref name="inputRoot"/>.</summary>
     /// <param name="inputRoot">Absolute path to the docs root.</param>
@@ -99,8 +102,8 @@ internal static class NavTreeBuilder
         NavLoggingHelper.LogNavBuildStart(logger, inputRoot, candidateCount);
 
         var matcher = BuildMatcher(in options);
-        var root = BuildSection(inputRoot, inputRoot, matcher, in options, useDirectoryUrls, logger)
-                   ?? new([], default, true, [], useDirectoryUrls);
+        var rootPages = PagesFileReader.ReadOrEmpty(inputRoot.File(PagesFileName));
+        var root = BuildSection(inputRoot, inputRoot, matcher, in options, useDirectoryUrls, logger, rootPages);
 
         // Graft in synthetic pages (generated API reference, etc.) the disk walk can't see.
         root = SyntheticNavGrafter.Graft(root, syntheticEntries, useDirectoryUrls);
@@ -122,6 +125,67 @@ internal static class NavTreeBuilder
 
         root.AttachParents();
         return root;
+    }
+
+    /// <summary>Reads a heading that could not be determined from the start of the file.</summary>
+    /// <param name="handle">Open Markdown file.</param>
+    /// <param name="prefix">Bytes read at the start of the file.</param>
+    /// <param name="length">File size when opened.</param>
+    /// <returns>The heading text, or an empty array when there is no H1.</returns>
+    /// <exception cref="EndOfStreamException">The file ended before reaching <paramref name="length"/>.</exception>
+    internal static byte[] ReadFullHeading(SafeFileHandle handle, ReadOnlySpan<byte> prefix, int length)
+    {
+        var source = GC.AllocateUninitializedArray<byte>(length);
+        prefix.CopyTo(source);
+        var count = 0;
+        for (var offset = prefix.Length; offset < length; offset += count)
+        {
+            count = RandomAccess.Read(handle, source.AsSpan(offset), offset);
+            if (count is 0)
+            {
+                throw new EndOfStreamException();
+            }
+        }
+
+        return MarkdownH1Scanner.FindFirst(source).ToArray();
+    }
+
+    /// <summary>Resolves a heading using an open Markdown file and its observed length.</summary>
+    /// <param name="file">Path of the Markdown file.</param>
+    /// <param name="handle">Open handle to the Markdown file.</param>
+    /// <param name="length">Size observed before reading the heading.</param>
+    /// <returns>The first heading text, or an empty array when there is no H1.</returns>
+    internal static byte[] ReadOpenLeafHeading(in FilePath file, SafeFileHandle handle, long length)
+    {
+        if (length > Array.MaxLength)
+        {
+            return MarkdownH1Scanner.FindFirst(File.ReadAllBytes(file)).ToArray();
+        }
+
+        Span<byte> buffer = stackalloc byte[HeadingPeekBytes];
+        var read = RandomAccess.Read(handle, length > 0 ? buffer[..(int)Math.Min(buffer.Length, length)] : buffer, 0);
+        ReadOnlySpan<byte> prefix = buffer[..read];
+        if (read == length)
+        {
+            return MarkdownH1Scanner.FindFirst(prefix).ToArray();
+        }
+
+        // A partial line can turn into a different heading; an unfinished front-matter
+        // block can hide every heading found in the prefix.
+        var completeLines = prefix[..(prefix.LastIndexOf((byte)'\n') + 1)];
+        if (!completeLines.StartsWith(YamlByteScanner.FrontmatterDelimiter)
+            || YamlByteScanner.TryFindFrontmatter(completeLines, out _, out _))
+        {
+            var heading = MarkdownH1Scanner.FindFirst(completeLines);
+            if (!heading.IsEmpty)
+            {
+                return heading.ToArray();
+            }
+        }
+
+        return length > 0
+            ? ReadFullHeading(handle, prefix, (int)length)
+            : MarkdownH1Scanner.FindFirst(File.ReadAllBytes(file)).ToArray();
     }
 
     /// <summary>
@@ -304,23 +368,17 @@ internal static class NavTreeBuilder
     /// <param name="options">Plugin options.</param>
     /// <param name="useDirectoryUrls">True when the rendered site uses directory-style URLs.</param>
     /// <param name="logger">Logger for prune diagnostics.</param>
-    /// <returns>The section node for <paramref name="directory"/>, or null when a <c>.pages</c> override hides the section.</returns>
-    private static NavNode? BuildSection(
+    /// <param name="pagesOverride">Author-supplied navigation overrides for the directory.</param>
+    /// <returns>The section node for <paramref name="directory"/>.</returns>
+    private static NavNode BuildSection(
         in DirectoryPath root,
         in DirectoryPath directory,
         Matcher? matcher,
         in NavOptions options,
         bool useDirectoryUrls,
-        ILogger logger)
+        ILogger logger,
+        in PagesFile pagesOverride)
     {
-        var pagesOverride = PagesFileReader.ReadOrEmpty(directory.File(PagesFileName));
-        if (pagesOverride.Hide && directory != root)
-        {
-            var hiddenRelative = NavPathHelper.ToForwardSlashRelative(root, directory);
-            NavLoggingHelper.LogNavPruned(logger, hiddenRelative.Value, ".pages hide:true");
-            return null;
-        }
-
         var files = Directory.GetFiles(directory, $"*{MarkdownExtension}", SearchOption.TopDirectoryOnly);
         var subdirectories = Directory.GetDirectories(directory);
 
@@ -483,12 +541,7 @@ internal static class NavTreeBuilder
                 var match = matcher.Match(relative);
                 if (!match.HasMatches)
                 {
-                    LogInvokerHelper.Invoke(
-                        logger,
-                        LogLevel.Debug,
-                        relative.Value,
-                        "glob excluded",
-                        NavLoggingHelper.LogNavPruned);
+                    NavLoggingHelper.LogNavPruned(logger, relative.Value, "glob excluded");
                     continue;
                 }
             }
@@ -496,12 +549,7 @@ internal static class NavTreeBuilder
             var flags = FrontmatterFlagReader.Read(file);
             if ((flags & PageFlags.NotInNav) != 0)
             {
-                LogInvokerHelper.Invoke(
-                    logger,
-                    LogLevel.Debug,
-                    relative.Value,
-                    "frontmatter not_in_nav",
-                    NavLoggingHelper.LogNavPruned);
+                NavLoggingHelper.LogNavPruned(logger, relative.Value, "frontmatter not_in_nav");
                 continue;
             }
 
@@ -554,11 +602,19 @@ internal static class NavTreeBuilder
             return title;
         }
 
-        var source = File.ReadAllBytes(file);
-        var heading = MarkdownH1Scanner.FindFirst(source);
-        return !heading.IsEmpty
-            ? [.. heading]
+        var heading = ReadLeafHeading(file);
+        return heading is [_, ..]
+            ? heading
             : Path.GetFileNameWithoutExtension(file.Value.AsSpan()).HumanizePathName();
+    }
+
+    /// <summary>Reads the first Markdown H1 without loading the body when the heading fits in the prefix.</summary>
+    /// <param name="file">Absolute Markdown file path.</param>
+    /// <returns>The heading text, or an empty array when there is no H1.</returns>
+    private static byte[] ReadLeafHeading(in FilePath file)
+    {
+        using var handle = File.OpenHandle(file);
+        return ReadOpenLeafHeading(file, handle, RandomAccess.GetLength(handle));
     }
 
     /// <summary>Reads the section's index page frontmatter <c>title:</c> field, returning null when missing or unreadable.</summary>
@@ -598,12 +654,16 @@ internal static class NavTreeBuilder
         var count = 0;
         for (var i = 0; i < subdirectories.Length; i++)
         {
-            var node = BuildSection(root, subdirectories[i], matcher, in options, useDirectoryUrls, logger);
-            if (node is null)
+            DirectoryPath directory = subdirectories[i];
+            var pagesOverride = PagesFileReader.ReadOrEmpty(directory.File(PagesFileName));
+            if (pagesOverride.Hide)
             {
+                var hiddenRelative = NavPathHelper.ToForwardSlashRelative(root, directory);
+                NavLoggingHelper.LogNavPruned(logger, hiddenRelative.Value, ".pages hide:true");
                 continue;
             }
 
+            var node = BuildSection(root, directory, matcher, in options, useDirectoryUrls, logger, pagesOverride);
             if (options.HideEmptySections && node.Children.Length == 0)
             {
                 NavLoggingHelper.LogNavPruned(logger, node.RelativePath.Value, "empty section");

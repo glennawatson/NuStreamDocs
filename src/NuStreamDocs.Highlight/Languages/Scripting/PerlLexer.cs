@@ -173,7 +173,7 @@ public static class PerlLexer
 
         // Optional ~ for indented heredoc (Perl 5.26+).
         var pos = DoubleAngleLength;
-        if (pos < slice.Length && slice[pos] is (byte)'~')
+        if (slice[pos] is (byte)'~')
         {
             pos++;
         }
@@ -224,7 +224,7 @@ public static class PerlLexer
         }
 
         var pos = firstBodyEnd;
-        if (!IsTwoArgQuoteOperator(slice[..prefixLen]))
+        if (slice[0] is not ((byte)'s' or (byte)'t' or (byte)'y'))
         {
             return pos + ConsumeModifierFlags(slice[pos..]);
         }
@@ -258,13 +258,8 @@ public static class PerlLexer
     /// <returns>Number of modifier-flag bytes consumed.</returns>
     private static int ConsumeModifierFlags(ReadOnlySpan<byte> slice)
     {
-        var pos = 0;
-        while (pos < slice.Length && TokenMatchers.AsciiIdentifierStart.Contains(slice[pos]))
-        {
-            pos++;
-        }
-
-        return pos;
+        var stop = slice.IndexOfAnyExcept(TokenMatchers.AsciiIdentifierStart);
+        return stop < 0 ? slice.Length : stop;
     }
 
     /// <summary>Matches a <c>0x...</c> hex literal with optional underscore digit separators.</summary>
@@ -277,20 +272,21 @@ public static class PerlLexer
     /// <summary>Consumes the recognized prefix of a quote-like operator (<c>q</c>, <c>qq</c>, <c>qw</c>, <c>qr</c>, <c>m</c>, <c>s</c>, <c>tr</c>, <c>y</c>).</summary>
     /// <param name="slice">Slice anchored at the cursor.</param>
     /// <returns>Prefix byte count, or zero on miss.</returns>
-    private static int ConsumeQuoteOperatorPrefix(ReadOnlySpan<byte> slice) => slice switch
+    private static int ConsumeQuoteOperatorPrefix(ReadOnlySpan<byte> slice)
     {
-        [(byte)'q', (byte)'q' or (byte)'w' or (byte)'r', ..] or [(byte)'t', (byte)'r', ..] => TwoBytePrefix,
-        [(byte)'q' or (byte)'m' or (byte)'s' or (byte)'y', ..] => OneBytePrefix,
-        _ => 0
-    };
+        if (slice is [])
+        {
+            return 0;
+        }
 
-    /// <summary>Returns true when the prefix is <c>s</c>, <c>tr</c>, or <c>y</c> — the operators that take two delimited bodies.</summary>
-    /// <param name="prefix">Prefix bytes.</param>
-    /// <returns>True for two-argument forms.</returns>
-    private static bool IsTwoArgQuoteOperator(ReadOnlySpan<byte> prefix) =>
-        prefix is [(byte)'s']
-            or [(byte)'t', (byte)'r']
-            or [(byte)'y'];
+        return slice[0] switch
+        {
+            (byte)'q' => slice.Length > 1 && slice[1] is (byte)'q' or (byte)'w' or (byte)'r' ? TwoBytePrefix : OneBytePrefix,
+            (byte)'t' => slice.StartsWith("tr"u8) ? TwoBytePrefix : 0,
+            (byte)'m' or (byte)'s' or (byte)'y' => OneBytePrefix,
+            _ => 0
+        };
+    }
 
     /// <summary>Returns the matching close byte for an opener — paired brackets get their pair, other bytes match themselves.</summary>
     /// <param name="open">Opener byte.</param>

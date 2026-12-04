@@ -2,6 +2,9 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Text;
+using System.Text.Json;
+
 namespace NuStreamDocs.Versions.Tests;
 
 /// <summary>Branch-coverage tests for VersionsManifest read/write/upsert paths.</summary>
@@ -23,6 +26,54 @@ public class VersionsManifestBranchTests
     {
         byte[] bytes = [.. "{\"x\":1}"u8];
         await Assert.That(VersionsManifest.ReadFromUtf8(bytes).Length).IsEqualTo(0);
+    }
+
+    /// <summary>Returns no versions when the array does not begin with a version entry.</summary>
+    /// <param name="json">An empty array or an array starting with a non-object.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("[]")]
+    [Arguments("[null, {\"version\":\"1.0\"}]")]
+    public async Task ReadFromUtf8_NoLeadingEntry_ReturnsEmpty(string json) =>
+        await Assert.That(VersionsManifest.ReadFromUtf8(Encoding.UTF8.GetBytes(json))).IsEmpty();
+
+    /// <summary>Rejects a truncated manifest instead of returning partially read entries.</summary>
+    /// <param name="json">Incomplete JSON.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("")]
+    [Arguments("[")]
+    [Arguments("[{\"version\":\"1.0\"")]
+    [Arguments("[{\"version\":\"1.0\"}")]
+    public async Task ReadFromUtf8_IncompleteJson_Throws(string json)
+    {
+        var bytes = Encoding.UTF8.GetBytes(json);
+        await Assert.That(() => VersionsManifest.ReadFromUtf8(bytes)).Throws<JsonException>();
+    }
+
+    /// <summary>Normalizes null version and title fields to empty strings.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ReadFromUtf8_NullFields_UsesEmptyStrings()
+    {
+        var entries = VersionsManifest.ReadFromUtf8("""[{"version":null,"title":null}]"""u8);
+
+        await Assert.That(entries).HasSingleItem();
+        await Assert.That(entries[0].Version).IsEmpty();
+        await Assert.That(entries[0].Title).IsEmpty();
+    }
+
+    /// <summary>Keeps reading the version entry after an empty nested alias list.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ReadFromUtf8_EmptyNestedAliasList_ContinuesReadingEntry()
+    {
+        var entries = VersionsManifest.ReadFromUtf8("""[{"aliases":[[]],"version":"1.0","title":"Stable"}]"""u8);
+
+        await Assert.That(entries).HasSingleItem();
+        await Assert.That(entries[0].Version).IsEqualTo("1.0");
+        await Assert.That(entries[0].Title).IsEqualTo("Stable");
+        await Assert.That(entries[0].Aliases).IsEmpty();
     }
 
     /// <summary>Write + Read round-trip preserves entries.</summary>

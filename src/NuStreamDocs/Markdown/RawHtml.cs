@@ -101,7 +101,7 @@ internal static class RawHtml
     private static int FindOpenTagEnd(ReadOnlySpan<byte> source, int start)
     {
         var p = start + 1;
-        if (p >= source.Length || !IsTagNameStart(source[p]))
+        if (!IsTagNameStart(source[p]))
         {
             return -1;
         }

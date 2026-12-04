@@ -14,6 +14,9 @@ public class TemplateTests
     /// <summary>Scalar key read from each navigation item.</summary>
     private const string TitleKey = "title";
 
+    /// <summary>Section key used by tests with populated and nested item lists.</summary>
+    private const string ItemsKey = "items";
+
     /// <summary>A literal-only template should round-trip its bytes verbatim.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -53,6 +56,16 @@ public class TemplateTests
         await Assert.That(html).IsEqualTo("[ok]");
     }
 
+    /// <summary>A missing or empty scalar skips the body of a normal section.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task FalsySectionSkipsBody()
+    {
+        var data = Build([("empty", string.Empty)], []);
+        var html = Render("a{{#missing}}hidden{{/missing}}b{{#empty}}hidden{{/empty}}c"u8, data);
+        await Assert.That(html).IsEqualTo("abc");
+    }
+
     /// <summary>An inverted section should render only when the key is falsy.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -61,6 +74,20 @@ public class TemplateTests
         var data = Build([("inner", "fallback")], []);
         var html = Render("{{^missing}}[{{inner}}]{{/missing}}"u8, data);
         await Assert.That(html).IsEqualTo("[fallback]");
+    }
+
+    /// <summary>Only empty scalars and empty lists render their inverted sections.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task InvertedSectionsDistinguishEmptyAndPopulatedValues()
+    {
+        var data = Build(
+            [("filled", "yes"), ("empty", string.Empty)],
+            [(ItemsKey, [TemplateData.Empty]), ("none", [])]);
+        var html = Render(
+            "{{^filled}}hidden{{/filled}}{{^empty}}one{{/empty}}{{^items}}hidden{{/items}}{{^none}}two{{/none}}"u8,
+            data);
+        await Assert.That(html).IsEqualTo("onetwo");
     }
 
     /// <summary>A section over an array of items should render the body once per item.</summary>
@@ -111,32 +138,112 @@ public class TemplateTests
         await Assert.That(html).IsEqualTo("ab");
     }
 
+    /// <summary>A partial renders empty when the caller has no partial registry.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task MissingPartialRegistryLeavesSurroundingText()
+    {
+        var html = Render("start{{> header}}end"u8, TemplateData.Empty);
+        await Assert.That(html).IsEqualTo("startend");
+    }
+
+    /// <summary>Padding around a tag is trimmed, including a tag with no name.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task PaddedTagNamesAreTrimmed()
+    {
+        var data = Build([("word", "visible")], []);
+        var html = Render("a{{ \t }}b{{ \tword\t }}c"u8, data);
+        await Assert.That(html).IsEqualTo("abvisiblec");
+    }
+
+    /// <summary>A dense template retains every substitution and its trailing literal.</summary>
+    /// <param name="repetitions">Number of adjacent literal and variable pairs.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(8)]
+    [Arguments(9)]
+    [Arguments(65)]
+    public async Task DenseTemplateKeepsAllInstructions(int repetitions)
+    {
+        var source = string.Concat(Enumerable.Repeat("x{{name}}", repetitions));
+        var template = Template.Compile(Encoding.UTF8.GetBytes($"{source}!"));
+        var data = Build([("name", "a")], []);
+        ArrayBufferWriter<byte> writer = new();
+        template.Render(data, writer);
+
+        await Assert.That(Encoding.UTF8.GetString(writer.WrittenSpan))
+            .IsEqualTo($"{string.Concat(Enumerable.Repeat("xa", repetitions))}!");
+    }
+
+    /// <summary>Deep scalar sections can be compiled and rendered without a fixed nesting limit.</summary>
+    /// <param name="depth">Number of nested sections.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(17)]
+    [Arguments(65)]
+    public async Task DeepScalarSectionsKeepMatchingOpenAndClose(int depth)
+    {
+        var opens = string.Concat(Enumerable.Repeat("{{#flag}}", depth));
+        var closes = string.Concat(Enumerable.Repeat("{{/flag}}", depth));
+        var data = Build([("flag", "yes")], []);
+        var html = Render(Encoding.UTF8.GetBytes($"{opens}body{closes} after"), data);
+
+        await Assert.That(html).IsEqualTo("body after");
+    }
+
+    /// <summary>Deep list scopes keep their parent iteration position after returning to the outer section.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DeepListSectionsKeepTheOuterIterationCursor()
+    {
+        const int Nesting = 17;
+        var opens = string.Concat(Enumerable.Repeat("{{#items}}", Nesting));
+        var closes = string.Concat(Enumerable.Repeat("{{/items}}", Nesting));
+        var first = Build([(TitleKey, "first")], []);
+        var second = Build([(TitleKey, "second")], []);
+        for (var depth = 1; depth < Nesting; depth++)
+        {
+            first = Build([], [(ItemsKey, [first])]);
+            second = Build([], [(ItemsKey, [second])]);
+        }
+
+        var data = Build([], [(ItemsKey, [first, second])]);
+        var html = Render(Encoding.UTF8.GetBytes($"{opens}[{{{{title}}}}]{closes}"), data);
+
+        await Assert.That(html).IsEqualTo("[first][second]");
+    }
+
     /// <summary>Comments should be skipped at compile time.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
     public async Task CommentsAreSkipped()
     {
-        var html = Render("a{{! ignore }}b"u8, TemplateData.Empty);
-        await Assert.That(html).IsEqualTo("ab");
+        var template = Template.Compile("a{{! ignore }}b"u8);
+        ArrayBufferWriter<byte> writer = new();
+        template.Render(TemplateData.Empty, writer);
+
+        const int LiteralInstructions = 2;
+        await Assert.That(template.InstructionCount).IsEqualTo(LiteralInstructions);
+        await Assert.That(Encoding.UTF8.GetString(writer.WrittenSpan)).IsEqualTo("ab");
     }
 
-    /// <summary>An unclosed tag should throw a <c>TemplateSyntaxException</c>.</summary>
+    /// <summary>Malformed tags and sections report the exact UTF-8 byte offset.</summary>
+    /// <param name="source">Malformed template text.</param>
+    /// <param name="byteOffset">Expected position of the failure.</param>
+    /// <param name="message">Expected error message.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task UnterminatedTagThrows()
+    [Arguments("hi {{name", 3, "Unterminated tag.")]
+    [Arguments("é{{", 2, "Unterminated tag.")]
+    [Arguments("é{{/x}}", 2, "Section close without matching open.")]
+    [Arguments("{{#x}}body", 10, "Unterminated section.")]
+    [Arguments("{{#a}}body{{/b}}", 10, "Mismatched section close.")]
+    public async Task MalformedSyntaxReportsByteOffset(string source, int byteOffset, string message)
     {
-        var ex = Assert.Throws<TemplateSyntaxException>(static () => Template.Compile("hi {{name"u8));
-        await Assert.That(ex).IsNotNull();
-    }
-
-    /// <summary>Mismatched section close should throw.</summary>
-    /// <returns>A task representing the asynchronous test.</returns>
-    [Test]
-    public async Task MismatchedSectionCloseThrows()
-    {
-        var ex = Assert.Throws<TemplateSyntaxException>(static () =>
-            Template.Compile("{{#a}}body{{/b}}"u8));
-        await Assert.That(ex).IsNotNull();
+        var ex = Assert.Throws<TemplateSyntaxException>(() => Template.Compile(Encoding.UTF8.GetBytes(source)));
+        await Assert.That(ex.ByteOffset).IsEqualTo(byteOffset);
+        await Assert.That(ex.Message).IsEqualTo(message);
     }
 
     /// <summary>Convenience: compile + render with a partial map + decode.</summary>

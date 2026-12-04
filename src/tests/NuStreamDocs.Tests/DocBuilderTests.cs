@@ -22,6 +22,20 @@ public class DocBuilderTests
     /// <summary>Marker appended by the second marker plugin.</summary>
     private const string SecondMarker = "<!--b-->";
 
+    /// <summary>Standalone rendering without a plugin still emits the page to the caller's writer.</summary>
+    /// <param name="cancellationToken">Cancellation for the render.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task RenderPageWithoutPlugins(CancellationToken cancellationToken)
+    {
+        var builder = new DocBuilder();
+        ArrayBufferWriter<byte> html = new();
+
+        await builder.RenderPageAsync(PagePath, new([.. "# Heading"u8]), html, cancellationToken);
+
+        await Assert.That(Encoding.UTF8.GetString(html.WrittenSpan)).IsEqualTo("<h1>Heading</h1>\n");
+    }
+
     /// <summary>UsePlugin&lt;T&gt; should construct via the parameterless ctor and fire the page hook.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

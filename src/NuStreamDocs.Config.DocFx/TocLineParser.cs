@@ -2,6 +2,8 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using NuStreamDocs.Common;
+
 namespace NuStreamDocs.Config.DocFx;
 
 /// <summary>Forward-cursor line scanner for the docfx toc.yml subset. Single-pass, allocation-free, byte-only.</summary>
@@ -100,15 +102,11 @@ internal ref struct TocLineParser
     /// <returns>Decoded line.</returns>
     private static TocLine Decode(ReadOnlySpan<byte> rawLine)
     {
-        var indent = 0;
-        while (indent < rawLine.Length && rawLine[indent] is (byte)' ')
-        {
-            indent++;
-        }
-
+        // The cursor skips whitespace-only lines before decoding.
+        var indent = rawLine.IndexOfAnyExcept((byte)' ');
         var body = rawLine[indent..];
         var isSequenceItem = false;
-        if (!body.IsEmpty && body[0] is (byte)'-' && (body.Length is 1 || body[1] is (byte)' '))
+        if (body[0] is (byte)'-' && (body.Length is 1 || body[1] is (byte)' '))
         {
             isSequenceItem = true;
             body = body.Length is 1 ? [] : body[SequenceMarkerLength..];
@@ -136,7 +134,7 @@ internal ref struct TocLineParser
 
         var keySpan = body[..colon].Trim((byte)' ');
         var valueSpan = colon + 1 < body.Length ? body[(colon + 1)..] : [];
-        valueSpan = TrimTrailingComment(valueSpan).Trim((byte)' ').Trim((byte)'\t').Trim((byte)'\r');
+        valueSpan = AsciiByteHelpers.TrimAsciiWhitespace(TrimTrailingComment(valueSpan));
         valueSpan = Dequote(valueSpan);
         value = valueSpan;
 
@@ -165,13 +163,80 @@ internal ref struct TocLineParser
         return TocKey.Unknown;
     }
 
-    /// <summary>Drops everything from a <c>#</c> to end-of-line (inline comment).</summary>
+    /// <summary>Removes a separated comment without stripping quoted text or URL fragments.</summary>
     /// <param name="span">Value bytes.</param>
     /// <returns>Comment-trimmed span.</returns>
     private static ReadOnlySpan<byte> TrimTrailingComment(ReadOnlySpan<byte> span)
     {
         var hash = span.IndexOf((byte)'#');
-        return hash < 0 ? span : span[..hash];
+        if (hash < 0)
+        {
+            return span;
+        }
+
+        var start = AsciiByteHelpers.SkipWhitespace(span, 0);
+        var quote = span[start];
+        return quote is (byte)'"' or (byte)'\'' ? TrimAfterQuotedValue(span, start, quote) : TrimAfterPlainValue(span, hash);
+    }
+
+    /// <summary>Removes the first whitespace-separated comment from a plain scalar.</summary>
+    /// <param name="span">Value bytes.</param>
+    /// <param name="hash">Offset of the first hash.</param>
+    /// <returns>Value without any trailing comment.</returns>
+    private static ReadOnlySpan<byte> TrimAfterPlainValue(ReadOnlySpan<byte> span, int hash)
+    {
+        for (var i = hash; i < span.Length; i++)
+        {
+            if (span[i] is (byte)'#' && (i is 0 || AsciiByteHelpers.IsAsciiWhitespace(span[i - 1])))
+            {
+                return span[..i];
+            }
+        }
+
+        return span;
+    }
+
+    /// <summary>Removes a comment after the closing delimiter of a quoted scalar.</summary>
+    /// <param name="span">Value bytes.</param>
+    /// <param name="start">Opening delimiter offset.</param>
+    /// <param name="quote">Opening delimiter byte.</param>
+    /// <returns>Value without any trailing comment.</returns>
+    private static ReadOnlySpan<byte> TrimAfterQuotedValue(ReadOnlySpan<byte> span, int start, byte quote)
+    {
+        for (var i = start + 1; i < span.Length; i++)
+        {
+            if (quote is (byte)'"' && span[i] is (byte)'\\')
+            {
+                i++;
+                continue;
+            }
+
+            if (span[i] != quote)
+            {
+                continue;
+            }
+
+            var end = i + 1;
+            if (quote is (byte)'\'' && end < span.Length && span[end] == quote)
+            {
+                i++;
+                continue;
+            }
+
+            return TrimSeparatedComment(span, end);
+        }
+
+        return span;
+    }
+
+    /// <summary>Removes a comment separated by whitespace from a completed scalar.</summary>
+    /// <param name="span">Value bytes.</param>
+    /// <param name="end">First byte after the quoted scalar.</param>
+    /// <returns>Value bytes without a trailing comment.</returns>
+    private static ReadOnlySpan<byte> TrimSeparatedComment(ReadOnlySpan<byte> span, int end)
+    {
+        var comment = AsciiByteHelpers.SkipWhitespace(span, end);
+        return comment > end && comment < span.Length && span[comment] is (byte)'#' ? span[..end] : span;
     }
 
     /// <summary>Drops a single matching pair of leading/trailing single- or double-quote bytes.</summary>

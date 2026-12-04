@@ -27,6 +27,17 @@ public class CspBuilderTests
         await Assert.That(csp).DoesNotContain("upgrade-insecure-requests");
     }
 
+    /// <summary>A missing report destination does not write an empty directive.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Build_NullReportUri_OmitsReportDirective()
+    {
+        var options = CspOptions.Default with { ReportUri = null! };
+        var policy = Encoding.UTF8.GetString(CspBuilder.Build([], [], options));
+
+        await Assert.That(policy).DoesNotContain("report-uri");
+    }
+
     /// <summary>The meta-element policy keeps every directive except the header-only ones.</summary>
     /// <returns>Async test.</returns>
     [Test]

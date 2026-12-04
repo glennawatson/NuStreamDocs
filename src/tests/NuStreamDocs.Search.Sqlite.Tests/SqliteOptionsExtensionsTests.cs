@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Text;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Search.Sqlite.Tests;
 
@@ -75,7 +76,45 @@ public class SqliteOptionsExtensionsTests
     {
         var seeded = SqliteOptions.Default.WithSearchableFrontmatterKeys("tags");
         var added = seeded.AddSearchableFrontmatterKeys("summary", "author");
-        await Assert.That(Array.ConvertAll(added.SearchableFrontmatterKeys, Encoding.UTF8.GetString).AsSpan().SequenceEqual(["tags", "summary", "author"])).IsTrue();
+        await Assert.That(Array.ConvertAll(added.SearchableFrontmatterKeys, Encoding.UTF8.GetString)
+            .AsSpan().SequenceEqual(["tags", "summary", "author"])).IsTrue();
+    }
+
+    /// <summary>Accepts UTF-8 key arrays and a single key, and preserves the options for empty additions.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task FrontmatterKeyByteOverloads()
+    {
+        byte[][] seed = [[.. "tags"u8]];
+        byte[][] more = [[.. "description"u8]];
+        ApiCompatString[] noText = [];
+        byte[][] noBytes = [];
+        var options = SqliteOptions.Default.WithSearchableFrontmatterKeys(seed);
+        var unchanged = options.AddSearchableFrontmatterKeys(noText).AddSearchableFrontmatterKeys(noBytes);
+        var expanded = unchanged.AddSearchableFrontmatterKeys(more).AddSearchableFrontmatterKeys("category"u8);
+
+        await Assert.That(unchanged).IsEqualTo(options);
+        await Assert.That(Array.ConvertAll(expanded.SearchableFrontmatterKeys, Encoding.UTF8.GetString)
+            .AsSpan().SequenceEqual(["tags", "description", "category"])).IsTrue();
+        await Assert.That(expanded.ClearSearchableFrontmatterKeys().SearchableFrontmatterKeys).IsEmpty();
+    }
+
+    /// <summary>Accepts UTF-8 prefix arrays and preserves the options for empty additions.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task ExcludePrefixByteOverloads()
+    {
+        byte[][] seed = [[.. "api/"u8]];
+        byte[][] more = [[.. "drafts/"u8]];
+        ApiCompatString[] noText = [];
+        byte[][] noBytes = [];
+        var options = SqliteOptions.Default.WithExcludePathPrefixes(seed);
+        var unchanged = options.AddExcludePathPrefixes(noText).AddExcludePathPrefixes(noBytes);
+        var expanded = unchanged.AddExcludePathPrefixes(more);
+
+        await Assert.That(unchanged).IsEqualTo(options);
+        await Assert.That(Array.ConvertAll(expanded.ExcludePathPrefixes, Encoding.UTF8.GetString)
+            .AsSpan().SequenceEqual(["api/", DraftPrefix])).IsTrue();
     }
 
     /// <summary><c>WithSectionPriorities(string)</c> encodes UTF-8.</summary>
@@ -85,5 +124,18 @@ public class SqliteOptionsExtensionsTests
     {
         var o = SqliteOptions.Default.WithSectionPriorities("guide/:80");
         await Assert.That(Encoding.UTF8.GetString(o.SectionPriorities)).IsEqualTo("guide/:80");
+    }
+
+    /// <summary>Both byte-based priority overloads retain the supplied rules.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task SectionPriorityByteOverloads()
+    {
+        var rules = "reference/:79"u8.ToArray();
+        var fromArray = SqliteOptions.Default.WithSectionPriorities(rules);
+        var fromSpan = SqliteOptions.Default.WithSectionPriorities(rules.AsSpan());
+
+        await Assert.That(ReferenceEquals(fromArray.SectionPriorities, rules)).IsTrue();
+        await Assert.That(fromSpan.SectionPriorities.AsSpan().SequenceEqual(rules)).IsTrue();
     }
 }

@@ -68,6 +68,11 @@ public static class PageStylesheetPruner
     {
         start = 0;
         end = 0;
+        if (stylesheetPath.IsEmpty)
+        {
+            return false;
+        }
+
         var searchFrom = 0;
         while (searchFrom < head.Length)
         {
@@ -98,22 +103,90 @@ public static class PageStylesheetPruner
     {
         start = head[..pathEnd].LastIndexOf((byte)'<');
         end = 0;
-        var close = head[pathEnd..].IndexOf((byte)'>');
         if (pathEnd >= head.Length
             || head[pathEnd] is not ((byte)'"' or (byte)'\'')
             || start < 0
-            || close < 0
             || !AsciiByteHelpers.StartsWithIgnoreAsciiCase(head, start, LinkOpen))
         {
             return false;
         }
 
-        end = pathEnd + close + 1;
+        var tagEnd = FindMatchingLinkEnd(head[start..], pathEnd - start);
+        if (tagEnd < 0)
+        {
+            return false;
+        }
+
+        end = start + tagEnd;
         if (end < head.Length && head[end] is (byte)'\n')
         {
             end++;
         }
 
         return true;
+    }
+
+    /// <summary>Finds the end of a link when the matched path ends its quoted href value.</summary>
+    /// <param name="tag">Head bytes from the candidate link opener.</param>
+    /// <param name="pathEnd">Offset of the matching path's adjacent quote.</param>
+    /// <returns>The offset after the tag, or -1 if the path is not the link's href.</returns>
+    private static int FindMatchingLinkEnd(ReadOnlySpan<byte> tag, int pathEnd)
+    {
+        var cursor = LinkOpen.Length;
+        if (!AsciiByteHelpers.IsAsciiWhitespace(tag[cursor]))
+        {
+            return -1;
+        }
+
+        var matches = false;
+        while (cursor < tag.Length)
+        {
+            var next = tag[cursor..].IndexOfAny((byte)'>', (byte)'"', (byte)'\'');
+            if (next < 0)
+            {
+                return -1;
+            }
+
+            var start = cursor + next;
+            var delimiter = tag[start];
+            if (delimiter is (byte)'>')
+            {
+                return matches ? start + 1 : -1;
+            }
+
+            var close = tag[(start + 1)..].IndexOf(delimiter);
+            if (close < 0)
+            {
+                return -1;
+            }
+
+            var closingQuote = start + close + 1;
+            if (closingQuote == pathEnd)
+            {
+                matches = IsHrefAssignment(tag[..start]);
+            }
+
+            cursor = closingQuote + 1;
+        }
+
+        return -1;
+    }
+
+    /// <summary>Checks whether the bytes before a quoted value end in an href assignment.</summary>
+    /// <param name="tagPrefix">Tag bytes before the opening quote.</param>
+    /// <returns>True when the assignment names the href attribute.</returns>
+    private static bool IsHrefAssignment(ReadOnlySpan<byte> tagPrefix)
+    {
+        var assignment = AsciiByteHelpers.TrimAsciiWhitespace(tagPrefix);
+        if (assignment[^1] is not (byte)'=')
+        {
+            return false;
+        }
+
+        var name = AsciiByteHelpers.TrimAsciiWhitespace(assignment[..^1]);
+        var nameStart = name.Length - "href"u8.Length;
+        return nameStart > LinkOpen.Length
+            && AsciiByteHelpers.IsAsciiWhitespace(name[nameStart - 1])
+            && AsciiByteHelpers.EqualsIgnoreAsciiCase(name[nameStart..], "href"u8);
     }
 }

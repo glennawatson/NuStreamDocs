@@ -31,4 +31,19 @@ internal static class EmbeddedAsset
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static byte[] ToResourceName(in FilePath relativePath) =>
         EmbeddedAssetLoader.ToResourceName(ResourcePrefix, relativePath);
+
+    /// <summary>Reads an optional embedded theme asset.</summary>
+    /// <param name="relativePath">Forward-slashed path under <c>Templates/</c>.</param>
+    /// <returns>The asset bytes, or null if the theme does not ship the asset.</returns>
+    internal static byte[]? TryReadBytes(in FilePath relativePath)
+    {
+        try
+        {
+            return ReadBytes(relativePath);
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+    }
 }

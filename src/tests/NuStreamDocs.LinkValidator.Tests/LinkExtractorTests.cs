@@ -49,6 +49,17 @@ public class LinkExtractorTests
         await Assert.That(SliceEquals(html, ranges[1], "detail"u8)).IsTrue();
     }
 
+    /// <summary>A complete opening tag at the end of truncated HTML still supplies its heading ID.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task ExtractsHeadingIdFromTheFinalOpeningTag()
+    {
+        byte[] html = [.. "<h1>Intro</h1><h2 id=\"final\">"u8];
+        var ranges = LinkExtractor.ExtractHeadingIdRanges(html);
+        await Assert.That(ranges.Length).IsEqualTo(1);
+        await Assert.That(SliceEquals(html, ranges[0], "final"u8)).IsTrue();
+    }
+
     /// <summary>Empty input returns no ranges.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

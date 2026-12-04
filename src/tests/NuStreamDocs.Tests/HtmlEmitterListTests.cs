@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Text;
+using NuStreamDocs.Html;
 
 namespace NuStreamDocs.Tests;
 
@@ -292,6 +293,37 @@ public class HtmlEmitterListTests
         var html = Render("*\n* b"u8);
         await Assert.That(html).IsEqualTo("<ul>\n<li></li>\n<li>b</li>\n</ul>\n");
     }
+
+    /// <summary>Checks which blank lines belong inside list children and which separate siblings or child blocks.</summary>
+    /// <param name="markdown">Markdown list input.</param>
+    /// <param name="expected">The resulting HTML.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("- > quote\n  > more\n\n  after\n", "<ul>\n<li>\n<blockquote>\n<p>quote\nmore</p>\n</blockquote>\n<p>after</p>\n</li>\n</ul>\n")]
+    [Arguments("- <div>\n  raw\n  </div>\n\n  after\n", "<ul>\n<li>\n<div>\nraw\n</div>\n<p>after</p>\n</li>\n</ul>\n")]
+    [Arguments("- # Heading\n\n  after\n", "<ul>\n<li>\n<h1>Heading</h1>\n<p>after</p>\n</li>\n</ul>\n")]
+    [Arguments("-\n      first\n\n      second\n\n  after\n", "<ul>\n<li>\n<pre><code>first\n\nsecond\n</code></pre>\n<p>after</p>\n</li>\n</ul>\n")]
+    [Arguments("-\n      first\n\n      second\n", "<ul>\n<li>\n<pre><code>first\n\nsecond\n</code></pre>\n</li>\n</ul>\n")]
+    [Arguments("- ```\n  body\n\n  more\n", "<ul>\n<li>\n<pre><code>body\n\nmore\n</code></pre>\n</li>\n</ul>\n")]
+    [Arguments("- first\n  continuation\n\n1. second\n", "<ul>\n<li>first\ncontinuation</li>\n</ul>\n<ol>\n<li>second</li>\n</ol>\n")]
+    [Arguments("987654321. first\n987654322. second\n", "<ol start=\"987654321\">\n<li>first</li>\n<li>second</li>\n</ol>\n")]
+    public async Task ListChildBoundariesProduceCorrectContainers(string markdown, string expected) =>
+        await Assert.That(Render(Encoding.UTF8.GetBytes(markdown))).IsEqualTo(expected);
+
+    /// <summary>Only a complete marker is stripped from the line.</summary>
+    /// <param name="line">Candidate source line.</param>
+    /// <param name="expected">The text after any marker and indentation.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("", "")]
+    [Arguments(" \t ", "")]
+    [Arguments("123", "123")]
+    [Arguments("  123word", "123word")]
+    [Arguments(" intro ", "intro ")]
+    [Arguments("  9) First\r\n", "First")]
+    [Arguments("\t+ Last\n", "Last")]
+    public async Task StripListMarker_IncompleteMarker_RetainsContent(string line, string expected) =>
+        await Assert.That(Encoding.UTF8.GetString(HtmlEmitter.StripListMarker(Encoding.UTF8.GetBytes(line)))).IsEqualTo(expected);
 
     /// <summary>Renders <paramref name="markdown"/> to an HTML string.</summary>
     /// <param name="markdown">UTF-8 markdown.</param>

@@ -25,14 +25,15 @@ internal sealed class NavNode
         NavNode[] children,
         in FilePath indexPath,
         bool useDirectoryUrls)
+        : this(
+            title,
+            relativePath,
+            isSection,
+            children,
+            indexPath,
+            ServedUrlBytes.FromPath(relativePath, useDirectoryUrls),
+            ServedUrlBytes.FromPath(indexPath, useDirectoryUrls))
     {
-        Title = title;
-        RelativePath = relativePath;
-        IsSection = isSection;
-        Children = children;
-        IndexPath = indexPath;
-        RelativeUrlBytes = ServedUrlBytes.FromPath(relativePath, useDirectoryUrls);
-        IndexUrlBytes = ServedUrlBytes.FromPath(indexPath, useDirectoryUrls);
     }
 
     /// <summary>Initializes a new instance of the <see cref="NavNode"/> class.</summary>
@@ -112,6 +113,32 @@ internal sealed class NavNode
     {
     }
 
+    /// <summary>Initializes a new instance of the <see cref="NavNode"/> class with resolved links.</summary>
+    /// <param name="title">Display title bytes.</param>
+    /// <param name="relativePath">Source path or external URL.</param>
+    /// <param name="isSection">True for section nodes.</param>
+    /// <param name="children">Child nodes in navigation order.</param>
+    /// <param name="indexPath">Landing page path for an indexed section.</param>
+    /// <param name="relativeUrlBytes">Resolved URL bytes.</param>
+    /// <param name="indexUrlBytes">Resolved landing page URL bytes.</param>
+    private NavNode(
+        byte[] title,
+        in FilePath relativePath,
+        bool isSection,
+        NavNode[] children,
+        in FilePath indexPath,
+        byte[] relativeUrlBytes,
+        byte[] indexUrlBytes)
+    {
+        Title = title;
+        RelativePath = relativePath;
+        IsSection = isSection;
+        Children = children;
+        IndexPath = indexPath;
+        RelativeUrlBytes = relativeUrlBytes;
+        IndexUrlBytes = indexUrlBytes;
+    }
+
     /// <summary>Gets the UTF-8 display title bytes.</summary>
     public byte[] Title { get; }
 
@@ -130,7 +157,7 @@ internal sealed class NavNode
     /// <summary>Gets the parent section in the nav tree; null for the root and synthetic leaves built outside the tree.</summary>
     public NavNode? Parent { get; private set; }
 
-    /// <summary>Gets the UTF-8 page URL bytes derived from <see cref="RelativePath"/> (with the <c>.md</c> suffix swapped for <c>.html</c>).</summary>
+    /// <summary>Gets the UTF-8 served URL for a local page or the unchanged URL for an external link.</summary>
     public byte[] RelativeUrlBytes { get; }
 
     /// <summary>Gets the UTF-8 page URL bytes derived from <see cref="IndexPath"/>; empty when this node has no promoted index page.</summary>
@@ -138,6 +165,14 @@ internal sealed class NavNode
 
     /// <summary>Gets the explicit display order from front-matter <c>Order:</c>; <see cref="int.MaxValue"/> means "no explicit order" (fall back to alpha sort).</summary>
     public int Order { get; init; } = int.MaxValue;
+
+    /// <summary>Creates a leaf pointing to an external web URL.</summary>
+    /// <param name="title">Display title bytes.</param>
+    /// <param name="path">External URL as it appears in the navigation source.</param>
+    /// <param name="url">UTF-8 external URL bytes.</param>
+    /// <returns>The external navigation leaf.</returns>
+    internal static NavNode CreateExternalLeaf(byte[] title, in FilePath path, ReadOnlySpan<byte> url) =>
+        new(title, path, false, [], default, url.ToArray(), []);
 
     /// <summary>Attaches <see cref="Parent"/> links for this node's subtree after construction.</summary>
     internal void AttachParents()

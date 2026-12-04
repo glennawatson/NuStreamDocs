@@ -53,46 +53,6 @@ internal static class SocialMetadataExtractor
         return new(resolvedTitle, resolvedDescription, image, slug);
     }
 
-    /// <summary>Strips inline emphasis/code punctuation and truncates at a clean UTF-8 boundary.</summary>
-    /// <param name="raw">Raw description bytes.</param>
-    /// <returns>Cleaned UTF-8 description array.</returns>
-    internal static byte[] TruncateDescription(ReadOnlySpan<byte> raw)
-    {
-        if (raw.IsEmpty)
-        {
-            return [];
-        }
-
-        var buffer = new byte[raw.Length];
-        var written = 0;
-        for (var i = 0; i < raw.Length; i++)
-        {
-            var current = raw[i];
-            if (current is (byte)'`' or (byte)'*')
-            {
-                continue;
-            }
-
-            buffer[written] = current;
-            written++;
-        }
-
-        var cleaned = buffer.AsSpan(0, written).Trim(" \t"u8);
-        if (cleaned.Length <= MaxDescriptionBytes)
-        {
-            return cleaned.ToArray();
-        }
-
-        var limit = MaxDescriptionBytes;
-        while (limit > 0 && (cleaned[limit] & Utf8ContinuationMask) == Utf8ContinuationBits)
-        {
-            limit--;
-        }
-
-        var truncated = cleaned[..limit].TrimEnd(" \t"u8);
-        return [.. truncated, .. "..."u8];
-    }
-
     /// <summary>Builds a deterministic lowercase ASCII slug from <paramref name="relativePath"/>.</summary>
     /// <param name="relativePath">Page path relative to input root.</param>
     /// <returns>Non-empty ASCII slug suitable for an SVG filename.</returns>
@@ -118,6 +78,85 @@ internal static class SocialMetadataExtractor
         }
 
         return length == 0 ? "index" : new string(chars, 0, length);
+    }
+
+    /// <summary>Strips inline emphasis/code punctuation and truncates at a clean UTF-8 boundary.</summary>
+    /// <param name="raw">Raw description bytes.</param>
+    /// <returns>Cleaned UTF-8 description array.</returns>
+    internal static byte[] TruncateDescription(ReadOnlySpan<byte> raw)
+    {
+        if (raw.IndexOfAny((byte)'`', (byte)'*') < 0)
+        {
+            return CopyDescription(raw.Trim(" \t"u8));
+        }
+
+        // Keep one byte past the budget to identify a split UTF-8 sequence.
+        Span<byte> buffer = stackalloc byte[MaxDescriptionBytes + 1];
+        var length = CleanDescription(raw, buffer);
+        return CopyDescription(buffer[..length]);
+    }
+
+    /// <summary>Collects a visible description prefix after removing Markdown punctuation.</summary>
+    /// <param name="raw">Description text.</param>
+    /// <param name="buffer">Space for the byte budget and one continuation byte.</param>
+    /// <returns>Count of significant prefix bytes in the buffer.</returns>
+    private static int CleanDescription(ReadOnlySpan<byte> raw, Span<byte> buffer)
+    {
+        var seen = 0;
+        var lastVisible = 0;
+        for (var i = 0; i < raw.Length; i++)
+        {
+            var current = raw[i];
+            if (current is (byte)'`' or (byte)'*')
+            {
+                continue;
+            }
+
+            if (current is (byte)' ' or (byte)'\t')
+            {
+                if (seen == 0)
+                {
+                    continue;
+                }
+            }
+            else
+            {
+                lastVisible = seen + 1;
+            }
+
+            if (seen < buffer.Length)
+            {
+                buffer[seen] = current;
+            }
+
+            seen++;
+            if (lastVisible >= buffer.Length)
+            {
+                return buffer.Length;
+            }
+        }
+
+        return lastVisible;
+    }
+
+    /// <summary>Copies the visible description or its UTF-8-safe shortened form.</summary>
+    /// <param name="cleaned">Trimmed visible description or a prefix that exceeds the byte budget.</param>
+    /// <returns>Owned description bytes.</returns>
+    private static byte[] CopyDescription(ReadOnlySpan<byte> cleaned)
+    {
+        if (cleaned.Length <= MaxDescriptionBytes)
+        {
+            return cleaned.ToArray();
+        }
+
+        var limit = MaxDescriptionBytes;
+        while (limit > 0 && (cleaned[limit] & Utf8ContinuationMask) == Utf8ContinuationBits)
+        {
+            limit--;
+        }
+
+        var truncated = cleaned[..limit].TrimEnd(" \t"u8);
+        return [.. truncated, .. "..."u8];
     }
 
     /// <summary>Appends a normalized slug character or collapsed hyphen separator into <paramref name="chars"/>.</summary>
@@ -154,11 +193,11 @@ internal static class SocialMetadataExtractor
     private static ReadOnlySpan<byte> ParseFrontMatter(
         ReadOnlySpan<byte> source,
         out byte[] title,
-        out byte[] description,
+        out ReadOnlySpan<byte> description,
         out byte[] image)
     {
         title = [];
-        description = [];
+        description = default;
         image = [];
 
         if (!TrySliceFrontMatter(source, out var frontMatter, out var body))
@@ -221,7 +260,7 @@ internal static class SocialMetadataExtractor
     private static void ApplyFrontMatterLine(
         ReadOnlySpan<byte> line,
         ref byte[] title,
-        ref byte[] description,
+        ref ReadOnlySpan<byte> description,
         ref byte[] image)
     {
         if (!TrySplitYamlKeyValue(line, out var key, out var value))
@@ -235,7 +274,7 @@ internal static class SocialMetadataExtractor
         }
         else if (key.SequenceEqual("description"u8))
         {
-            description = value.ToArray();
+            description = value;
         }
         else if (key.SequenceEqual("social_image"u8) || (key.SequenceEqual("image"u8) && image.Length == 0))
         {
@@ -288,11 +327,11 @@ internal static class SocialMetadataExtractor
     private static void ScanMarkdownBody(
         ReadOnlySpan<byte> markdownBody,
         ref byte[] headingTitle,
-        ref byte[] summaryText)
+        ref ReadOnlySpan<byte> summaryText)
     {
         var remaining = markdownBody;
         var inFence = false;
-        while (!remaining.IsEmpty && (headingTitle.Length == 0 || summaryText.Length == 0))
+        while (!remaining.IsEmpty && (headingTitle.Length == 0 || summaryText.IsEmpty))
         {
             var trimmed = ReadLine(ref remaining).Trim(" \t"u8);
             if (trimmed.IsEmpty)
@@ -320,7 +359,7 @@ internal static class SocialMetadataExtractor
     private static void ConsumeBodyLine(
         ReadOnlySpan<byte> trimmed,
         ref byte[] headingTitle,
-        ref byte[] summaryText)
+        ref ReadOnlySpan<byte> summaryText)
     {
         if (trimmed[0] == (byte)'#')
         {
@@ -332,9 +371,9 @@ internal static class SocialMetadataExtractor
             return;
         }
 
-        if (summaryText.Length == 0 && IsProseLine(trimmed))
+        if (summaryText.IsEmpty && IsProseLine(trimmed))
         {
-            summaryText = trimmed.ToArray();
+            summaryText = trimmed;
         }
     }
 
@@ -378,7 +417,7 @@ internal static class SocialMetadataExtractor
     /// <summary>Reads one line from <paramref name="remaining"/>, stripping <c>\r</c> and <c>\n</c>.</summary>
     /// <param name="remaining">Remaining span, advanced past the newline.</param>
     /// <returns>Single line without line terminators.</returns>
-    private static ReadOnlySpan<byte> ReadLine(ref ReadOnlySpan<byte> remaining)
+    private static ReadOnlySpan<byte> ReadLine(scoped ref ReadOnlySpan<byte> remaining)
     {
         var newline = remaining.IndexOf((byte)'\n');
         ReadOnlySpan<byte> line;

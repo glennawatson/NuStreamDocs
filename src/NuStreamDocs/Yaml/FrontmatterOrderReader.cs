@@ -13,9 +13,6 @@ namespace NuStreamDocs.Yaml;
 /// </summary>
 public static class FrontmatterOrderReader
 {
-    /// <summary>Maximum bytes read from the head of each file.</summary>
-    private const int FrontmatterPeekBytes = 1024;
-
     /// <summary>Tries to read the <c>Order:</c> integer from the front-matter of <paramref name="absolutePath"/>.</summary>
     /// <param name="absolutePath">Absolute path to a markdown page.</param>
     /// <param name="order">The parsed integer on success.</param>
@@ -28,40 +25,14 @@ public static class FrontmatterOrderReader
             return false;
         }
 
-        try
+        Span<byte> buffer = stackalloc byte[YamlByteScanner.FrontmatterPeekBytes];
+        var prefix = buffer[..YamlByteScanner.ReadFrontmatterHead(absolutePath, buffer)];
+        var scalar = FrontmatterValueExtractor.GetScalar(prefix, "Order"u8);
+        if (scalar.IsEmpty)
         {
-            using var handle = File.OpenHandle(absolutePath);
-            var size = (int)Math.Min(FrontmatterPeekBytes, RandomAccess.GetLength(handle));
-            if (size <= 0)
-            {
-                return false;
-            }
+            scalar = FrontmatterValueExtractor.GetScalar(prefix, "order"u8);
+        }
 
-            Span<byte> buffer = stackalloc byte[FrontmatterPeekBytes];
-            var read = RandomAccess.Read(handle, buffer[..size], 0);
-            var scalar = FrontmatterValueExtractor.GetScalar(buffer[..read], "Order"u8);
-            if (scalar.IsEmpty)
-            {
-                scalar = FrontmatterValueExtractor.GetScalar(buffer[..read], "order"u8);
-            }
-
-            return !scalar.IsEmpty && Utf8IntParser.TryParseInt(scalar, out order);
-        }
-        catch (FileNotFoundException)
-        {
-            return false;
-        }
-        catch (DirectoryNotFoundException)
-        {
-            return false;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
-        }
-        catch (IOException)
-        {
-            return false;
-        }
+        return !scalar.IsEmpty && Utf8IntParser.TryParseInt(scalar, out order);
     }
 }

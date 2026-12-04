@@ -67,17 +67,19 @@ internal static class GlossaryHtmlRewriter
                 cursor += openTagOffset;
             }
 
-            var closeTagOffset = html[cursor..].IndexOf((byte)'>');
+            var tagTail = cursor + 1;
+            var closeTagOffset = Utf8HtmlScanner.FindTagEnd(html[tagTail..]);
             if (closeTagOffset < 0)
             {
                 output.Write(html[cursor..]);
                 break;
             }
 
-            var tagSpan = html.Slice(cursor, closeTagOffset + 1);
+            var next = tagTail + closeTagOffset + 1;
+            var tagSpan = html[cursor..next];
             UpdateSkipDepth(tagSpan, ref skipDepth);
             output.Write(tagSpan);
-            cursor += closeTagOffset + 1;
+            cursor = next;
         }
     }
 

@@ -94,10 +94,7 @@ public class LanguageDetectorBenchmarks
     /// <summary>Pre-built page HTML containing no code blocks at all (the no-op short-circuit case).</summary>
     private byte[] _pageNoCode = [];
 
-    /// <summary>Built-in lexer registry — the same set <see cref="HighlightOptions.Default"/> ships with.</summary>
-    private LexerRegistry _registry = null!;
-
-    /// <summary>Empty allow-list — equivalent to "consider every registered language".</summary>
+    /// <summary>Empty allow-list that considers every built-in detection profile.</summary>
     private byte[][] _allowAll = [];
 
     /// <summary>Two-language allow-list — only csharp and powershell are scored.</summary>
@@ -164,7 +161,6 @@ public class LanguageDetectorBenchmarks
             DetectionLanguages = [[.. CSharpLanguage], [.. "powershell"u8]]
         });
 
-        _registry = LexerRegistry.Build();
         _allowAll = [];
         _allowScoped = [[.. CSharpLanguage], [.. "powershell"u8]];
     }
@@ -209,98 +205,98 @@ public class LanguageDetectorBenchmarks
     [MethodImpl(MethodImplOptions.NoInlining)]
     [Benchmark]
     public bool Detect_CSharp_AllProfiles() =>
-        LanguageDetector.TryDetect(_bodyCSharp, _registry, _allowAll, out _);
+        LanguageDetector.TryDetect(_bodyCSharp, _allowAll, out _);
 
     /// <summary>Detector cost on a strong-signal C# body, allow-list scoped to csharp + powershell.</summary>
     /// <returns>True (high confidence).</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     [Benchmark]
     public bool Detect_CSharp_AllowListScoped() =>
-        LanguageDetector.TryDetect(_bodyCSharp, _registry, _allowScoped, out _);
+        LanguageDetector.TryDetect(_bodyCSharp, _allowScoped, out _);
 
     /// <summary>Detector cost on a strong-signal PowerShell body, all profiles in scope.</summary>
     /// <returns>True (high confidence).</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     [Benchmark]
     public bool Detect_PowerShell_AllProfiles() =>
-        LanguageDetector.TryDetect(_bodyPowerShell, _registry, _allowAll, out _);
+        LanguageDetector.TryDetect(_bodyPowerShell, _allowAll, out _);
 
     /// <summary>Detector cost on an XML body, all profiles in scope.</summary>
     /// <returns>True (high confidence).</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     [Benchmark]
     public bool Detect_Xml_AllProfiles() =>
-        LanguageDetector.TryDetect(_bodyXml, _registry, _allowAll, out _);
+        LanguageDetector.TryDetect(_bodyXml, _allowAll, out _);
 
     /// <summary>Detector cost on an HTML body, all profiles in scope.</summary>
     /// <returns>True (high confidence).</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     [Benchmark]
     public bool Detect_Html_AllProfiles() =>
-        LanguageDetector.TryDetect(_bodyHtml, _registry, _allowAll, out _);
+        LanguageDetector.TryDetect(_bodyHtml, _allowAll, out _);
 
     /// <summary>Detector cost on a JSON body, all profiles in scope.</summary>
     /// <returns>True (high confidence).</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     [Benchmark]
     public bool Detect_Json_AllProfiles() =>
-        LanguageDetector.TryDetect(_bodyJson, _registry, _allowAll, out _);
+        LanguageDetector.TryDetect(_bodyJson, _allowAll, out _);
 
     /// <summary>Detector cost on a TypeScript body, all profiles in scope.</summary>
     /// <returns>True (high confidence).</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     [Benchmark]
     public bool Detect_TypeScript_AllProfiles() =>
-        LanguageDetector.TryDetect(_bodyTypeScript, _registry, _allowAll, out _);
+        LanguageDetector.TryDetect(_bodyTypeScript, _allowAll, out _);
 
     /// <summary>Detector cost on a JavaScript body, all profiles in scope.</summary>
     /// <returns>True (high confidence).</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     [Benchmark]
     public bool Detect_JavaScript_AllProfiles() =>
-        LanguageDetector.TryDetect(_bodyJavaScript, _registry, _allowAll, out _);
+        LanguageDetector.TryDetect(_bodyJavaScript, _allowAll, out _);
 
     /// <summary>Detector cost on a Python body, all profiles in scope.</summary>
     /// <returns>True (high confidence).</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     [Benchmark]
     public bool Detect_Python_AllProfiles() =>
-        LanguageDetector.TryDetect(_bodyPython, _registry, _allowAll, out _);
+        LanguageDetector.TryDetect(_bodyPython, _allowAll, out _);
 
     /// <summary>Detector cost on a Bash body, all profiles in scope.</summary>
     /// <returns>True (high confidence).</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     [Benchmark]
     public bool Detect_Bash_AllProfiles() =>
-        LanguageDetector.TryDetect(_bodyBash, _registry, _allowAll, out _);
+        LanguageDetector.TryDetect(_bodyBash, _allowAll, out _);
 
     /// <summary>Detector cost on a YAML body, all profiles in scope.</summary>
     /// <returns>True (high confidence).</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     [Benchmark]
     public bool Detect_Yaml_AllProfiles() =>
-        LanguageDetector.TryDetect(_bodyYaml, _registry, _allowAll, out _);
+        LanguageDetector.TryDetect(_bodyYaml, _allowAll, out _);
 
     /// <summary>Detector cost on an F# body, all profiles in scope.</summary>
     /// <returns>True (high confidence).</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     [Benchmark]
     public bool Detect_FSharp_AllProfiles() =>
-        LanguageDetector.TryDetect(_bodyFSharp, _registry, _allowAll, out _);
+        LanguageDetector.TryDetect(_bodyFSharp, _allowAll, out _);
 
     /// <summary>Detector cost on a Diff body, all profiles in scope.</summary>
     /// <returns>True (high confidence).</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     [Benchmark]
     public bool Detect_Diff_AllProfiles() =>
-        LanguageDetector.TryDetect(_bodyDiff, _registry, _allowAll, out _);
+        LanguageDetector.TryDetect(_bodyDiff, _allowAll, out _);
 
     /// <summary>Detector cost on an ambiguous prose body — no confident winner.</summary>
     /// <returns>False (below confidence threshold).</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     [Benchmark]
     public bool Detect_Ambiguous_AllProfiles() =>
-        LanguageDetector.TryDetect(_bodyAmbiguous, _registry, _allowAll, out _);
+        LanguageDetector.TryDetect(_bodyAmbiguous, _allowAll, out _);
 
     /// <summary>End-to-end PostRender on a page with no code blocks — auto-detect off (NeedsRewrite short-circuits before allocation).</summary>
     /// <returns>Bytes written.</returns>

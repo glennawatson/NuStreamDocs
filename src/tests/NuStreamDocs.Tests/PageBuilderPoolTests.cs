@@ -14,7 +14,7 @@ public class PageBuilderPoolTests
     private const int LargeCapacity = 1024;
 
     /// <summary>Rental Count used by the test cases.</summary>
-    private const int RentalCount = 10;
+    private const int RentalCount = 96;
 
     /// <summary>Initial Capacity used by the test cases.</summary>
     private const int InitialCapacity = 512;
@@ -42,9 +42,10 @@ public class PageBuilderPoolTests
         await Assert.That(rental.Writer).IsNotNull();
     }
 
-    /// <summary>Renting more writers than the per-thread slot count still works (shared queue path).</summary>
+    /// <summary>Returning more writers than the pool can hold still leaves a clean writer available.</summary>
     /// <returns>Async test.</returns>
     [Test]
+    [NotInParallel]
     public async Task ManyConcurrentRentalsPushToSharedQueue()
     {
         List<PageBuilderRental> rentals = [];
@@ -64,6 +65,9 @@ public class PageBuilderPoolTests
                 rental.Dispose();
             }
         }
+
+        using var next = PageBuilderPool.Rent(InitialCapacity);
+        await Assert.That(next.Writer.WrittenCount).IsEqualTo(0);
     }
 
     /// <summary>Rentals served from the cache start with a zero WrittenCount even after the previous user wrote bytes.</summary>

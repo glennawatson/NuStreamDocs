@@ -2,7 +2,6 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Buffers;
 using System.Text.Json;
 using NuStreamDocs.Common;
 
@@ -11,6 +10,9 @@ namespace NuStreamDocs.Config.MkDocs;
 /// <summary>Shared source-to-JSON-to-<see cref="MkDocsConfig"/> pipeline used by every <see cref="IConfigReader"/>; the caller supplies the format-specific converter.</summary>
 public static class ConfigReaderJsonPipeline
 {
+    /// <summary>Initial JSON buffer capacity for a small site configuration.</summary>
+    private const int JsonBufferCapacity = 256;
+
     /// <summary>Synchronous span converter callback (e.g. <c>YamlToJson.Convert</c>).</summary>
     /// <param name="source">UTF-8 source bytes.</param>
     /// <param name="json">Target JSON writer.</param>
@@ -30,7 +32,8 @@ public static class ConfigReaderJsonPipeline
     public static MkDocsConfig Read(ReadOnlySpan<byte> utf8Source, SpanConverter convert)
     {
         var stripped = Utf8Bom.Strip(utf8Source);
-        ArrayBufferWriter<byte> jsonBuffer = new();
+        using var rental = PageBuilderPool.Rent(JsonBufferCapacity);
+        var jsonBuffer = rental.Writer;
         using (Utf8JsonWriter jsonWriter = new(jsonBuffer))
         {
             convert(stripped, jsonWriter);
@@ -49,7 +52,8 @@ public static class ConfigReaderJsonPipeline
         StreamConverter convert,
         CancellationToken cancellationToken)
     {
-        ArrayBufferWriter<byte> jsonBuffer = new();
+        using var rental = PageBuilderPool.Rent(JsonBufferCapacity);
+        var jsonBuffer = rental.Writer;
         await using (Utf8JsonWriter jsonWriter = new(jsonBuffer))
         {
             await convert(utf8Stream, jsonWriter, cancellationToken).ConfigureAwait(false);

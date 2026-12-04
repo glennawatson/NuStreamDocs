@@ -88,7 +88,7 @@ internal static class IndentedBlockScanner
                 continue;
             }
 
-            if (!line.IsEmpty && line[0] == (byte)'\t')
+            if (line[0] == (byte)'\t')
             {
                 writer.Write(line[1..]);
             }

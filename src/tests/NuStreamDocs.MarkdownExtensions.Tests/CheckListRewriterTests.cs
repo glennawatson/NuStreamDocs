@@ -38,6 +38,19 @@ public class CheckListRewriterTests
         await Assert.That(output).IsEqualTo("- normal item\n");
     }
 
+    /// <summary>Incomplete markers and unsupported bullet shapes remain plain Markdown.</summary>
+    /// <param name="source">A line not carrying a complete task marker.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("   ")]
+    [Arguments("-")]
+    [Arguments("-[x] compact")]
+    [Arguments("* x")]
+    [Arguments("+ [z] other state")]
+    [Arguments("x ^task")]
+    public async Task Rewrite_MalformedTaskMarker_PreservesSource(string source) =>
+        await Assert.That(Rewrite(source)).IsEqualTo(source);
+
     /// <summary>Helper that runs the rewriter and returns the string result.</summary>
     /// <param name="source">UTF-8 source markdown.</param>
     /// <returns>Rewritten output.</returns>

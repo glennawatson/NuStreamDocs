@@ -62,6 +62,9 @@ public class ProfiledPhaseBenchmarks
     /// <summary>Pre-built UTF-8 markdown fixture for parse + render phases.</summary>
     private byte[] _markdown = [];
 
+    /// <summary>Output writer reused between Markdown renders.</summary>
+    private ArrayBufferWriter<byte> _markdownOutput = null!;
+
     /// <summary>Pre-built C# fixture for the lexer phase.</summary>
     private byte[] _csharp = [];
 
@@ -85,6 +88,7 @@ public class ProfiledPhaseBenchmarks
         }
 
         _markdown = Encoding.UTF8.GetBytes(sb.ToString());
+        _markdownOutput = new(_markdown.Length * OutputExpansionFactor);
         _csharp = RepeatBytes(
             "public sealed class Foo { public int Bar(int x) => x + 1; /* comment */ string s = \"hi\"; }\n"u8,
             LexerRepetitions);
@@ -132,9 +136,9 @@ public class ProfiledPhaseBenchmarks
     [Benchmark]
     public int MarkdownRender()
     {
-        var writer = new ArrayBufferWriter<byte>(_markdown.Length * OutputExpansionFactor);
-        MarkdownRenderer.Render(_markdown, writer);
-        return writer.WrittenCount;
+        _markdownOutput.ResetWrittenCount();
+        MarkdownRenderer.Render(_markdown, _markdownOutput);
+        return _markdownOutput.WrittenCount;
     }
 
     /// <summary>C# syntax-highlight pass.</summary>

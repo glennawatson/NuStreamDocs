@@ -22,7 +22,7 @@ internal static class JsonSchemaPageBuilder
     /// <param name="fallbackName">Fallback page name when the schema declares no <c>title</c>.</param>
     /// <returns>Single-element page array.</returns>
     /// <exception cref="ContentLoaderException">Thrown when <paramref name="schemaJson"/> is invalid JSON or not a JSON object.</exception>
-    internal static SyntheticPage[] Build(byte[] schemaJson, PathSegment routePrefix, string fallbackName)
+    internal static SyntheticPage[] Build(ReadOnlySpan<byte> schemaJson, PathSegment routePrefix, string fallbackName)
     {
         SchemaObjectModel root;
         Dictionary<string, SchemaObjectModel> defs = [with(StringComparer.Ordinal)];
@@ -41,7 +41,8 @@ internal static class JsonSchemaPageBuilder
         var slugSource = Encoding.UTF8.GetString(titleBytes);
         var targetPath = SchemaSourceHelper.BuildTargetPath(routePrefix, slugSource);
 
-        var writer = new ArrayBufferWriter<byte>(InitialBufferCapacity);
+        using var rental = PageBuilderPool.Rent(InitialBufferCapacity);
+        var writer = rental.Writer;
         SchemaSourceHelper.WriteFrontMatterTitle(writer, titleBytes);
         WriteSchemaBody(writer, root);
 

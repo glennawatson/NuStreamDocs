@@ -66,10 +66,6 @@ internal static class RssAtomReader
         {
             throw new ContentLoaderException("Feed source is not valid XML.", ex);
         }
-        catch (InvalidOperationException ex)
-        {
-            throw new ContentLoaderException("Feed source has content the reader cannot extract.", ex);
-        }
 
         return [.. items];
     }

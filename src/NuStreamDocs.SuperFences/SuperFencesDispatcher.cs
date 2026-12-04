@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using NuStreamDocs.Common;
 using NuStreamDocs.Markdown.Common;
 using NuStreamDocs.Plugins;
 
@@ -80,13 +81,30 @@ internal static class SuperFencesDispatcher
                 sink.Write(html[cursor..blockStart]);
             }
 
-            var decoded = HtmlEntityDecoder.Decode(html[bodyStart..bodyEnd]);
-            handler.Render(decoded, sink);
+            RenderBody(handler, html[bodyStart..bodyEnd], sink);
 
             cursor = bodyEnd + BlockSuffix.Length;
         }
 
         return changed;
+    }
+
+    /// <summary>Passes the original fence body to the custom handler.</summary>
+    /// <param name="handler">Handler for this fence language.</param>
+    /// <param name="body">HTML-encoded fence body.</param>
+    /// <param name="sink">Rendered page destination.</param>
+    private static void RenderBody(ICustomFenceHandler handler, ReadOnlySpan<byte> body, IBufferWriter<byte> sink)
+    {
+        if (!body.Contains((byte)'&'))
+        {
+            handler.Render(body, sink);
+            return;
+        }
+
+        using var rental = PageBuilderPool.Rent(body.Length);
+        var decoded = rental.Writer;
+        HtmlEntityDecoder.DecodeInto(decoded, body);
+        handler.Render(decoded.WrittenSpan, sink);
     }
 
     /// <summary>Validates the block shape at <paramref name="blockStart"/>, resolves the language to a handler, and returns the body span.</summary>

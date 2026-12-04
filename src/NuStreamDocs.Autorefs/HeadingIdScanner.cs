@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Autorefs;
@@ -66,7 +67,7 @@ public static class HeadingIdScanner
                 continue;
             }
 
-            var closeRel = html[afterStub..].IndexOf((byte)'>');
+            var closeRel = Utf8HtmlScanner.FindClosingAngle(html[afterStub..]);
             if (closeRel < 0)
             {
                 return;
@@ -97,6 +98,7 @@ public static class HeadingIdScanner
     /// <summary>True when <paramref name="b"/> is a valid byte immediately after a tag-name (whitespace, <c>&gt;</c>, or <c>/</c>).</summary>
     /// <param name="b">Candidate byte.</param>
     /// <returns>True for a tag boundary.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool IsTagBoundary(byte b) =>
-        b is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n' or (byte)'>' or (byte)'/';
+        b is (byte)'>' or (byte)'/' || AsciiByteHelpers.IsAsciiWhitespace(b);
 }

@@ -28,7 +28,7 @@ internal static class AsyncApiPageBuilder
     /// <param name="fallbackName">Fallback title when <c>info.title</c> is absent.</param>
     /// <returns>Single-element page array.</returns>
     /// <exception cref="ContentLoaderException">Thrown when <paramref name="specJson"/> is invalid JSON or not an object.</exception>
-    internal static SyntheticPage[] Build(byte[] specJson, PathSegment routePrefix, string fallbackName)
+    internal static SyntheticPage[] Build(ReadOnlySpan<byte> specJson, PathSegment routePrefix, string fallbackName)
     {
         byte[] title = [];
         byte[] version = [];
@@ -63,7 +63,8 @@ internal static class AsyncApiPageBuilder
         var resolvedTitle = title.Length > 0 ? title : Encoding.UTF8.GetBytes(fallbackName);
         var targetPath = SchemaSourceHelper.BuildTargetPath(routePrefix, Encoding.UTF8.GetString(resolvedTitle));
 
-        var writer = new ArrayBufferWriter<byte>(InitialBufferCapacity);
+        using var rental = PageBuilderPool.Rent(InitialBufferCapacity);
+        var writer = rental.Writer;
         SchemaSourceHelper.WriteFrontMatterTitle(writer, resolvedTitle);
         WriteHeaderSummary(writer, version, description);
         WriteChannelsSection(writer, channels);

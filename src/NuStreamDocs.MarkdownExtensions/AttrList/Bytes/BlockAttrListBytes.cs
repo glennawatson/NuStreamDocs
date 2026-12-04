@@ -15,8 +15,11 @@ internal static class BlockAttrListBytes
     /// <param name="sink">UTF-8 sink.</param>
     /// <returns>True when at least one element was rewritten.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool RewriteInto(ReadOnlySpan<byte> html, IBufferWriter<byte> sink) =>
-        AttrListRewriteLoop.RewriteInto<Strategy>(html, sink);
+    internal static bool RewriteInto(ReadOnlySpan<byte> html, IBufferWriter<byte> sink)
+    {
+        AttrListStageOutput output = new(sink);
+        return AttrListRewriteLoop.RewriteInto<Strategy>(html, ref output);
+    }
 
     /// <summary>Static dispatch strategy for the shared scan loop.</summary>
     private readonly record struct Strategy : IAttrListRewriteStrategy<Strategy>
@@ -24,11 +27,11 @@ internal static class BlockAttrListBytes
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool TryRewriteAt(
-            ReadOnlySpan<byte> html,
+            scoped ReadOnlySpan<byte> html,
             int lt,
-            IBufferWriter<byte> sink,
+            ref AttrListStageOutput sink,
             ref int lastEmit,
             out int advanceTo) =>
-            AttrListElementRewriter.TryRewriteBlock(html, lt, sink, ref lastEmit, out advanceTo);
+            AttrListElementRewriter.TryRewriteBlock(html, lt, ref sink, ref lastEmit, out advanceTo);
     }
 }

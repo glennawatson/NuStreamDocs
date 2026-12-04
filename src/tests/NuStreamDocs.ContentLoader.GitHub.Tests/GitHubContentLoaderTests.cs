@@ -2,8 +2,11 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Globalization;
 using System.Net;
 using System.Text;
+using System.Text.Json;
+using CsCheck;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Common;
 
@@ -12,6 +15,15 @@ namespace NuStreamDocs.ContentLoader.GitHub.Tests;
 /// <summary>Coverage for <see cref="GitHubContentLoader"/> and <see cref="GitHubReleasesContentLoader"/> against canned API responses.</summary>
 public class GitHubContentLoaderTests
 {
+    /// <summary>Name of the repository owner argument.</summary>
+    private const string OwnerField = "owner";
+
+    /// <summary>Name of the repository name argument.</summary>
+    private const string RepoField = "repo";
+
+    /// <summary>Name of the repository reference argument.</summary>
+    private const string ReferenceField = "reference";
+
     /// <summary>The repository response used to exercise API and raw-file requests together.</summary>
     private const string SingleFileTree = """{"tree":[{"path":"docs/index.md","type":"blob"}]}""";
 
@@ -21,8 +33,89 @@ public class GitHubContentLoaderTests
     /// <summary>Mounts repository documentation under the same local directory.</summary>
     private const string ProductPrefix = "product";
 
+    /// <summary>The host used for GitHub metadata requests.</summary>
+    private const string ApiHost = "api.github.com";
+
     /// <summary>Gets the repository reference used by loader tests.</summary>
     private static GitHubRepoRef SampleRepo => new([.. "acme"u8], [.. "widgets"u8], [.. "main"u8]);
+
+    /// <summary>Only Markdown blobs in the source directory are fetched, with file bytes and names preserved.</summary>
+    /// <param name="cancellationToken">Cancellation for generated cases and the local HTTP client.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task GeneratedTreeNamesKeepTheirUrlComponentAndLocalRoute(CancellationToken cancellationToken)
+    {
+        const int NameLimit = 12;
+        const int Samples = 96;
+        const int ExactRequestCount = 2;
+        var names = Gen.String[Gen.Char['α', 'ω'], 1, NameLimit];
+        var separators = Gen.OneOf(string.Empty, "#", "?", "%20", "#?%20");
+        await Gen.Select(names, separators, Gen.Bool).SampleAsync(
+            async (name, reserved, trailingSlash) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var file = $"{name}{reserved}-guide.MD";
+                var jsonFile = JsonEncodedText.Encode(file).ToString();
+                var tree = $$"""
+                    {"tree":[{"type":"tree","path":"docs/ignored.md"},
+                             {"type":"blob","path":"docs-extra/ignored.md"},
+                             {"type":"blob","path":"docs/ignored.txt"},
+                             {"path":"docs/nested/{{jsonFile}}","type":"blob"}]}
+                    """;
+                using var handler = new StubHandler(uri => uri.Host == ApiHost
+                    ? (HttpStatusCode.OK, tree)
+                    : (HttpStatusCode.OK, Uri.UnescapeDataString(uri.AbsolutePath)));
+
+                var loader = new GitHubContentLoader(
+                    SampleRepo,
+                    trailingSlash ? "docs/" : "docs",
+                    ProductPrefix,
+                    [],
+                    () => handler.Client,
+                    NullLogger.Instance);
+                var pages = await loader.LoadAsync(new(default), cancellationToken);
+
+                await Assert.That(handler.Requests.Count).IsEqualTo(ExactRequestCount);
+                await Assert.That(pages).HasSingleItem();
+                await Assert.That(pages[0].RelativePath.Value).IsEqualTo($"{ProductPrefix}/nested/{file}");
+                await Assert.That(Encoding.UTF8.GetString(pages[0].MarkdownBytes)).IsEqualTo($"/acme/widgets/main/docs/nested/{file}");
+                var rawRequest = handler.Requests[1].RequestUri!;
+                await Assert.That(rawRequest.Query).IsEqualTo(string.Empty);
+                await Assert.That(rawRequest.Fragment).IsEqualTo(string.Empty);
+            },
+            iter: Samples);
+    }
+
+    /// <summary>Release pages keep tag-based routes and each body's own title and content.</summary>
+    /// <param name="cancellationToken">Cancellation for generated cases and the local HTTP client.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task GeneratedGitHubReleasesMapTagsFrontmatterAndBody(CancellationToken cancellationToken)
+    {
+        const int MaxVersion = 999;
+        const int Samples = 64;
+        await Gen.Select(Gen.Int[1, MaxVersion], Gen.Bool).SampleAsync(
+            async (version, preview) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var tag = string.Create(CultureInfo.InvariantCulture, $"v{version}");
+                var title = $"Release {tag}";
+                var body = $"# Changes for {tag}";
+                var releases = $$"""[{"tag_name":"{{tag}}","name":"{{title}}","prerelease":{{(preview ? "true" : "false")}},"body":"{{body}}"}]""";
+                using var handler = new StubHandler(_ => (HttpStatusCode.OK, releases));
+                var repo = SampleRepo;
+                GitHubReleasesContentLoader loader = new(repo.Owner, repo.Repo, "changes", [], () => handler.Client, NullLogger.Instance);
+                var pages = await loader.LoadAsync(new(default), cancellationToken);
+
+                await Assert.That(pages).HasSingleItem();
+                await Assert.That(pages[0].RelativePath.Value).IsEqualTo($"changes/{tag}.md");
+                var markdown = Encoding.UTF8.GetString(pages[0].MarkdownBytes);
+                await Assert.That(markdown).Contains($"name: \"{title}\"");
+                await Assert.That(markdown).Contains($"tag_name: \"{tag}\"");
+                await Assert.That(markdown).Contains(body);
+            },
+            iter: Samples);
+    }
 
     /// <summary>The repo loader walks the tree, keeps the Markdown blobs under the source path, and mounts them under the route prefix.</summary>
     /// <returns>Async test.</returns>
@@ -38,7 +131,7 @@ public class GitHubContentLoaderTests
                                 {"path":"docs/logo.png","type":"blob"}],"truncated":false}
                             """;
         using var handler = new StubHandler(static uri =>
-            uri.Host == "api.github.com"
+            uri.Host == ApiHost
                 ? (HttpStatusCode.OK, Tree)
                 : (HttpStatusCode.OK, $"# {uri.AbsolutePath}"));
 
@@ -83,6 +176,111 @@ public class GitHubContentLoaderTests
     public async Task InvalidRepoRefRejected() =>
         await Assert.That(static () => new GitHubContentLoader(new([], [.. "r"u8], [.. "main"u8]), default, default))
             .Throws<ArgumentException>();
+
+    /// <summary>A missing or empty part of the tree reference is always rejected.</summary>
+    /// <param name="field">Invalid part of the repository reference.</param>
+    /// <param name="useNull">Whether the supplied bytes are null or empty.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(OwnerField, false)]
+    [Arguments(OwnerField, true)]
+    [Arguments(RepoField, false)]
+    [Arguments(RepoField, true)]
+    [Arguments(ReferenceField, false)]
+    [Arguments(ReferenceField, true)]
+    public async Task RepoConstructor_MissingComponent_RejectsReference(string field, bool useNull)
+    {
+        byte[] absent = useNull ? null! : [];
+        var repo = new GitHubRepoRef(
+            field == OwnerField ? absent : SampleRepo.Owner,
+            field == RepoField ? absent : SampleRepo.Repo,
+            field == ReferenceField ? absent : SampleRepo.Reference);
+
+        await Assert.That(() => new GitHubContentLoader(repo, default, default)).Throws<ArgumentException>();
+    }
+
+    /// <summary>The releases loader requires both repository identity fields.</summary>
+    /// <param name="field">Invalid part of the repository identity.</param>
+    /// <param name="useNull">Whether the supplied bytes are null or empty.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(OwnerField, false)]
+    [Arguments(OwnerField, true)]
+    [Arguments(RepoField, false)]
+    [Arguments(RepoField, true)]
+    public async Task ReleaseConstructor_MissingIdentity_RejectsRepository(string field, bool useNull)
+    {
+        byte[] absent = useNull ? null! : [];
+        var owner = field == OwnerField ? absent : SampleRepo.Owner;
+        var repo = field == RepoField ? absent : SampleRepo.Repo;
+
+        await Assert.That(() => new GitHubReleasesContentLoader(owner, repo, ProductPrefix)).Throws<ArgumentException>();
+    }
+
+    /// <summary>Constructors without an explicit transport identify their loaders and reuse the default requester.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Constructors_UseDefaultRequesterAndNames()
+    {
+        GitHubContentLoader defaults = new(SampleRepo, default, default);
+        GitHubContentLoader authenticated = new(SampleRepo, default, default, [.. "fake-token"u8], NullLogger.Instance);
+        GitHubReleasesContentLoader publicReleases = new(SampleRepo.Owner, SampleRepo.Repo, ProductPrefix);
+        GitHubReleasesContentLoader releases = new(SampleRepo.Owner, SampleRepo.Repo, ProductPrefix, [], NullLogger.Instance);
+
+        await Assert.That(defaults.GetHttpClient()).IsSameReferenceAs(authenticated.GetHttpClient());
+        await Assert.That(defaults.Name.SequenceEqual("github"u8)).IsTrue();
+        await Assert.That(releases.Name.SequenceEqual("github-releases"u8)).IsTrue();
+        await Assert.That(publicReleases.Name.SequenceEqual(releases.Name)).IsTrue();
+    }
+
+    /// <summary>A repository without Markdown does not make raw-file requests.</summary>
+    /// <param name="cancellationToken">Token that cancels the test.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task LoadAsync_NoMarkdown_ReturnsNoPages(CancellationToken cancellationToken)
+    {
+        using var handler = new StubHandler(static _ => (HttpStatusCode.OK, """{"tree":[{"type":"blob","path":"logo.png"}]}"""));
+        GitHubContentLoader loader = new(SampleRepo, default, default, [], () => handler.Client, NullLogger.Instance);
+
+        var pages = await loader.LoadAsync(new(default), cancellationToken);
+
+        await Assert.That(pages).IsEmpty();
+        await Assert.That(handler.Requests.Count).IsEqualTo(1);
+    }
+
+    /// <summary>The loader waits for a pending tree response and uses the completed content.</summary>
+    /// <param name="cancellationToken">Token that cancels the test.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task LoadAsync_PendingTreeResponse_WaitsForContent(CancellationToken cancellationToken)
+    {
+        var response = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var handler = new StubHandler(static _ => (HttpStatusCode.OK, """{"tree":[]}"""), response.Task);
+        GitHubContentLoader loader = new(SampleRepo, default, default, [], () => handler.Client, NullLogger.Instance);
+
+        var pending = loader.LoadAsync(new(default), cancellationToken);
+        await Assert.That(pending.IsCompleted).IsFalse();
+        response.SetResult();
+
+        await Assert.That(await pending).IsEmpty();
+    }
+
+    /// <summary>A caller-supplied client may return response headers before the body has been buffered.</summary>
+    /// <param name="cancellationToken">Token that cancels the test.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task LoadAsync_UnbufferedTreeBody_WaitsForBody(CancellationToken cancellationToken)
+    {
+        var bodyReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using StreamingClient client = new(bodyReady.Task);
+        GitHubContentLoader loader = new(SampleRepo, default, default, [], () => client, NullLogger.Instance);
+
+        var pending = loader.LoadAsync(new(default), cancellationToken);
+        await Assert.That(pending.IsCompleted).IsFalse();
+        bodyReady.SetResult();
+
+        await Assert.That(await pending).IsEmpty();
+    }
 
     /// <summary>The releases loader maps each release to a tag-routed changelog page with the notes as the body.</summary>
     /// <returns>Async test.</returns>
@@ -181,7 +379,7 @@ public class GitHubContentLoaderTests
     public async Task SuppliedClientSurvivesFailure(bool releases, bool rawFailure, CancellationToken cancellationToken)
     {
         using var handler = new StubHandler(uri =>
-            rawFailure && uri.Host == "api.github.com"
+            rawFailure && uri.Host == ApiHost
                 ? (HttpStatusCode.OK, SingleFileTree)
                 : (HttpStatusCode.InternalServerError, "failure"));
         var loader = CreateLoader(releases, [], handler.Client);
@@ -216,15 +414,68 @@ public class GitHubContentLoaderTests
             _ => SingleFileTree
         });
 
+    /// <summary>A supplied client that exposes unbuffered response bodies.</summary>
+    /// <param name="bodyReady">Completes when the body can be read.</param>
+    private sealed class StreamingClient(Task bodyReady) : HttpClient(new StubHandler(static _ => throw new InvalidOperationException("Unexpected buffered request.")))
+    {
+        /// <inheritdoc/>
+        public override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new DeferredTreeContent(bodyReady) });
+        }
+    }
+
+    /// <summary>An empty tree whose body is populated asynchronously.</summary>
+    /// <param name="bodyReady">Completes when the payload can be written.</param>
+    private sealed class DeferredTreeContent(Task bodyReady) : HttpContent
+    {
+        /// <summary>Payload returned by the deferred stream.</summary>
+        private static readonly byte[] Payload = [.. """{"tree":[]}"""u8];
+
+        /// <inheritdoc/>
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        /// <inheritdoc/>
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
+        {
+            await bodyReady.WaitAsync(cancellationToken);
+            await stream.WriteAsync(Payload, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        protected override bool TryComputeLength(out long length)
+        {
+            length = Payload.Length;
+            return true;
+        }
+    }
+
     /// <summary>A canned-response handler keyed on the request URI; records the GitHub headers it sees.</summary>
     private sealed class StubHandler : HttpMessageHandler
     {
         /// <summary>Selects the response for each requested endpoint.</summary>
         private readonly Func<Uri, (HttpStatusCode Status, string Body)> _respond;
 
+        /// <summary>Completes when the fixture may send its response.</summary>
+        private readonly Task _responseReady;
+
         /// <summary>Initializes a new instance of the <see cref="StubHandler"/> class.</summary>
         /// <param name="respond">Selects the response for each request.</param>
-        public StubHandler(Func<Uri, (HttpStatusCode Status, string Body)> respond) => _respond = respond;
+        public StubHandler(Func<Uri, (HttpStatusCode Status, string Body)> respond)
+            : this(respond, Task.CompletedTask)
+        {
+        }
+
+        /// <summary>Initializes a new instance of the <see cref="StubHandler"/> class.</summary>
+        /// <param name="respond">Selects the response for each request.</param>
+        /// <param name="responseReady">Completes when the handler may send the response.</param>
+        public StubHandler(Func<Uri, (HttpStatusCode Status, string Body)> respond, Task responseReady)
+        {
+            _respond = respond;
+            _responseReady = responseReady;
+        }
 
         /// <summary>Gets the reusable client owned by this fixture.</summary>
         public HttpClient Client => field ??= new(this, false);
@@ -239,11 +490,11 @@ public class GitHubContentLoaderTests
         public string? SeenAuthorization { get; private set; }
 
         /// <inheritdoc/>
-        protected override Task<HttpResponseMessage> SendAsync(
+        protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
-            _ = cancellationToken;
+            await _responseReady.WaitAsync(cancellationToken);
             Requests.Add(request);
             if (request.Headers.UserAgent.Count > 0 || request.Headers.Contains("User-Agent"))
             {
@@ -253,8 +504,7 @@ public class GitHubContentLoaderTests
             SeenAuthorization = request.Headers.Authorization?.ToString();
 
             var (status, body) = _respond(request.RequestUri!);
-            return Task.FromResult(
-                new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8) });
+            return new(status) { Content = new StringContent(body, Encoding.UTF8) };
         }
 
         /// <inheritdoc/>

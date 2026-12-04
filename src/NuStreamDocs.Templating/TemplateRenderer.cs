@@ -20,7 +20,7 @@ internal static class TemplateRenderer
 
     /// <summary>Renders <paramref name="instructions"/> against <paramref name="root"/>.</summary>
     /// <param name="source">Original UTF-8 template source.</param>
-    /// <param name="instructions">Compiled instruction stream.</param>
+    /// <param name="instructions">Instruction stream from the template compiler.</param>
     /// <param name="root">Root data scope.</param>
     /// <param name="partials">Partial registry, keyed by partial name; may be null.</param>
     /// <param name="writer">UTF-8 sink.</param>
@@ -34,7 +34,7 @@ internal static class TemplateRenderer
         var scopeBuffer = ArrayPool<TemplateData>.Shared.Rent(EstimateDepth(instructions.Length));
         var frameBuffer = ArrayPool<IterationFrame>.Shared.Rent(EstimateDepth(instructions.Length));
         scopeBuffer[0] = root;
-        RenderState state = new(scopeBuffer, 1, frameBuffer, 0);
+        RenderState state = new(scopeBuffer, frameBuffer);
         try
         {
             var ip = 0;
@@ -45,8 +45,8 @@ internal static class TemplateRenderer
         }
         finally
         {
-            ArrayPool<TemplateData>.Shared.Return(scopeBuffer, true);
-            ArrayPool<IterationFrame>.Shared.Return(frameBuffer, true);
+            ArrayPool<TemplateData>.Shared.Return(state.Scopes, true);
+            ArrayPool<IterationFrame>.Shared.Return(state.Frames, true);
         }
     }
 
@@ -74,16 +74,17 @@ internal static class TemplateRenderer
         IBufferWriter<byte> writer)
     {
         var instr = instructions[ip];
+
+        // A compiled instruction that isn't one of the named commands is a literal slice.
         return instr.Op switch
         {
-            TemplateOp.Literal => EmitLiteral(source, instr, ip, writer),
             TemplateOp.EscapedVariable => EmitEscaped(source, instr, state.Scopes, state.ScopeDepth, ip, writer),
             TemplateOp.RawVariable => EmitRaw(source, instr, state.Scopes, state.ScopeDepth, ip, writer),
             TemplateOp.SectionOpen => EnterSection(source, instr, ref state, ip),
             TemplateOp.InvertedSectionOpen => EnterInvertedSection(source, instr, state.Scopes, state.ScopeDepth, ip),
             TemplateOp.SectionClose => ExitSection(instructions, instr, ref state, ip),
             TemplateOp.Partial => RenderPartial(source, instr, state.Scopes, state.ScopeDepth, partials, ip, writer),
-            _ => ip + 1
+            _ => EmitLiteral(source, instr, ip, writer)
         };
     }
 
@@ -171,9 +172,7 @@ internal static class TemplateRenderer
 
         if (items.Length > 0)
         {
-            state.Frames[state.FrameDepth] = new(items, 0, ip);
-            state.Scopes[state.ScopeDepth] = items[0];
-            state = state with { FrameDepth = state.FrameDepth + 1, ScopeDepth = state.ScopeDepth + 1 };
+            state.Push(new(items, 0, ip), items[0]);
             return ip + 1;
         }
 
@@ -182,9 +181,7 @@ internal static class TemplateRenderer
             return instr.JumpTarget + 1;
         }
 
-        state.Frames[state.FrameDepth] = new([], 0, ip);
-        state.Scopes[state.ScopeDepth] = current;
-        state = state with { FrameDepth = state.FrameDepth + 1, ScopeDepth = state.ScopeDepth + 1 };
+        state.Push(new([], 0, ip), current);
         return ip + 1;
     }
 
@@ -234,7 +231,7 @@ internal static class TemplateRenderer
             return frame.OpenIp + 1;
         }
 
-        state = state with { FrameDepth = state.FrameDepth - 1, ScopeDepth = state.ScopeDepth - 1 };
+        state.Pop();
         return ip + 1;
     }
 
@@ -319,14 +316,51 @@ internal static class TemplateRenderer
     /// <param name="OpenIp">Instruction pointer of the matching SectionOpen.</param>
     private readonly record struct IterationFrame(TemplateData[] Items, int Index, int OpenIp);
 
-    /// <summary>Mutable per-render state (scope stack, iteration frames) passed by <c>ref</c> through <see cref="Step"/> and section helpers.</summary>
-    /// <param name="Scopes">Pooled scope-stack buffer.</param>
-    /// <param name="ScopeDepth">Number of valid entries in <paramref name="Scopes"/>.</param>
-    /// <param name="Frames">Pooled iteration-frame buffer.</param>
-    /// <param name="FrameDepth">Number of valid entries in <paramref name="Frames"/>.</param>
-    private readonly record struct RenderState(
-        TemplateData[] Scopes,
-        int ScopeDepth,
-        IterationFrame[] Frames,
-        int FrameDepth);
+    /// <summary>Scope and iteration stacks for one template render.</summary>
+    /// <param name="scopes">Scope stack with the root at index zero.</param>
+    /// <param name="frames">Empty iteration frame stack.</param>
+    private struct RenderState(TemplateData[] scopes, IterationFrame[] frames)
+    {
+        /// <summary>Scope buffer, which can be replaced when full.</summary>
+        private TemplateData[] _scopes = scopes;
+
+        /// <summary>Iteration buffer, which can be replaced when full.</summary>
+        private IterationFrame[] _frames = frames;
+
+        /// <summary>Number of active scopes including the root.</summary>
+        private int _scopeDepth = 1;
+
+        /// <summary>Number of active iteration frames.</summary>
+        private int _frameDepth;
+
+        /// <summary>Gets the current scope buffer.</summary>
+        public readonly TemplateData[] Scopes => _scopes;
+
+        /// <summary>Gets the current iteration buffer.</summary>
+        public readonly IterationFrame[] Frames => _frames;
+
+        /// <summary>Gets the number of active scopes.</summary>
+        public readonly int ScopeDepth => _scopeDepth;
+
+        /// <summary>Gets the number of active iteration frames.</summary>
+        public readonly int FrameDepth => _frameDepth;
+
+        /// <summary>Enters a section with its data scope.</summary>
+        /// <param name="frame">Section iteration state.</param>
+        /// <param name="scope">Section data scope.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Push(in IterationFrame frame, TemplateData scope)
+        {
+            TemplateBuffer.Append(ref _frames, ref _frameDepth, frame);
+            TemplateBuffer.Append(ref _scopes, ref _scopeDepth, scope);
+        }
+
+        /// <summary>Leaves the active section and its scope.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Pop()
+        {
+            _frameDepth--;
+            _scopeDepth--;
+        }
+    }
 }

@@ -154,6 +154,54 @@ public class AutorefsReferenceLinkPreprocessorTests
             "see [the guide](@autoref:installation.guide) for details\n");
     }
 
+    /// <summary>Incomplete brackets, empty targets and malformed code never produce partial reference links.</summary>
+    /// <param name="source">Markdown that must be preserved verbatim.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(" \t")]
+    [Arguments("[alone]")]
+    [Arguments("[incomplete")]
+    [Arguments("[[nested]\n")]
+    [Arguments("[broken\ntext]")]
+    [Arguments("[text][]")]
+    [Arguments("`")]
+    [Arguments("`sample`")]
+    public async Task IncompleteLinkOrCode_PreservesInput(string source) =>
+        await Assert.That(Rewrite(source)).IsEqualTo(source);
+
+    /// <summary>A shorter tick run does not close inline code, while a newline ends an incomplete span.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task InlineCode_SkipsOnlyThroughMatchingTicksOrLineEnd()
+    {
+        const string Input = "`` a ` [inside][ignored] ``\nUnclosed `[literal][inside]\n[after][target]";
+        const string Expected = "`` a ` [inside][ignored] ``\nUnclosed `[literal][inside]\n[after](@autoref:target)";
+
+        await Assert.That(Rewrite(Input)).IsEqualTo(Expected);
+    }
+
+    /// <summary>Indented tilde fences protect inner text, unlike a line that only starts with a tilde.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task TildeFence_ProtectsReferencesInsideCodeOnly()
+    {
+        const string Input = "~short [outside][before]\n  ~~~text\n[inside][ignored]\n  ~~~\n[outside][after]";
+        const string Expected = "~short [outside](@autoref:before)\n  ~~~text\n[inside][ignored]\n  ~~~\n[outside](@autoref:after)";
+
+        await Assert.That(Rewrite(Input)).IsEqualTo(Expected);
+    }
+
+    /// <summary>A reference checks its own ID against the document's definitions rather than skipping all links.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task LocalDefinition_PreservesItsLinkButNotUnrelatedReferences()
+    {
+        const string Input = "[local][known] and [external][unknown]\n  [known]: /page.html";
+        const string Expected = "[local][known] and [external](@autoref:unknown)\n  [known]: /page.html";
+
+        await Assert.That(Rewrite(Input)).IsEqualTo(Expected);
+    }
+
     /// <summary>Helper that runs the preprocessor and returns the UTF-8-decoded result.</summary>
     /// <param name="source">Input markdown.</param>
     /// <returns>Rewritten markdown.</returns>

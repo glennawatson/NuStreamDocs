@@ -164,16 +164,9 @@ internal static class LispFamilyRules
     /// <returns>Length matched.</returns>
     private static int MatchCharacterLiteral(ReadOnlySpan<byte> slice)
     {
-        const int PrefixLength = 2;
-        var pos = PrefixLength;
-        if (pos >= slice.Length)
-        {
-            return PrefixLength;
-        }
-
-        // Always consume the first body byte; if it's followed by an identifier run (named character),
-        // grab those too.
-        pos++;
+        // Hash dispatch guarantees one byte after the prefix. Consume it even for a punctuation character.
+        const int PrefixAndCharacterLength = 3;
+        var pos = PrefixAndCharacterLength;
         if (pos < slice.Length && SymbolContinue.Contains(slice[pos]))
         {
             var stop = slice[pos..].IndexOfAnyExcept(SymbolContinue);

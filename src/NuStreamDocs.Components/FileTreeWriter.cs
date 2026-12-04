@@ -111,8 +111,9 @@ internal static class FileTreeWriter
     private static void WriteEntry(IBufferWriter<byte> writer, ReadOnlySpan<byte> item, bool hasChildren)
     {
         SplitEntry(item, out var name, out var highlighted, out var note);
-        writer.Write(EntryOpenTag(name, hasChildren));
-        if (name is [.., (byte)'/'])
+        var hasFolderSuffix = name.EndsWith("/"u8);
+        writer.Write(EntryOpenTag(name, hasChildren || hasFolderSuffix));
+        if (hasFolderSuffix)
         {
             name = name[..^1];
         }
@@ -133,16 +134,16 @@ internal static class FileTreeWriter
 
     /// <summary>Returns the entry's opening tag: a placeholder, a folder or a file.</summary>
     /// <param name="name">Entry name as written.</param>
-    /// <param name="hasChildren">Whether indented entries follow.</param>
+    /// <param name="isFolder">Whether indented entries follow or the name has a folder suffix.</param>
     /// <returns>The opening <c>&lt;li&gt;</c> tag.</returns>
-    private static ReadOnlySpan<byte> EntryOpenTag(ReadOnlySpan<byte> name, bool hasChildren)
+    private static ReadOnlySpan<byte> EntryOpenTag(ReadOnlySpan<byte> name, bool isFolder)
     {
         if (name.SequenceEqual("..."u8) || name.SequenceEqual("…"u8))
         {
             return "<li class=\"nd-file-tree__more\">"u8;
         }
 
-        return hasChildren || name is [.., (byte)'/'] ? "<li class=\"nd-file-tree__folder\">"u8 : "<li class=\"nd-file-tree__file\">"u8;
+        return isFolder ? "<li class=\"nd-file-tree__folder\">"u8 : "<li class=\"nd-file-tree__file\">"u8;
     }
 
     /// <summary>Splits an entry into its name and note.</summary>

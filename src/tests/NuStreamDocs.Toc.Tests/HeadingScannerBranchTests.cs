@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Text;
 
 namespace NuStreamDocs.Toc.Tests;
 
@@ -19,6 +20,43 @@ public class HeadingScannerBranchTests
     [Test]
     public async Task HeadingWithoutClose() =>
         await Assert.That(HeadingScanner.Scan([.. "<h2>no close"u8]).Length).IsEqualTo(0);
+
+    /// <summary>An incomplete trailing tag does not finish a heading.</summary>
+    /// <param name="source">HTML that ends without a full close tag.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("<h2>no close</h2")]
+    [Arguments("<h2>")]
+    public async Task TruncatedCloseTag(string source) =>
+        await Assert.That(HeadingScanner.Scan(Encoding.UTF8.GetBytes(source)).Length).IsEqualTo(0);
+
+    /// <summary>Unmatched close tags, unrelated names and partial opens do not affect the heading.</summary>
+    /// <param name="prefix">HTML immediately before a heading.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("</a>")]
+    [Arguments("<abbr>")]
+    [Arguments("<a")]
+    [Arguments("<a\t href='/a'></a>")]
+    [Arguments("<a\r href='/a'></a>")]
+    [Arguments("<A\n href='/a'></A>")]
+    [Arguments("<a\v href='/a'>")]
+    [Arguments("<a\f href='/a'>")]
+    public async Task AnchorPrefixDoesNotHideOutsideHeading(string prefix) =>
+        await Assert.That(HeadingScanner.Scan(Encoding.UTF8.GetBytes($"{prefix}<h2>Visible</h2>")).Length).IsEqualTo(1);
+
+    /// <summary>An empty heading has neither an existing ID nor decodable text.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyHeadingHasNoIdAndWritesNoText()
+    {
+        var html = "<h2></h2>"u8;
+        var headings = HeadingScanner.Scan(html);
+        ArrayBufferWriter<byte> sink = new();
+        HeadingScanner.DecodeTextInto(html, in headings[0], sink);
+        await Assert.That(headings[0].ExistingIdBytes("<h2></h2>"u8).IsEmpty).IsTrue();
+        await Assert.That(sink.WrittenCount).IsEqualTo(0);
+    }
 
     /// <summary>Single-quoted id attribute is captured.</summary>
     /// <returns>Async test.</returns>

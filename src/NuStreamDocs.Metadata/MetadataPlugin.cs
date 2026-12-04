@@ -43,8 +43,7 @@ public sealed class MetadataPlugin : IBuildConfigurePlugin, IPagePreRenderPlugin
     /// <inheritdoc/>
     public ValueTask ConfigureAsync(BuildConfigureContext context, CancellationToken cancellationToken)
     {
-        _ = cancellationToken;
-        _registry = MetadataCollector.Build(context.InputRoot, in _options);
+        _registry = MetadataCollector.Build(context.InputRoot, in _options, cancellationToken);
         return ValueTask.CompletedTask;
     }
 

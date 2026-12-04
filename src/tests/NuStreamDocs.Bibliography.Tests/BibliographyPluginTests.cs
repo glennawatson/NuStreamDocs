@@ -32,6 +32,20 @@ public class BibliographyPluginTests
     public async Task NameIsBibliography() =>
         await Assert.That(new BibliographyPlugin().Name.SequenceEqual("bibliography"u8)).IsTrue();
 
+    /// <summary>The pipeline rewrites only pages with markers and a configured bibliography.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task RequestsRewriteOnlyForMarkersWithDatabase()
+    {
+        var db = new BibliographyDatabase([new() { Id = [.. "ref"u8], Type = EntryType.Other }]);
+        BibliographyPlugin plugin = new(new(db, Aglc4Style.Instance, false));
+
+        await Assert.That(plugin.PreRenderPriority).IsEqualTo(PluginPriority.Normal);
+        await Assert.That(plugin.NeedsRewrite("[@ref]"u8)).IsTrue();
+        await Assert.That(plugin.NeedsRewrite("plain text"u8)).IsFalse();
+        await Assert.That(new BibliographyPlugin().NeedsRewrite("[@ref]"u8)).IsFalse();
+    }
+
     /// <summary>Source without markers is copied through verbatim.</summary>
     /// <returns>Async test.</returns>
     [Test]

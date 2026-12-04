@@ -11,14 +11,14 @@ namespace NuStreamDocs.Privacy;
 /// <summary>Rewrites <c>url(...)</c> references in CSS files, resolving relative URLs against the stylesheet base and registering each one through an <see cref="ExternalAssetRegistry"/>.</summary>
 internal static class CssUrlRewriter
 {
-    /// <summary>Length of the literal <c>url(</c> prefix.</summary>
-    private const int UrlPrefixLength = 4;
-
     /// <summary>Bytes that can begin a <c>url(</c> token (case-insensitive on the leading <c>u</c>).</summary>
     private static readonly SearchValues<byte> UrlStart = SearchValues.Create("uU"u8);
 
     /// <summary>Whitespace bytes allowed between <c>url(</c> and the value.</summary>
     private static readonly SearchValues<byte> CssWhitespace = SearchValues.Create(" \t\r\n"u8);
+
+    /// <summary>Gets the CSS URL function prefix.</summary>
+    private static ReadOnlySpan<byte> UrlPrefix => "url("u8;
 
     /// <summary>Rewrites every <c>url(...)</c> reference in <paramref name="css"/> against <paramref name="cssBaseUri"/>.</summary>
     /// <param name="css">UTF-8 CSS bytes.</param>
@@ -66,7 +66,7 @@ internal static class CssUrlRewriter
             // Emit everything from lastEmit up to the start of this url() token, then the rewritten form.
             sink.Write(span[lastEmit..tokenStart]);
             var localBytes = registry.GetOrAdd(absoluteBytes);
-            sink.Write("url("u8);
+            sink.Write(UrlPrefix);
             if (quote is not 0)
             {
                 Span<byte> q = [quote];
@@ -114,12 +114,12 @@ internal static class CssUrlRewriter
         rawUrl = default;
         afterToken = start;
 
-        if (!HasUrlPrefix(css, start))
+        if (!AsciiByteHelpers.StartsWithIgnoreAsciiCase(css, start, UrlPrefix))
         {
             return false;
         }
 
-        var pos = SkipWhitespace(css, start + UrlPrefixLength);
+        var pos = SkipWhitespace(css, start + UrlPrefix.Length);
         if (pos >= css.Length)
         {
             return false;
@@ -139,15 +139,6 @@ internal static class CssUrlRewriter
         afterToken = beforeCloseParen + 1;
         return true;
     }
-
-    /// <summary>Returns true when <paramref name="css"/> at <paramref name="start"/> begins with the case-insensitive <c>url(</c> prefix.</summary>
-    /// <param name="css">CSS bytes.</param>
-    /// <param name="start">Candidate offset.</param>
-    /// <returns>True when the four-byte prefix matches.</returns>
-    private static bool HasUrlPrefix(ReadOnlySpan<byte> css, int start) =>
-        start + UrlPrefixLength <= css.Length
-        && css[start..(start + UrlPrefixLength)] is
-            [(byte)'u' or (byte)'U', (byte)'r' or (byte)'R', (byte)'l' or (byte)'L', (byte)'('];
 
     /// <summary>Advances past any CSS whitespace bytes from <paramref name="from"/>.</summary>
     /// <param name="css">CSS bytes.</param>

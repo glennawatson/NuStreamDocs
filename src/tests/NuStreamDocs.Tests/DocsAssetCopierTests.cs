@@ -81,6 +81,31 @@ public class DocsAssetCopierTests
         await Assert.That(File.Exists(Path.Combine(fixture.Output, ImagesDirectory, ".DS_Store"))).IsFalse();
     }
 
+    /// <summary>Applies include and exclude rules before copying nested files.</summary>
+    /// <param name="trailingSeparator">Whether the input root has a trailing separator.</param>
+    /// <param name="cancellationToken">Cancellation for reading the copied file.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CopyHonorsFilterAndRootSeparator(bool trailingSeparator, CancellationToken cancellationToken)
+    {
+        using var fixture = ScratchTree.Create();
+        await fixture.WriteAsync("images/icons/page.png", "payload");
+        await fixture.WriteAsync("images/icons/draft.png", "some draft");
+        await fixture.WriteAsync("images/.hidden/page.png", "secret");
+        await fixture.WriteAsync("guides/public.png", "not in include");
+        await fixture.WriteAsync("images/guide.MD", "page content");
+        var input = trailingSeparator ? $"{fixture.Input}{Path.DirectorySeparatorChar}" : fixture.Input;
+        PathFilter filter = new(["images/**"], ["**/draft.png"]);
+
+        var copied = DocsAssetCopier.Copy(input, fixture.Output, filter);
+
+        await Assert.That(copied).IsEqualTo(1);
+        var outputFile = Path.Combine(fixture.Output, ImagesDirectory, "icons", "page.png");
+        await Assert.That(await File.ReadAllTextAsync(outputFile, cancellationToken)).IsEqualTo("payload");
+    }
+
     /// <summary>An empty input root returns zero copies and doesn't fail.</summary>
     /// <returns>Async test.</returns>
     [Test]

@@ -3,6 +3,8 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Buffers.Binary;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -23,8 +25,11 @@ public sealed class FontsPlugin : IBuildConfigurePlugin, IStaticAssetProvider, I
     /// <summary>Weight a preload link targets.</summary>
     private const int PreloadWeight = 400;
 
-    /// <summary>Number of hash bytes used in a content-addressed font filename.</summary>
-    private const int FilenameHashBytes = 8;
+    /// <summary>Number of hex digits in the content-addressed font filename.</summary>
+    private const int FilenameHashDigits = 2 * sizeof(ulong);
+
+    /// <summary>Initial capacity for a small generated stylesheet.</summary>
+    private const int CssCapacityHint = 256;
 
     /// <summary>Glob matching the markdown source files scanned for <c>auto</c>-subset detection.</summary>
     private const string MarkdownGlob = "**/*.md";
@@ -81,6 +86,9 @@ public sealed class FontsPlugin : IBuildConfigurePlugin, IStaticAssetProvider, I
     /// <summary>Gets the subset marker requesting automatic detection from site content.</summary>
     private static ReadOnlySpan<byte> AutoSubsetMarker => "auto"u8;
 
+    /// <summary>Gets the extension of a generated font asset.</summary>
+    private static ReadOnlySpan<char> AssetExtension => ".woff2";
+
     /// <inheritdoc/>
     public async ValueTask ConfigureAsync(BuildConfigureContext context, CancellationToken cancellationToken)
     {
@@ -100,15 +108,18 @@ public sealed class FontsPlugin : IBuildConfigurePlugin, IStaticAssetProvider, I
                 .ConfigureAwait(false);
         }
 
-        ArrayBufferWriter<byte> cssSink = new();
-        FontCssWriter.Write(CollectionsMarshal.AsSpan(acc.FaceCss), cssSink);
-        var cssPath = StringCompose.Concat(_options.OutputSubdirectory.Value, "/fonts.css");
-        acc.Assets.Add(((FilePath)cssPath, cssSink.WrittenSpan.ToArray()));
+        using var rental = PageBuilderPool.Rent(CssCapacityHint);
+        var sink = rental.Writer;
+        FontCssWriter.Write(CollectionsMarshal.AsSpan(acc.FaceCss), sink);
+        FilePath cssPath = StringCompose.Concat(_options.OutputSubdirectory.Value, "/fonts.css");
+        acc.Assets.Add((cssPath, sink.WrittenSpan.ToArray()));
         _staticAssets = [.. acc.Assets];
-        _headExtra = BuildHeadExtra(acc.Preload, cssPath);
+        sink.ResetWrittenCount();
+        WriteHeadExtraLinks(acc.Preload, cssPath, sink);
+        _headExtra = sink.WrittenSpan.ToArray();
         if (_logger.IsEnabled(LogLevel.Information))
         {
-            FontsLogging.LogStylesheetWritten(_logger, cssPath, _staticAssets.Length - 1);
+            FontsLogging.LogStylesheetWritten(_logger, cssPath.Value, _staticAssets.Length - 1);
         }
     }
 
@@ -126,20 +137,35 @@ public sealed class FontsPlugin : IBuildConfigurePlugin, IStaticAssetProvider, I
         _ => GoogleFontProvider.Instance
     };
 
-    /// <summary>Content-addresses <paramref name="bytes"/> into a short hex filename stem.</summary>
+    /// <summary>Builds the output path for a content-addressed font asset.</summary>
     /// <param name="bytes">The font file bytes.</param>
-    /// <returns>A lowercase hex stem.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static string HashName(byte[] bytes) =>
-        Convert.ToHexStringLower(SHA256.HashData(bytes).AsSpan(0, FilenameHashBytes));
+    /// <param name="directory">Site-relative asset directory.</param>
+    /// <returns>Output path of the font asset.</returns>
+    private static FilePath BuildFontAssetPath(ReadOnlySpan<byte> bytes, PathSegment directory)
+    {
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        _ = SHA256.HashData(bytes, hash);
+        var prefix = BinaryPrimitives.ReadUInt64BigEndian(hash);
+        return string.Create(
+            directory.Value.Length + 1 + FilenameHashDigits + AssetExtension.Length,
+            (directory, prefix),
+            static (destination, state) =>
+            {
+                var directoryName = state.directory.Value.AsSpan();
+                directoryName.CopyTo(destination);
+                destination[directoryName.Length] = '/';
+                var filename = destination[(directoryName.Length + 1)..];
+                _ = state.prefix.TryFormat(filename[..FilenameHashDigits], out _, "x16", CultureInfo.InvariantCulture);
+                AssetExtension.CopyTo(filename[FilenameHashDigits..]);
+            });
+    }
 
-    /// <summary>Assembles the head-extra bytes: a preload link per preloaded face plus the stylesheet link.</summary>
+    /// <summary>Writes a preload link per preloaded face and a stylesheet link.</summary>
     /// <param name="preload">Site-relative preload paths (UTF-8, without leading slash).</param>
     /// <param name="cssPath">Site-relative path to <c>fonts.css</c>.</param>
-    /// <returns>The head-extra bytes.</returns>
-    private static byte[] BuildHeadExtra(List<byte[]> preload, string cssPath)
+    /// <param name="sink">Destination for the links.</param>
+    private static void WriteHeadExtraLinks(List<byte[]> preload, in FilePath cssPath, IBufferWriter<byte> sink)
     {
-        ArrayBufferWriter<byte> sink = new();
         for (var i = 0; i < preload.Count; i++)
         {
             sink.Write("<link rel=\"preload\" as=\"font\" type=\"font/woff2\" crossorigin href=\"/"u8);
@@ -148,9 +174,8 @@ public sealed class FontsPlugin : IBuildConfigurePlugin, IStaticAssetProvider, I
         }
 
         sink.Write("<link rel=\"stylesheet\" href=\"/"u8);
-        sink.Write(Encoding.UTF8.GetBytes(cssPath));
+        Utf8StringWriter.Write(sink, cssPath.Value);
         sink.Write("\">\n"u8);
-        return sink.WrittenSpan.ToArray();
     }
 
     /// <summary>Resolves a face's woff2 files, passing the usage bitset to the provider for <c>auto</c> Google faces so unused subsets are never downloaded.</summary>
@@ -296,10 +321,9 @@ public sealed class FontsPlugin : IBuildConfigurePlugin, IStaticAssetProvider, I
         for (var i = 0; i < resources.Length; i++)
         {
             var r = resources[i];
-            var relativePath =
-                StringCompose.Concat(_options.OutputSubdirectory.Value, "/", HashName(r.Woff2Bytes), ".woff2");
-            var pathBytes = Encoding.UTF8.GetBytes(relativePath);
-            acc.Assets.Add(((FilePath)relativePath, r.Woff2Bytes));
+            var relativePath = BuildFontAssetPath(r.Woff2Bytes, _options.OutputSubdirectory);
+            var pathBytes = Encoding.UTF8.GetBytes(relativePath.Value);
+            acc.Assets.Add((relativePath, r.Woff2Bytes));
             rows[i] = new(r.Weight, r.Style, r.UnicodeRange, pathBytes);
             if (face.Preload && preloadPath is null && r.Style == FontStyle.Normal && r.Weight == PreloadWeight)
             {

@@ -18,8 +18,33 @@ internal static class ExternalUrlScanner
     /// <summary>Returns true when <paramref name="html"/> may contain an external <c>http(s)://</c> reference.</summary>
     /// <param name="html">Page HTML.</param>
     /// <returns>True when the cheap pre-filter matches.</returns>
-    internal static bool MayHaveExternalUrls(ReadOnlySpan<byte> html) =>
-        html.IndexOf("http"u8) >= 0;
+    internal static bool MayHaveExternalUrls(ReadOnlySpan<byte> html)
+    {
+        if (html.IndexOf("http"u8) >= 0)
+        {
+            return true;
+        }
+
+        var cursor = 0;
+        while (cursor < html.Length)
+        {
+            var start = html[cursor..].IndexOfAny((byte)'h', (byte)'H');
+            if (start < 0)
+            {
+                return false;
+            }
+
+            var candidate = cursor + start;
+            if (AsciiByteHelpers.StartsWithIgnoreAsciiCase(html, candidate, "http"u8))
+            {
+                return true;
+            }
+
+            cursor = candidate + 1;
+        }
+
+        return false;
+    }
 
     /// <summary>Records every external URL <see cref="Rewrite"/> would have localized, without modifying <paramref name="html"/>.</summary>
     /// <param name="html">Page HTML.</param>
@@ -27,7 +52,7 @@ internal static class ExternalUrlScanner
     /// <param name="auditSet">Concurrent byte-array-keyed set the URLs are added to (the value is unused).</param>
     internal static void Audit(ReadOnlySpan<byte> html, HostFilter filter, ConcurrentDictionary<byte[], byte> auditSet)
     {
-        UrlAuditContext ctx = new(filter, auditSet);
+        UrlAuditContext ctx = new(filter, auditSet.AsUtf8Lookup());
         AssetAttributeBytes.AuditInto(html, ctx);
         SrcsetBytes.AuditInto(html, ctx);
         CssUrlBytes.AuditInto(html, ctx);
@@ -51,13 +76,8 @@ internal static class ExternalUrlScanner
                 break;
             }
 
-            var p = cursor + rel;
-            if (TryDispatchAt(html, p, ctx, sink, ref lastEmit, out var advanceTo))
-            {
-                changed = true;
-            }
-
-            cursor = advanceTo > p ? advanceTo : p + 1;
+            changed |= TryDispatchAt(html, cursor + rel, ctx, sink, ref lastEmit, out var advanceTo);
+            cursor = advanceTo;
         }
 
         if (!changed)

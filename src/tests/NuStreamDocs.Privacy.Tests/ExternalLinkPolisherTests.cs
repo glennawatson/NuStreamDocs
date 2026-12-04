@@ -67,6 +67,18 @@ public class ExternalLinkPolisherTests
         await Assert.That(output).Contains("\"https://example.com/p\"");
     }
 
+    /// <summary>Returns upgraded image bytes even when both anchor options are disabled.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Polish_OnlyMixedContentEnabled_ReturnsUpgradedImageBytes()
+    {
+        var options = PrivacyOptions.Default with { AddRelNoOpener = false, AddTargetBlank = false, UpgradeMixedContent = true };
+        var output = Polish("<img src='http://cdn.test/file.png'>", options);
+
+        await Assert.That(ExternalLinkPolisher.MayHaveExternalLinks("<img src='http://cdn.test/file.png'>"u8)).IsTrue();
+        await Assert.That(output).IsEqualTo("<img src='https://cdn.test/file.png'>");
+    }
+
     /// <summary><c>target="_blank"</c> is opt-in; off by default.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

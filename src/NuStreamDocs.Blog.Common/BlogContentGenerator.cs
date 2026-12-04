@@ -2,6 +2,8 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using NuStreamDocs.Blog.Common.Logging;
 using NuStreamDocs.Common;
@@ -29,31 +31,55 @@ public static class BlogContentGenerator
     /// <param name="sink">Destination synthetic-page sink the rendered pages are added to.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>One path-only nav entry per post, ascending Order (0 = newest); empty when there are no posts. The blog index page's own nav entry is the caller's responsibility.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ValueTask<SyntheticNavEntry[]> GenerateAsync(
         ILogger logger,
         in BlogGenerationOptions options,
         SyntheticPageSink sink,
+        in CancellationToken cancellationToken) => GenerateAsync(logger, options, sink, [], cancellationToken);
+
+    /// <summary>Generates pages and appends post navigation to its existing section entries.</summary>
+    /// <param name="logger">Logger for diagnostics.</param>
+    /// <param name="options">Generation options.</param>
+    /// <param name="sink">Destination for generated pages.</param>
+    /// <param name="sectionEntries">Entries to place ahead of the generated post entries.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Combined navigation entries, or the section entries alone when no posts are found.</returns>
+    internal static ValueTask<SyntheticNavEntry[]> GenerateAsync(
+        ILogger logger,
+        in BlogGenerationOptions options,
+        SyntheticPageSink sink,
+        SyntheticNavEntry[] sectionEntries,
         in CancellationToken cancellationToken)
     {
         options.Validate();
-        return GenerateCoreAsync(logger, options, sink, cancellationToken);
+        try
+        {
+            return new(Generate(logger, options, sink, sectionEntries, cancellationToken));
+        }
+        catch (Exception exception)
+        {
+            // Generation does not yield. Keep faults and cancellation on the returned operation.
+            var builder = AsyncValueTaskMethodBuilder<SyntheticNavEntry[]>.Create();
+            builder.SetException(exception);
+            return builder.Task;
+        }
     }
 
     /// <summary>Scans posts and registers the generated index + archive pages.</summary>
     /// <param name="logger">Logger for diagnostics.</param>
     /// <param name="options">Generation options.</param>
     /// <param name="sink">Destination synthetic-page sink.</param>
+    /// <param name="sectionEntries">Entries to place ahead of the generated post entries.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Per-post nav entries (publish-date-descending); empty when there are no posts.</returns>
-    private static async ValueTask<SyntheticNavEntry[]> GenerateCoreAsync(
+    /// <returns>Combined navigation entries, with posts in publish-date-descending order.</returns>
+    private static SyntheticNavEntry[] Generate(
         ILogger logger,
         BlogGenerationOptions options,
         SyntheticPageSink sink,
+        SyntheticNavEntry[] sectionEntries,
         CancellationToken cancellationToken)
     {
-        // Fully synchronous today, but the entry point keeps its async signature so
-        // future I/O-bound enrichments (e.g. remote feed merging) don't break callers.
-        await Task.CompletedTask.ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
 
         BlogLoggingHelper.LogDiscoveryStart(logger, options.PostsRoot.Value);
@@ -70,7 +96,7 @@ public static class BlogContentGenerator
 
         if (posts.Length is 0)
         {
-            return [];
+            return sectionEntries;
         }
 
         // The scanner returns posts newest-first; carry that into the nav by handing each post an
@@ -78,10 +104,12 @@ public static class BlogContentGenerator
         // nodes, replacing the default filename sort, so a date-prefixed blog section reads
         // newest-first by default. Path-only — no title — so each disk page keeps its own
         // frontmatter title.
-        var navEntries = new SyntheticNavEntry[posts.Length];
+        var navEntries = new SyntheticNavEntry[sectionEntries.Length + posts.Length];
+        sectionEntries.AsSpan().CopyTo(navEntries);
+        var postEntries = navEntries.AsSpan(sectionEntries.Length);
         for (var i = 0; i < posts.Length; i++)
         {
-            navEntries[i] = new(posts[i].RelativePath, null, i, false);
+            postEntries[i] = new(posts[i].RelativePath, null, i, false);
         }
 
         var indexDirectory = options.IndexPath.Directory;
@@ -116,7 +144,7 @@ public static class BlogContentGenerator
             var safeSlugBytes = BlogSlugifier.Slugify(tag, fallback);
             var slugFileName = (UrlPath)($"{Encoding.UTF8.GetString(safeSlugBytes)}.md");
             writer.ResetWrittenCount();
-            BlogIndexEmitter.WriteTagArchive(writer, tag, [.. postsForTag], archiveDirectoryRelativeUtf8);
+            BlogIndexEmitter.WriteTagArchiveFromPosts(writer, tag, CollectionsMarshal.AsSpan(postsForTag), archiveDirectoryRelativeUtf8);
             sink.Add(new(archiveSubdir.UrlJoin(slugFileName), writer.WrittenSpan.ToArray()));
             archiveCount++;
         }
@@ -137,23 +165,15 @@ public static class BlogContentGenerator
         }
 
         // BCL boundary: Path.GetRelativePath returns a string; the result is encoded to UTF-8 immediately.
-        var relative = Path.GetRelativePath(docsRoot.Value, absoluteDirectory.Value);
-        if (string.IsNullOrEmpty(relative) || relative is ".")
+        DirectoryPath relative = Path.GetRelativePath(docsRoot.Value, absoluteDirectory.Value);
+        if (relative.Value is ".")
         {
             return [];
         }
 
-        var dst = new byte[Encoding.UTF8.GetByteCount(relative)];
-        var written = Encoding.UTF8.GetBytes(relative, dst);
-        for (var i = 0; i < written; i++)
-        {
-            if (dst[i] is (byte)'\\')
-            {
-                dst[i] = (byte)'/';
-            }
-        }
-
-        return dst;
+        var bytes = Utf8Encoder.Encode(relative.Value);
+        bytes.AsSpan().Replace((byte)'\\', (byte)'/');
+        return bytes;
     }
 
     /// <summary>Buckets posts by tag with deterministic ordering.</summary>

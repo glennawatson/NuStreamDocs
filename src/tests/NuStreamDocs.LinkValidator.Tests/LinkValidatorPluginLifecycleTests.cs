@@ -35,6 +35,19 @@ public class LinkValidatorPluginLifecycleTests
         await Assert.That(diags.Length).IsEqualTo(0);
     }
 
+    /// <summary>Enabling the shared external client does not send a request when a site has no external links.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task ExternalCheckingOfAnAllLocalSiteDoesNotRequireNetwork(CancellationToken cancellationToken)
+    {
+        using ScratchDir temp = new();
+        await File.WriteAllTextAsync(Path.Combine(temp.Root, "index.html"), "<a href=\"/\">Home</a>", cancellationToken);
+        var plugin = new LinkValidatorPlugin(LinkValidatorOptions.Default with { StrictExternal = true });
+        var diagnostics = await plugin.RunAsync(temp.Root, cancellationToken);
+        await Assert.That(diagnostics).IsEmpty();
+    }
+
     /// <summary>Disposable scratch directory.</summary>
     private sealed class ScratchDir : IDisposable
     {

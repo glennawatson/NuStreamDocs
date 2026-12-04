@@ -3,7 +3,9 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text;
+using CsCheck;
 using NuStreamDocs.Markdown.Common;
 
 namespace NuStreamDocs.MarkdownExtensions.Tests;
@@ -11,6 +13,9 @@ namespace NuStreamDocs.MarkdownExtensions.Tests;
 /// <summary>Unit tests for the shared CodeAwareRewriter scan loop.</summary>
 public class CodeAwareRewriterTests
 {
+    /// <summary>Gets the marker recognized by the test probe.</summary>
+    private static ReadOnlySpan<byte> ReplacementMarker => "[X]"u8;
+
     /// <summary>Empty source produces empty output.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -19,6 +24,28 @@ public class CodeAwareRewriterTests
         ArrayBufferWriter<byte> sink = new();
         CodeAwareRewriter.Run([], sink, NoopProbe);
         await Assert.That(sink.WrittenCount).IsEqualTo(0);
+    }
+
+    /// <summary>Scan tables retain all byte values and always include the code openers.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task ScanBytesIncludeUniqueMarkersAndCodeOpeners()
+    {
+        const int CopiesPerMarker = 2;
+        var allBytes = new byte[CopiesPerMarker * (byte.MaxValue + 1)];
+        for (var i = 0; i < allBytes.Length; i++)
+        {
+            allBytes[i] = (byte)(i % (byte.MaxValue + 1));
+        }
+
+        var codeOnly = CodeAwareRewriter.CreateScanBytes([]);
+        var allValues = CodeAwareRewriter.CreateScanBytes(allBytes);
+        for (var i = 0; i <= byte.MaxValue; i++)
+        {
+            var value = (byte)i;
+            await Assert.That(codeOnly.Contains(value)).IsEqualTo("`~"u8.Contains(value));
+            await Assert.That(allValues.Contains(value)).IsTrue();
+        }
     }
 
     /// <summary>Bytes pass through verbatim when the probe never matches.</summary>
@@ -65,6 +92,42 @@ public class CodeAwareRewriterTests
         await Assert.That(output).Contains("after <x/>");
     }
 
+    /// <summary>The candidate scan matches the original loop on mixed text, markers, and code.</summary>
+    /// <param name="cancellationToken">Cancellation for the generated examples.</param>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void CandidateScanMatchesOriginalLoop(CancellationToken cancellationToken)
+    {
+        byte[][] tokens =
+        [
+            [.. "ordinary prose "u8], [.. ReplacementMarker], [.. "[miss"u8], [.. "\n"u8], [.. "\r\n"u8],
+            [.. "`[X]`"u8], [.. "``[X]```"u8], [.. "```\n[X]\n```\n"u8], [.. "~~~\n[X]\n~~~\n"u8],
+            [.. "~"u8], [.. "["u8], [.. "```bad` [X]\n"u8], [0xFF, 0x00],
+        ];
+        var scanBytes = CodeAwareRewriter.CreateScanBytes("["u8);
+        Gen.Int[0, tokens.Length - 1].Array[0, 128].Sample(
+            sequence =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var source = new ArrayBufferWriter<byte>();
+                for (var i = 0; i < sequence.Length; i++)
+                {
+                    source.Write(tokens[sequence[i]]);
+                }
+
+                var original = new ArrayBufferWriter<byte>();
+                var candidate = new ArrayBufferWriter<byte>();
+                var streamed = new ArrayBufferWriter<byte>();
+                CodeAwareRewriter.Run(source.WrittenSpan, original, AngleBracketX);
+                CodeAwareRewriter.Run(source.WrittenSpan, candidate, AngleBracketX, scanBytes);
+                CodeAwareRewriter.Run(source.WrittenSpan, new ForwardingWriter(streamed), AngleBracketX, scanBytes);
+                return candidate.WrittenSpan.SequenceEqual(original.WrittenSpan)
+                    && streamed.WrittenSpan.SequenceEqual(original.WrittenSpan);
+            },
+            iter: 512,
+            threads: 1);
+    }
+
     /// <summary>Probe that always returns false leaves source unchanged.</summary>
     /// <param name="source">Source.</param>
     /// <param name="offset">Cursor.</param>
@@ -89,14 +152,31 @@ public class CodeAwareRewriterTests
         IBufferWriter<byte> writer,
         out int consumed)
     {
-        if (source[offset..].StartsWith("[X]"u8))
+        if (source[offset..].StartsWith(ReplacementMarker))
         {
             writer.Write("<x/>"u8);
-            consumed = "[X]"u8.Length;
+            consumed = ReplacementMarker.Length;
             return true;
         }
 
         consumed = 0;
         return false;
+    }
+
+    /// <summary>Uses the generic output path without exposing the buffer's contiguous storage.</summary>
+    /// <param name="buffer">Destination collecting the output.</param>
+    private sealed class ForwardingWriter(ArrayBufferWriter<byte> buffer) : IBufferWriter<byte>
+    {
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Advance(int count) => buffer.Advance(count);
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Memory<byte> GetMemory(int sizeHint) => buffer.GetMemory(sizeHint);
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Span<byte> GetSpan(int sizeHint) => buffer.GetSpan(sizeHint);
     }
 }

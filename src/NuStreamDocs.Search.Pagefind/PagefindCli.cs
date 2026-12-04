@@ -60,19 +60,101 @@ public static class PagefindCli
             return false;
         }
 
-        var binary = ResolveBinaryPath(options.BinaryPath);
-        return binary is { } binaryPath
-            ? await InvokeAsync(binaryPath, siteRoot, options, logger, processFactory, cancellationToken).ConfigureAwait(false)
-            : HandleMissingBinary(logger);
+        var binary = ResolveHostBinary(options.BinaryPath);
+        return await RunResolvedAsync(binary, siteRoot, options, logger, processFactory, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Either throws a strict-mode error or logs a soft warning.</summary>
+    /// <summary>Runs the resolved executable or reports an unavailable binary.</summary>
+    /// <param name="binary">Executable path, or null when no binary was found.</param>
+    /// <param name="siteRoot">Rendered site directory.</param>
+    /// <param name="options">Failure behavior.</param>
     /// <param name="logger">Diagnostic logger.</param>
-    /// <returns>Always false (the soft path).</returns>
-    private static bool HandleMissingBinary(ILogger logger)
+    /// <param name="processFactory">Creates the process owned by this invocation.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>True only if indexing succeeds.</returns>
+    internal static Task<bool> RunResolvedAsync(
+        FilePath? binary,
+        DirectoryPath siteRoot,
+        in PagefindOptions options,
+        ILogger logger,
+        Func<IPagefindProcess> processFactory,
+        CancellationToken cancellationToken)
     {
+        if (binary is { } binaryPath)
+        {
+            return InvokeAsync(binaryPath, siteRoot, options, logger, processFactory, cancellationToken);
+        }
+
         PagefindCliLogging.LogBinaryMissing(logger, RuntimeInformation.RuntimeIdentifier);
-        return false;
+        return Task.FromResult(false);
+    }
+
+    /// <summary>Locates the Pagefind binary for the host platform.</summary>
+    /// <param name="explicitOverride">User-supplied override; tried first.</param>
+    /// <returns>The first existing executable path, or null when none exists.</returns>
+    internal static FilePath? ResolveHostBinary(in FilePath explicitOverride)
+    {
+        var windows = OperatingSystem.IsWindows();
+        var binary = ResolveBundledBinary(
+            explicitOverride,
+            AppContext.BaseDirectory,
+            RuntimeInformation.RuntimeIdentifier,
+            RuntimeInformation.OSArchitecture,
+            windows,
+            OperatingSystem.IsMacOS());
+        return binary ?? ResolveSearchPath(Environment.GetEnvironmentVariable("PATH"), windows);
+    }
+
+    /// <summary>Locates Pagefind at a configured path or in a bundled runtime.</summary>
+    /// <param name="explicitOverride">User-supplied override; tried first.</param>
+    /// <param name="baseDirectory">Application directory containing bundled runtimes.</param>
+    /// <param name="runtimeIdentifier">Host runtime identifier.</param>
+    /// <param name="architecture">Host operating system architecture.</param>
+    /// <param name="windows">Whether the host is Windows.</param>
+    /// <param name="macOs">Whether the host is macOS.</param>
+    /// <returns>The first existing executable path, or null when none exists.</returns>
+    internal static FilePath? ResolveBundledBinary(
+        in FilePath explicitOverride,
+        in DirectoryPath baseDirectory,
+        in ApiCompatString runtimeIdentifier,
+        Architecture architecture,
+        bool windows,
+        bool macOs)
+    {
+        if (!explicitOverride.IsEmpty && File.Exists(explicitOverride.Value))
+        {
+            return explicitOverride.Value;
+        }
+
+        var fileName = ExecutableName(windows);
+        var probe = Path.Combine(baseDirectory.Value, "runtimes", runtimeIdentifier.ToStringValue(), "native", fileName);
+        if (File.Exists(probe))
+        {
+            return probe;
+        }
+
+        var fallback = Path.Combine(baseDirectory.Value, "runtimes", FallbackRid(architecture, windows, macOs), "native", fileName);
+        return File.Exists(fallback) ? new FilePath(fallback) : (FilePath?)null;
+    }
+
+    /// <summary>Searches the configured executable directories in order.</summary>
+    /// <param name="searchPath">The operating system search path.</param>
+    /// <param name="windows">Whether the host is Windows.</param>
+    /// <returns>The first matching path, or null when none exists.</returns>
+    internal static FilePath? ResolveSearchPath(in ApiCompatString searchPath, bool windows)
+    {
+        var fileName = ExecutableName(windows);
+        var pathDirs = searchPath.ToStringValue().Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < pathDirs.Length; i++)
+        {
+            var candidate = Path.Combine(pathDirs[i], fileName);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Spawns Pagefind, waits for exit, and reports success based on the exit code.</summary>
@@ -115,7 +197,7 @@ public static class PagefindCli
             return false;
         }
 
-        PagefindCliLogging.LogSucceeded(logger, ClampToInt(result.StdoutBytes), stderrSink.WrittenCount);
+        PagefindCliLogging.LogSucceeded(logger, int.CreateSaturating(result.StdoutBytes), stderrSink.WrittenCount);
         return true;
     }
 
@@ -261,68 +343,27 @@ public static class PagefindCli
         }
     }
 
-    /// <summary>Saturating cast from <see cref="long"/> to <see cref="int"/>.</summary>
-    /// <param name="value">Source value.</param>
-    /// <returns>Clamped value.</returns>
-    private static int ClampToInt(long value) => value > int.MaxValue ? int.MaxValue : (int)value;
+    /// <summary>Returns the platform's executable file name.</summary>
+    /// <param name="windows">Whether the host is Windows.</param>
+    /// <returns>Executable file name.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ApiCompatString ExecutableName(bool windows) => windows ? "pagefind.exe" : "pagefind";
 
-    /// <summary>Resolves the absolute path of the Pagefind binary to invoke, or null on miss.</summary>
-    /// <param name="explicitOverride">User-supplied override; tried first.</param>
-    /// <returns>An absolute path that exists on disk, or null.</returns>
-    private static FilePath? ResolveBinaryPath(in FilePath explicitOverride)
-    {
-        if (!explicitOverride.IsEmpty && File.Exists(explicitOverride.Value))
-        {
-            return explicitOverride.Value;
-        }
-
-        var rid = RuntimeInformation.RuntimeIdentifier;
-        var fileName = OperatingSystem.IsWindows() ? "pagefind.exe" : "pagefind";
-        var probe = Path.Combine(AppContext.BaseDirectory, "runtimes", rid, "native", fileName);
-        if (File.Exists(probe))
-        {
-            return probe;
-        }
-
-        // Broader-RID fallback for hosts that report a more specific RID (e.g. linux-musl-x64
-        // when only linux-x64 is bundled).
-        var fallback = Path.Combine(AppContext.BaseDirectory, "runtimes", FallbackRid(), "native", fileName);
-        if (File.Exists(fallback))
-        {
-            return fallback;
-        }
-
-        // PATH lookup — last-resort developer convenience when natives haven't been bundled.
-        var pathDirs = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
-        for (var i = 0; i < pathDirs.Length; i++)
-        {
-            var candidate = Path.Combine(pathDirs[i], fileName);
-            if (File.Exists(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>Maps the host's specific RID to the broader RID folder we ship.</summary>
+    /// <summary>Returns the bundled runtime folder for the platform.</summary>
+    /// <param name="architecture">Host operating system architecture.</param>
+    /// <param name="windows">Whether the host is Windows.</param>
+    /// <param name="macOs">Whether the host is macOS.</param>
     /// <returns>A broad RID like <c>linux-x64</c>.</returns>
-    private static string FallbackRid()
+    private static ApiCompatString FallbackRid(Architecture architecture, bool windows, bool macOs)
     {
-        var arch = RuntimeInformation.OSArchitecture switch
-        {
-            Architecture.X64 => "x64",
-            Architecture.Arm64 => "arm64",
-            _ => "x64"
-        };
+        ApiCompatString arch = architecture is Architecture.Arm64 ? "arm64" : "x64";
 
-        if (OperatingSystem.IsWindows())
+        if (windows)
         {
-            return $"win-{arch}";
+            return StringCompose.Concat("win-", arch);
         }
 
-        return OperatingSystem.IsMacOS() ? $"osx-{arch}" : $"linux-{arch}";
+        ApiCompatString prefix = macOs ? "osx-" : "linux-";
+        return StringCompose.Concat(prefix, arch);
     }
 }

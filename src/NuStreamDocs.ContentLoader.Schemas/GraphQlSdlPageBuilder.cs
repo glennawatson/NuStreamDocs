@@ -40,7 +40,8 @@ internal static class GraphQlSdlPageBuilder
 
         var titleBytes = Encoding.UTF8.GetBytes(title);
         var targetPath = SchemaSourceHelper.BuildTargetPath(routePrefix, title);
-        var writer = new ArrayBufferWriter<byte>(InitialBufferCapacity);
+        using var rental = PageBuilderPool.Rent(InitialBufferCapacity);
+        var writer = rental.Writer;
         SchemaSourceHelper.WriteFrontMatterTitle(writer, titleBytes);
 
         for (var i = 0; i < definitions.Count; i++)

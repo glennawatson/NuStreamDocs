@@ -4,6 +4,7 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Net;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -40,13 +41,13 @@ public static class ExternalLinkValidator
 
         ConcurrentBag<LinkDiagnostic> diagnostics = [];
         List<Task> hostTasks = [with(byHost.Count)];
-        foreach (var (host, urls) in byHost)
+        foreach (var urls in byHost.Values)
         {
-            hostTasks.Add(ProcessHostAsync(host, urls, options, httpClient, diagnostics, cancellationToken));
+            hostTasks.Add(ProcessHostAsync(urls, options, httpClient, diagnostics, cancellationToken));
         }
 
         await Task.WhenAll(hostTasks).ConfigureAwait(false);
-        return [.. diagnostics];
+        return diagnostics.ToArray();
     }
 
     /// <summary>Buckets every external URL in the corpus by host, recording each occurrence's source page.</summary>
@@ -79,7 +80,6 @@ public static class ExternalLinkValidator
     }
 
     /// <summary>Runs the per-host pipeline against every URL in the bucket.</summary>
-    /// <param name="host">Host name (used only for diagnostics).</param>
     /// <param name="hits">URLs targeting this host.</param>
     /// <param name="options">Validator options.</param>
     /// <param name="httpClient">Shared HTTP client.</param>
@@ -91,15 +91,15 @@ public static class ExternalLinkValidator
         "CA2025:Ensure tasks using 'IDisposable' instances complete before the instances are disposed",
         Justification = "Task.WhenAll(tasks) is awaited inside the using scope, so the SemaphoreSlim lives until every per-URL task has completed.")]
     private static async Task ProcessHostAsync(
-        string host,
         List<ExternalHit> hits,
         ExternalLinkValidatorOptions options,
         HttpClient httpClient,
         ConcurrentBag<LinkDiagnostic> sink,
         CancellationToken cancellationToken)
     {
-        _ = host;
-        var pipeline = BuildPipeline(options);
+        var limiter = ExternalLinkPipelineFactory.CreateHostLimiter(options);
+        await using var ownedLimiter = limiter.ConfigureAwait(false);
+        var pipeline = ExternalLinkPipelineFactory.Create(options, limiter);
         using SemaphoreSlim concurrency = new(options.MaxConcurrencyPerHost, options.MaxConcurrencyPerHost);
         List<Task> tasks = [with(hits.Count)];
         for (var i = 0; i < hits.Count; i++)
@@ -122,7 +122,7 @@ public static class ExternalLinkValidator
     /// <returns>A task representing the request.</returns>
     private static async Task CheckOneAsync(
         ExternalHit hit,
-        ResiliencePipeline pipeline,
+        ResiliencePipeline<HttpCheckResult> pipeline,
         HttpClient httpClient,
         ExternalLinkValidatorOptions options,
         SemaphoreSlim concurrency,
@@ -132,7 +132,7 @@ public static class ExternalLinkValidator
         await concurrency.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await pipeline.ExecuteAsync(
+            var result = await pipeline.ExecuteAsync(
                 static async (state, ct) =>
                 {
                     using HttpRequestMessage request = new(HttpMethod.Head, state.Hit.Uri);
@@ -143,19 +143,17 @@ public static class ExternalLinkValidator
                     using var response = await state.Client
                         .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
                         .ConfigureAwait(false);
-                    if (!response.IsSuccessStatusCode)
-                    {
-                        state.Sink.Add(new(
-                            state.Hit.SourcePage,
-                            state.Hit.Url,
-                            LinkSeverity.Error,
-                            BuildHttpErrorMessage((int)response.StatusCode, response.ReasonPhrase, state.Hit.Url)));
-                    }
+                    return new HttpCheckResult(response.StatusCode, response.ReasonPhrase);
                 },
-                (Hit: hit, Client: httpClient, Options: options, Sink: sink),
+                (Hit: hit, Client: httpClient, Options: options),
                 cancellationToken).ConfigureAwait(false);
+
+            if (result.StatusCode is < HttpStatusCode.OK or >= HttpStatusCode.MultipleChoices)
+            {
+                sink.Add(new(hit.SourcePage, hit.Url, LinkSeverity.Error, BuildHttpErrorMessage(result, hit.Url)));
+            }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             sink.Add(new(
                 hit.SourcePage,
@@ -169,30 +167,32 @@ public static class ExternalLinkValidator
         }
     }
 
-    /// <summary>Builds a Polly pipeline combining sliding-window rate limiting with exponential-backoff retry.</summary>
-    /// <param name="options">Validator options.</param>
-    /// <returns>The configured pipeline.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ResiliencePipeline BuildPipeline(ExternalLinkValidatorOptions options) =>
-        ExternalLinkPipelineFactory.Create(options);
-
-    /// <summary>Composes the HTTP-error diagnostic message via <see cref="StringCompose"/> (one explicit allocation per leaf concat).</summary>
-    /// <param name="statusCode">HTTP status code.</param>
-    /// <param name="reasonPhrase">HTTP reason phrase (may be null).</param>
+    /// <summary>Describes the HTTP response that made a link fail.</summary>
+    /// <param name="result">Final HTTP response.</param>
     /// <param name="url">Source link URL.</param>
     /// <returns>Composed message.</returns>
-    private static string BuildHttpErrorMessage(int statusCode, string? reasonPhrase, UrlPath url)
-    {
-        var reason = reasonPhrase ?? string.Empty;
-        return StringCompose.ConcatInt(
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ApiCompatString BuildHttpErrorMessage(in HttpCheckResult result, UrlPath url) =>
+        StringCompose.ConcatInt(
             "HTTP ",
-            statusCode,
-            StringCompose.Concat(" ", reason, " for ", url.Value));
-    }
+            (int)result.StatusCode,
+            StringCompose.Concat(" ", result.ReasonPhrase, " for ", url.Value));
 
     /// <summary>One external-URL occurrence: source page plus the parsed URI.</summary>
     /// <param name="SourcePage">Page URL the link came from.</param>
     /// <param name="Url">Raw URL.</param>
     /// <param name="Uri">Parsed URI.</param>
     internal readonly record struct ExternalHit(UrlPath SourcePage, UrlPath Url, Uri Uri);
+
+    /// <summary>HTTP outcome retained after disposing a response.</summary>
+    /// <param name="StatusCode">HTTP status code.</param>
+    /// <param name="ReasonPhrase">HTTP reason phrase.</param>
+    internal readonly record struct HttpCheckResult(HttpStatusCode StatusCode, ApiCompatString ReasonPhrase)
+    {
+        /// <summary>Highest status code in the HTTP server error class.</summary>
+        private const int LastServerError = 599;
+
+        /// <summary>Gets whether the server should be tried again.</summary>
+        internal bool IsServerError => StatusCode is >= HttpStatusCode.InternalServerError && (int)StatusCode <= LastServerError;
+    }
 }

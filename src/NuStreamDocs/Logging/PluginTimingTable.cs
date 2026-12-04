@@ -70,7 +70,8 @@ public sealed class PluginTimingTable
         PluginTimingLoggingHelper.LogPluginTimingHeader(logger);
         for (var i = 0; i < rows.Length; i++)
         {
-            var (name, seconds) = rows[i];
+            var (name, elapsedTicks) = rows[i];
+            var seconds = GetSeconds(elapsedTicks);
             if (seconds < SignificantSeconds)
             {
                 PluginTimingLoggingHelper.LogPluginTimingDebug(logger, name, seconds);
@@ -91,20 +92,29 @@ public sealed class PluginTimingTable
             ? throw new ArgumentException(EmptyPluginNameMessage, nameof(pluginName))
             : new(this, pluginName);
 
-    /// <summary>Returns a snapshot sorted by total time descending; primarily for tests.</summary>
-    /// <returns>Per-plugin (UTF-8 name bytes, total seconds) entries.</returns>
-    internal (byte[] Name, double Seconds)[] Snapshot()
+    /// <summary>Measures a build hook, reusing the recorded name when it is already known.</summary>
+    /// <param name="pluginName">Name borrowed from the plugin.</param>
+    /// <returns>A scope that records the elapsed time on disposal.</returns>
+    internal MeasurementScope MeasureHook(ReadOnlySpan<byte> pluginName)
     {
-        KeyValuePair<byte[], long>[] pairs = [.. _ticks];
-        var result = new (byte[], double)[pairs.Length];
-        for (var i = 0; i < pairs.Length; i++)
-        {
-            result[i] = (pairs[i].Key, Stopwatch.GetElapsedTime(0, pairs[i].Value).TotalSeconds);
-        }
-
-        Array.Sort(result, static (a, b) => b.Item2.CompareTo(a.Item2));
-        return result;
+        var names = _ticks.GetAlternateLookup<ReadOnlySpan<byte>>();
+        return names.TryGetValue(pluginName, out var recordedName, out _) ? new(this, recordedName) : Measure(pluginName);
     }
+
+    /// <summary>Returns a snapshot sorted by total time descending; primarily for tests.</summary>
+    /// <returns>Per-plugin UTF-8 names and cumulative stopwatch ticks.</returns>
+    internal KeyValuePair<byte[], long>[] Snapshot()
+    {
+        var pairs = _ticks.ToArray();
+        Array.Sort(pairs, static (a, b) => GetSeconds(b.Value).CompareTo(GetSeconds(a.Value)));
+        return pairs;
+    }
+
+    /// <summary>Converts cumulative stopwatch ticks to seconds.</summary>
+    /// <param name="ticks">Total elapsed stopwatch ticks.</param>
+    /// <returns>Elapsed seconds.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double GetSeconds(long ticks) => Stopwatch.GetElapsedTime(0, ticks).TotalSeconds;
 
     /// <summary>Disposable scope returned from <see cref="Measure"/>; captures <see cref="Stopwatch.GetTimestamp"/> at entry and accumulates the delta on disposal.</summary>
     /// <param name="Table">Timing totals to update.</param>

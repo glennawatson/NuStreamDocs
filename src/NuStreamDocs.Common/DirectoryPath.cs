@@ -156,7 +156,7 @@ public readonly record struct DirectoryPath(string Value)
         }
 
         var relative = Path.GetRelativePath(Value, absolute.Value);
-        return new(Path.DirectorySeparatorChar is '/' ? relative : relative.Replace('\\', '/'));
+        return new(NormalizeRelativePath(relative, Path.DirectorySeparatorChar));
     }
 
     /// <summary>Returns <paramref name="absolute"/> rewritten relative to this directory.</summary>
@@ -170,7 +170,7 @@ public readonly record struct DirectoryPath(string Value)
         }
 
         var relative = Path.GetRelativePath(Value, absolute.Value);
-        return new(Path.DirectorySeparatorChar is '/' ? relative : relative.Replace('\\', '/'));
+        return new(NormalizeRelativePath(relative, Path.DirectorySeparatorChar));
     }
 
     /// <summary>Determines if the directory exists or not.</summary>
@@ -275,4 +275,12 @@ public readonly record struct DirectoryPath(string Value)
 
     /// <inheritdoc/>
     public override string ToString() => Value ?? string.Empty;
+
+    /// <summary>Converts native relative-path separators to forward slashes.</summary>
+    /// <param name="relativePath">A relative file or directory path.</param>
+    /// <param name="directorySeparator">The filesystem's native directory separator.</param>
+    /// <returns>The same path with forward-slash separators.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ApiCompatString NormalizeRelativePath(ApiCompatString relativePath, char directorySeparator) =>
+        directorySeparator is '/' ? relativePath : new(relativePath.ToStringValue().Replace('\\', '/'));
 }

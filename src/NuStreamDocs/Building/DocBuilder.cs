@@ -23,9 +23,6 @@ public sealed class DocBuilder
     /// <summary>Initial slot capacity for registered plugins.</summary>
     private const int InitialPluginCapacity = 16;
 
-    /// <summary>Allows post-render output to grow beyond the input size.</summary>
-    private const int RenderBufferMultiplier = 2;
-
     /// <summary>Explains why plugin registration requires an explicit type argument.</summary>
     private const string PluginTypeArgumentJustification =
         "TPlugin is intentionally the only input — the AOT-clean registration pattern is "
@@ -415,7 +412,7 @@ public sealed class DocBuilder
         ArrayBufferWriter<byte> html,
         in CancellationToken cancellationToken)
     {
-        _ = cancellationToken;
+        cancellationToken.ThrowIfCancellationRequested();
         MarkdownRenderer.Render(source.Span, html);
 
         var snapshot = PostRendersForRegisteredPlugins();
@@ -430,19 +427,16 @@ public sealed class DocBuilder
         try
         {
             input.Writer.Write(html.WrittenSpan);
-            var final = ApplyPostRendersExternal(
+            owned = BuildPipelinePageProcessor.ApplyPostRenders(
                 input,
                 out scratch,
                 source.Span,
-                snapshot,
+                snapshot.PostRenders,
+                snapshot.PluginNames,
                 relativePath,
                 _renderTiming);
             html.ResetWrittenCount();
-            html.Write(final.Writer.WrittenSpan);
-            if (!final.Equals(input))
-            {
-                owned = final;
-            }
+            html.Write(owned.Writer.WrittenSpan);
         }
         finally
         {
@@ -464,65 +458,6 @@ public sealed class DocBuilder
     /// <returns>The registered plugins followed by the enabled built-ins.</returns>
     internal IPlugin[] BuildPluginArray() =>
         _rocketLoaderOptOut ? [.. _plugins, new RocketLoaderOptOutPlugin()] : [.. _plugins];
-
-    /// <summary>External adapter mirroring <c>BuildPipeline.ApplyPostRenders</c> for the standalone <see cref="RenderPageAsync"/> path.</summary>
-    /// <param name="input">Rental holding the rendered HTML.</param>
-    /// <param name="scratch">Receives the spare rental the caller disposes; default when no rental was rented.</param>
-    /// <param name="source">Original markdown bytes (passed via context).</param>
-    /// <param name="snapshot">Sorted post-render participants and their names.</param>
-    /// <param name="relativePath">Page path relative to the input root.</param>
-    /// <param name="pluginTiming">Per-plugin time accumulator.</param>
-    /// <returns>The rental whose writer holds the final post-render HTML.</returns>
-    private static PageBuilderRental ApplyPostRendersExternal(
-        in PageBuilderRental input,
-        out PageBuilderRental scratch,
-        ReadOnlySpan<byte> source,
-        PostRenderSnapshot snapshot,
-        in FilePath relativePath,
-        PluginTimingTable pluginTiming)
-    {
-        var plugins = snapshot.PostRenders;
-        var anyRewrites = false;
-        for (var i = 0; i < plugins.Length; i++)
-        {
-            if (!plugins[i].NeedsRewrite(input.Writer.WrittenSpan))
-            {
-                continue;
-            }
-
-            anyRewrites = true;
-            break;
-        }
-
-        if (!anyRewrites)
-        {
-            scratch = default;
-            return input;
-        }
-
-        var back = PageBuilderPool.Rent(Math.Max(input.Writer.WrittenCount, source.Length) * RenderBufferMultiplier);
-        var front = input;
-        for (var i = 0; i < plugins.Length; i++)
-        {
-            var plugin = plugins[i];
-            if (!plugin.NeedsRewrite(front.Writer.WrittenSpan))
-            {
-                continue;
-            }
-
-            back.Writer.ResetWrittenCount();
-            PagePostRenderContext ctx = new(relativePath, source, front.Writer.WrittenSpan, back.Writer);
-            using (pluginTiming.MeasureStable(snapshot.PluginNames[i]))
-            {
-                plugin.PostRender(in ctx);
-            }
-
-            (front, back) = (back, front);
-        }
-
-        scratch = back;
-        return front;
-    }
 
     /// <summary>Gets the sorted post-render participants among the registered plugins.</summary>
     /// <returns>The post-render plugins in priority order with their names.</returns>

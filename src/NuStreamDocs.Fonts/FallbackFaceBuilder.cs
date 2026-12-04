@@ -67,13 +67,10 @@ public static class FallbackFaceBuilder
     /// <param name="fraction">Fraction (1.0 = 100%).</param>
     private static void WritePercent(IBufferWriter<byte> writer, double fraction)
     {
+        // These percentages come from Int32 font metrics. Finite values need at most 12 whole digits,
+        // and the invariant sign and three fractional digits also fit in the buffer.
         Span<byte> buffer = stackalloc byte[PercentBufferSize];
-        if (!(fraction * PercentScale).TryFormat(buffer, out var written, "0.###", CultureInfo.InvariantCulture))
-        {
-            written = 1;
-            buffer[0] = (byte)'0';
-        }
-
+        _ = (fraction * PercentScale).TryFormat(buffer, out var written, "0.###", CultureInfo.InvariantCulture);
         writer.Write(buffer[..written]);
         writer.Write("%"u8);
     }

@@ -4,7 +4,6 @@
 
 using System.Buffers;
 using System.Text;
-using NuStreamDocs.Markdown.Common;
 using NuStreamDocs.MarkdownExtensions.MdInHtml;
 
 namespace NuStreamDocs.MarkdownExtensions.Tests;
@@ -59,6 +58,51 @@ public class MdInHtmlRewriterTests
         await Assert.That(Rewrite(Source)).IsEqualTo(Expected);
     }
 
+    /// <summary>Common indentation is removed while deeper indentation, blank lines, and CRLF are retained.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Rewrite_IndentedCustomTag_PreservesRelativeIndentation()
+    {
+        const string Source = "<X-unit_2 markdown=\"1\">\r\n\t\tfirst\r\n\r\n    \tsecond</X-unit_2>";
+        const string Expected = "<X-unit_2>\n\n\r\nfirst\r\n\r\n  \tsecond\n\n</X-unit_2>";
+        await Assert.That(Rewrite(Source)).IsEqualTo(Expected);
+    }
+
+    /// <summary>Balances child tags of the same name when the opening tag includes whitespace before attributes.</summary>
+    /// <param name="separator">Whitespace after the nested tag name.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(" ")]
+    [Arguments("\t")]
+    [Arguments("\n")]
+    public async Task Rewrite_NestedTagWithAttributes_BalancesOutermostBlock(string separator)
+    {
+        var child = $"<section{separator}id=\"inner\">content</section>";
+        await Assert.That(Rewrite($"<section markdown=\"1\">{child}more</section>"))
+            .IsEqualTo($"<section>\n\n{child}more\n\n</section>");
+    }
+
+    /// <summary>Malformed tags cannot cause the rewriter to consume unrelated text.</summary>
+    /// <param name="source">HTML fragment with incomplete or nonmatching tags.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("literal <")]
+    [Arguments("literal <tag")]
+    [Arguments("<div markdown=>text</div>")]
+    [Arguments("<div markdown=\"1\">text</div")]
+    [Arguments("<div markdown=\"1\">text</divider>")]
+    [Arguments("<div markdown=\"1\"><divider>text")]
+    [Arguments("<div markdown=\"1\">content</div ")]
+    [Arguments("<div markdown=\"1\"><div ")]
+    public async Task Rewrite_TruncatedOrWrongClosingTag_PreservesInput(string source) =>
+        await Assert.That(Rewrite(source)).IsEqualTo(source);
+
+    /// <summary>Whitespace-only content does not invent any dedented text.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Rewrite_WhitespaceOnlyBody_RetainsBodyBytes() =>
+        await Assert.That(Rewrite("<div markdown=\"1\">\n \t\n</div>")).IsEqualTo("<div>\n\n\n \t\n\n\n</div>");
+
     /// <summary>A non-recognized <c>markdown</c> value (e.g. <c>0</c>) leaves the tag alone.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -95,23 +139,26 @@ public class MdInHtmlRewriterTests
         await Assert.That(Rewrite(Source)).IsEqualTo(Source);
     }
 
-    /// <summary>The bare <c>markdown</c> attribute trips the marker probe.</summary>
+    /// <summary>The plugin probe recognizes bare and assigned attributes but not longer names or incomplete tokens.</summary>
+    /// <param name="source">Markdown or HTML to scan.</param>
+    /// <param name="expected">Whether the plugin should inspect the source further.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task BareMarkdownAttributeIsDetectedByProbe()
-    {
-        byte[] source = [.. "<div class=\"grid cards\" markdown>"u8];
-        await Assert.That(MarkdownMarkerProbes.HasMdInHtmlAttribute(source)).IsTrue();
-    }
-
-    /// <summary>The probe rejects look-alike attribute names like <c>markdown-foo</c> (no boundary character after the token).</summary>
-    /// <returns>Async test.</returns>
-    [Test]
-    public async Task LookalikeAttributeNamesAreRejected()
-    {
-        byte[] source = [.. "<div data-markdown-id=\"x\">y</div>"u8];
-        await Assert.That(MarkdownMarkerProbes.HasMdInHtmlAttribute(source)).IsFalse();
-    }
+    [Arguments("<div class=\"grid cards\" markdown>", true)]
+    [Arguments("<div markdown=\"1\">", true)]
+    [Arguments("<div markdown id=\"x\">", true)]
+    [Arguments("<div markdown\tid=\"x\">", true)]
+    [Arguments("<div markdown\rid=\"x\">", true)]
+    [Arguments("<div markdown\nid=\"x\">", true)]
+    [Arguments("<div markdown\vid=\"x\">", false)]
+    [Arguments("<div markdown\fid=\"x\">", false)]
+    [Arguments("<div markdownish=\"x\" markdown>", true)]
+    [Arguments("<div data-markdown-id=\"x\">y</div>", false)]
+    [Arguments("<div markdown", false)]
+    [Arguments("<div markdownx", false)]
+    [Arguments("<br>", false)]
+    public async Task MarkdownAttributeProbeHonorsTokenBoundaries(string source, bool expected) =>
+        await Assert.That(new MdInHtmlPlugin().NeedsRewrite(Encoding.UTF8.GetBytes(source))).IsEqualTo(expected);
 
     /// <summary>Empty input yields empty output.</summary>
     /// <returns>Async test.</returns>

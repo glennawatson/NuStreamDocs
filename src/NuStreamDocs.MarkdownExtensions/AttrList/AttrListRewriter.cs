@@ -18,7 +18,7 @@ internal static class AttrListRewriter
     /// <param name="source">UTF-8 source span.</param>
     /// <param name="sink">UTF-8 sink.</param>
     /// <returns>True when at least one rewrite happened.</returns>
-    private delegate bool ByteStage(ReadOnlySpan<byte> source, IBufferWriter<byte> sink);
+    private delegate bool ByteStage(scoped ReadOnlySpan<byte> source, ref AttrListStageOutput sink);
 
     /// <summary>Returns true when <paramref name="html"/> may contain an attr-list marker.</summary>
     /// <param name="html">Page HTML span.</param>
@@ -43,25 +43,41 @@ internal static class AttrListRewriter
         // Every marker and every decodable quote entity sits inside a brace pair.
         if (html.IndexOf((byte)'{') < 0)
         {
-            sink.Write(html);
+            Utf8StringWriter.Write(sink, html, hasContinuation: false);
             return;
         }
 
-        using var rentalA = PageBuilderPool.Rent(html.Length);
-        using var rentalB = PageBuilderPool.Rent(html.Length);
-        StageBuffers slots = new(rentalA.Writer, rentalB.Writer);
+        AttrListStageOutput spare = default;
+        AttrListStageOutput used = default;
+        try
+        {
+            scoped ReadOnlySpan<byte> current = html;
+            if (TryDecodeQuoteEntitiesInBraces(html, ref spare))
+            {
+                spare.SwapRental(ref used);
+                current = used.WrittenSpan;
+            }
 
-        // Pre-pass: the markdown inline renderer escapes `"` to `&quot;` inside paragraph text,
-        // so the value parsers downstream never see literal quotes inside `{key="val"}` markers.
-        // Decode HTML quote entities only inside brace regions before the rewrite stages run.
-        var current = DecodeQuoteEntitiesInBraces(html, ref slots);
+            if (RunStage(current, ref spare, ref used, InlinePairedAttrListBytes.RewriteInto))
+            {
+                current = used.WrittenSpan;
+            }
 
-        // The working source is always either the caller's span or the buffer the last stage committed to.
-        current = RunStage(current, ref slots, InlinePairedAttrListBytes.RewriteInto);
-        current = RunStage(current, ref slots, InlineVoidAttrListBytes.RewriteInto);
-        current = RunStage(current, ref slots, BlockAttrListBytes.RewriteInto);
+            if (RunStage(current, ref spare, ref used, InlineVoidAttrListBytes.RewriteInto))
+            {
+                current = used.WrittenSpan;
+            }
 
-        sink.Write(current);
+            if (!BlockAttrListBytes.RewriteInto(current, sink))
+            {
+                Utf8StringWriter.Write(sink, current, hasContinuation: false);
+            }
+        }
+        finally
+        {
+            spare.Dispose();
+            used.Dispose();
+        }
     }
 
     /// <summary>True when <paramref name="html"/> contains a <c>{</c> immediately followed by an ASCII letter or underscore — the bare-key shorthand <c>{width=…}</c>.</summary>
@@ -72,7 +88,7 @@ internal static class AttrListRewriter
         for (var i = html.IndexOf((byte)'{'); i >= 0 && i + 1 < html.Length;)
         {
             var b = html[i + 1];
-            if (b is >= (byte)'A' and <= (byte)'Z' or >= (byte)'a' and <= (byte)'z' or (byte)'_')
+            if (char.IsAsciiLetter((char)b) || b is (byte)'_')
             {
                 return true;
             }
@@ -89,75 +105,80 @@ internal static class AttrListRewriter
         return false;
     }
 
-    /// <summary>Replaces HTML quote entities inside <c>{...}</c> regions with literal <c>"</c>; passes spans outside braces through unchanged.</summary>
+    /// <summary>Normalizes the quote entities emitted by the Markdown renderer inside braces.</summary>
     /// <param name="html">Source HTML.</param>
-    /// <param name="slots">Ping-pong buffer pair; the spare buffer receives the decoded bytes when at least one entity is rewritten.</param>
-    /// <returns><paramref name="html"/> when no quote entity sits inside a brace region; otherwise the decoded bytes.</returns>
-    private static ReadOnlySpan<byte> DecodeQuoteEntitiesInBraces(ReadOnlySpan<byte> html, ref StageBuffers slots)
+    /// <param name="output">Receives the decoded HTML when at least one entity is rewritten.</param>
+    /// <returns>True when the destination contains decoded HTML.</returns>
+    private static bool TryDecodeQuoteEntitiesInBraces(ReadOnlySpan<byte> html, ref AttrListStageOutput output)
     {
-        if (FindEntityInsideBrace(html) < 0)
-        {
-            return html;
-        }
-
-        var scratch = slots.Spare;
-        scratch.ResetWrittenCount();
-        var i = 0;
-        var insideBrace = false;
-        while (i < html.Length)
-        {
-            var b = html[i];
-            switch (b)
-            {
-                case (byte)'{':
-                    {
-                        insideBrace = true;
-                        break;
-                    }
-
-                case (byte)'}':
-                    {
-                        insideBrace = false;
-                        break;
-                    }
-
-                default:
-                    {
-                        if (insideBrace && b is (byte)'&' && TryConsumeQuoteEntity(html, ref i, scratch))
-                        {
-                            continue;
-                        }
-
-                        break;
-                    }
-            }
-
-            AppendByte(scratch, b);
-            i++;
-        }
-
-        var decoded = scratch.WrittenSpan;
-        slots = slots.Swap();
-        return decoded;
-    }
-
-    /// <summary>If a quote entity starts at <paramref name="i"/>, writes <c>"</c> to <paramref name="scratch"/> and advances past the entity.</summary>
-    /// <param name="html">Source HTML.</param>
-    /// <param name="i">Cursor — advanced past the entity on a hit.</param>
-    /// <param name="scratch">Sink for the decoded byte.</param>
-    /// <returns>True when an entity was consumed.</returns>
-    private static bool TryConsumeQuoteEntity(ReadOnlySpan<byte> html, ref int i, ArrayBufferWriter<byte> scratch)
-    {
-        var rest = html[i..];
-        var consumed = MatchQuoteEntityLength(rest);
-        if (consumed is 0)
+        var quote = FindQuoteEntity(html, 0, false, out var length);
+        if (quote < 0)
         {
             return false;
         }
 
-        AppendByte(scratch, (byte)'"');
-        i += consumed;
+        var writer = output.GetWriter(html.Length);
+        var emitted = 0;
+        do
+        {
+            Utf8StringWriter.Write(writer, html[emitted..quote], hasContinuation: true);
+            writer.Write("\""u8);
+            emitted = quote + length;
+            quote = FindQuoteEntity(html, emitted, true, out length);
+        }
+        while (quote >= 0);
+
+        Utf8StringWriter.Write(writer, html[emitted..], hasContinuation: false);
         return true;
+    }
+
+    /// <summary>Finds a quote entity between an opening brace and the next closing brace.</summary>
+    /// <param name="html">Source HTML.</param>
+    /// <param name="cursor">Offset to start searching at.</param>
+    /// <param name="insideBrace">Whether a brace region is already open at that offset.</param>
+    /// <param name="length">Entity length on success.</param>
+    /// <returns>Offset of the next quote entity, or -1.</returns>
+    private static int FindQuoteEntity(ReadOnlySpan<byte> html, int cursor, bool insideBrace, out int length)
+    {
+        while (cursor < html.Length)
+        {
+            if (!insideBrace)
+            {
+                var start = html[cursor..].IndexOf((byte)'{');
+                if (start < 0)
+                {
+                    break;
+                }
+
+                cursor += start + 1;
+                insideBrace = true;
+            }
+
+            var next = html[cursor..].IndexOfAny((byte)'}', (byte)'&');
+            if (next < 0)
+            {
+                break;
+            }
+
+            cursor += next;
+            if (html[cursor] is (byte)'}')
+            {
+                insideBrace = false;
+            }
+            else
+            {
+                length = MatchQuoteEntityLength(html[cursor..]);
+                if (length > 0)
+                {
+                    return cursor;
+                }
+            }
+
+            cursor++;
+        }
+
+        length = 0;
+        return -1;
     }
 
     /// <summary>Returns the byte-length of the quote entity at the start of <paramref name="rest"/>, or <c>0</c> when none matches.</summary>
@@ -178,78 +199,21 @@ internal static class AttrListRewriter
         return rest.StartsWith("&#x22;"u8) || rest.StartsWith("&#X22;"u8) ? "&#x22;"u8.Length : 0;
     }
 
-    /// <summary>Finds the first <c>&amp;</c> sitting between an opening <c>{</c> and its matching <c>}</c>; returns <c>-1</c> when none.</summary>
-    /// <param name="html">Source HTML.</param>
-    /// <returns>Offset of the first qualifying <c>&amp;</c>, or <c>-1</c>.</returns>
-    private static int FindEntityInsideBrace(ReadOnlySpan<byte> html)
-    {
-        var depth = 0;
-        for (var i = 0; i < html.Length; i++)
-        {
-            var b = html[i];
-            switch (b)
-            {
-                case (byte)'{':
-                    {
-                        depth++;
-                        continue;
-                    }
-
-                case (byte)'}':
-                    {
-                        if (depth > 0)
-                        {
-                            depth--;
-                        }
-
-                        continue;
-                    }
-            }
-
-            if (depth > 0 && b is (byte)'&')
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
-
-    /// <summary>Appends a single byte to <paramref name="sink"/>.</summary>
-    /// <param name="sink">UTF-8 sink.</param>
-    /// <param name="b">Byte to append.</param>
-    private static void AppendByte(ArrayBufferWriter<byte> sink, byte b)
-    {
-        var span = sink.GetSpan(1);
-        span[0] = b;
-        sink.Advance(1);
-    }
-
     /// <summary>Runs one stage over <paramref name="source"/>, committing its output only when it rewrote something.</summary>
     /// <param name="source">Pipeline source; never aliases the spare buffer.</param>
-    /// <param name="slots">Ping-pong buffer pair.</param>
+    /// <param name="spare">Intermediate output available to this stage.</param>
+    /// <param name="used">Intermediate output, if any, that holds the source bytes.</param>
     /// <param name="stage">Stage delegate.</param>
-    /// <returns><paramref name="source"/> when the stage made no rewrite; otherwise the stage output.</returns>
-    private static ReadOnlySpan<byte> RunStage(ReadOnlySpan<byte> source, ref StageBuffers slots, ByteStage stage)
+    /// <returns>True when <paramref name="used"/> holds the rewritten output.</returns>
+    private static bool RunStage(scoped ReadOnlySpan<byte> source, ref AttrListStageOutput spare, ref AttrListStageOutput used, ByteStage stage)
     {
-        slots.Spare.ResetWrittenCount();
-        if (!stage(source, slots.Spare))
+        spare.Reset();
+        if (!stage(source, ref spare))
         {
-            return source;
+            return false;
         }
 
-        var output = slots.Spare.WrittenSpan;
-        slots = slots.Swap();
-        return output;
-    }
-
-    /// <summary>Ping-pong buffer pair used between stages.</summary>
-    /// <param name="Spare">Buffer the next stage writes into.</param>
-    /// <param name="Other">Buffer holding the prior stage's output.</param>
-    private readonly record struct StageBuffers(ArrayBufferWriter<byte> Spare, ArrayBufferWriter<byte> Other)
-    {
-        /// <summary>Swaps the two buffers; called after a stage commits to a rewrite so the next stage writes into the freed buffer.</summary>
-        /// <returns>The swapped pair.</returns>
-        public StageBuffers Swap() => new(Spare: Other, Other: Spare);
+        spare.SwapRental(ref used);
+        return true;
     }
 }

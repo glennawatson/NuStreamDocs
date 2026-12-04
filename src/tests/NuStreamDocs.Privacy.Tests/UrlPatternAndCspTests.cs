@@ -5,7 +5,9 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
 
@@ -23,6 +25,20 @@ public class UrlPatternAndCspTests
         await Assert.That(matcher.IsMatch("https://fonts.googleapis.com/css"u8)).IsTrue();
         await Assert.That(matcher.IsMatch("https://fonts.googleapis.com/css?family=Roboto"u8)).IsTrue();
         await Assert.That(matcher.IsMatch("https://fonts.googleapis.com/recaptcha/foo"u8)).IsFalse();
+    }
+
+    /// <summary>Rejects null or empty entries without treating an empty set as an invalid filter.</summary>
+    /// <param name="nullEntry">Whether the invalid entry is null rather than empty.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Constructor_InvalidPatternEntry_Throws(bool nullEntry)
+    {
+        var invalid = nullEntry ? new byte[1][] : [[]];
+
+        await Assert.That(() => new UrlPatternMatcher(invalid)).Throws<ArgumentException>();
+        await Assert.That(new UrlPatternMatcher([]).HasPatterns).IsFalse();
     }
 
     /// <summary>An include pattern broadens the allow set even when the host isn't on <c>HostsAllowed</c>.</summary>
@@ -120,6 +136,42 @@ public class UrlPatternAndCspTests
             {
                 // Best-effort cleanup.
             }
+        }
+    }
+
+    /// <summary>Verifies a hash describes the emitted style body after its image URL is localized.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Finalize_RewrittenStyle_HashesEmittedBody(CancellationToken cancellationToken)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            byte[] source = [.. "<style>x{background:url(http://127.0.0.1:1/image.png);}</style>"u8];
+            var cache = Path.Combine(directory.FullName, "cache");
+            var options = PrivacyOptions.Default.WithCacheDirectory(cache) with { GenerateCspManifest = true };
+            PrivacyPlugin plugin = new(options);
+            ExternalAssetRegistry registry = new(options.AssetDirectory);
+            var local = Encoding.UTF8.GetString(registry.GetOrAdd("http://127.0.0.1:1/image.png"u8));
+            var asset = Path.Combine(cache, local);
+            _ = Directory.CreateDirectory(Path.GetDirectoryName(asset)!);
+            await File.WriteAllBytesAsync(asset, "image"u8.ToArray(), cancellationToken);
+
+            ArrayBufferWriter<byte> output = new();
+            plugin.PostRender(new("page.md", default, source, output));
+            await plugin.FinalizeAsync(new(directory.FullName, []), cancellationToken);
+            var expectedBody = Encoding.UTF8.GetBytes($"x{{background:url(/{local});}}");
+            var expectedHash = $"'sha256-{Convert.ToBase64String(SHA256.HashData(expectedBody))}'";
+            var manifest = Path.Combine(directory.FullName, "csp-hashes.json");
+            using var hashes = JsonDocument.Parse(await File.ReadAllTextAsync(manifest, cancellationToken));
+
+            await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).Contains($"url(/{local})");
+            await Assert.That(hashes.RootElement.GetProperty("styleSrc")[0].GetString()).IsEqualTo(expectedHash);
+        }
+        finally
+        {
+            directory.Delete(true);
         }
     }
 

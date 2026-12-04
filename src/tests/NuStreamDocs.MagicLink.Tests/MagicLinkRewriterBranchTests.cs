@@ -40,6 +40,52 @@ public class MagicLinkRewriterBranchTests
         await Assert.That(result).DoesNotContain("<https://>");
     }
 
+    /// <summary>A scheme at the end of input or with only removable punctuation stays unlinked.</summary>
+    /// <param name="source">Markdown input.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("see https://")]
+    [Arguments("see https://_.")]
+    public async Task EmptyOrPunctuationOnlyUrl(string source) =>
+        await Assert.That(Rewrite(source)).IsEqualTo(source);
+
+    /// <summary>Accepted ASCII host and mailbox openers produce autolinks.</summary>
+    /// <param name="source">Bare link to rewrite.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("https://Example.test")]
+    [Arguments("https://127.0.0.1")]
+    [Arguments("mailto:-tag@example.test")]
+    [Arguments("mailto:_tag@example.test")]
+    [Arguments("mailto:+tag@example.test")]
+    [Arguments("mailto:%41da@example.test")]
+    public async Task UrlBodyOpenersArePreserved(string source) =>
+        await Assert.That(Rewrite(source)).IsEqualTo($"<{source}>");
+
+    /// <summary>Autolinks start only with permitted ASCII URL body bytes.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task EveryUrlBodyOpenerMatchesTheAsciiGrammar()
+    {
+        var start = "https://"u8.Length;
+        var source = "https://?x"u8.ToArray();
+        var writer = new ArrayBufferWriter<byte>();
+        for (var value = 0; value <= byte.MaxValue; value++)
+        {
+            var candidate = (byte)value;
+            source[start] = candidate;
+            writer.ResetWrittenCount();
+            MagicLinkRewriter.Rewrite(source, writer);
+
+            var linked = char.IsAsciiLetterOrDigit((char)candidate) || candidate is (byte)'-' or (byte)'_' or (byte)'+' or (byte)'%';
+            var result = writer.WrittenSpan;
+            var correct = linked
+                ? result is [(byte)'<', .., (byte)'>'] && result[1..^1].SequenceEqual(source)
+                : result.SequenceEqual(source);
+            await Assert.That(correct).IsTrue().Because($"The first URL body byte was 0x{candidate:x2}.");
+        }
+    }
+
     /// <summary>URL with trailing punctuation has the punctuation peeled off.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -112,6 +158,15 @@ public class MagicLinkRewriterBranchTests
     {
         var result = Rewrite("see [label] then https://x.test");
         await Assert.That(result).Contains(HttpsAutolink);
+    }
+
+    /// <summary>A label at the end of input or with an incomplete destination isn't a complete link.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task EndOfInputWithinLinkSyntax()
+    {
+        await Assert.That(Rewrite("[label]")).IsEqualTo("[label]");
+        await Assert.That(Rewrite("[label](https://x.test")).IsEqualTo($"[label]({HttpsAutolink}");
     }
 
     /// <summary>Helper that runs the rewriter and decodes UTF-8 output.</summary>

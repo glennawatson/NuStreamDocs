@@ -98,6 +98,16 @@ public class NavOptionsExtensionsTests
         await Assert.That(cleared.Excludes.Length).IsEqualTo(0);
     }
 
+    /// <summary>Adding an empty exclude list keeps the existing patterns and their ownership.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task AddEmptyExcludesPreservesExistingList()
+    {
+        var original = NavOptions.Default.WithExcludes("internal/**");
+        var updated = original.AddExcludes();
+        await Assert.That(updated.Excludes).IsSameReferenceAs(original.Excludes);
+    }
+
     /// <summary>The other <see cref="NavOptions"/> fields are unaffected by glob-list edits.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -108,5 +118,16 @@ public class NavOptionsExtensionsTests
         await Assert.That(updated.Prune).IsTrue();
         await Assert.That(updated.HideEmptySections).IsFalse();
         await Assert.That(updated.Excludes.Length).IsEqualTo(1);
+    }
+
+    /// <summary>Clearing authored entries restores discovery without changing other navigation options.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task ClearsOnlyCuratedEntries()
+    {
+        var options = NavOptions.Default.WithExcludes("drafts.md").WithCuratedEntries([NavEntryFactory.Leaf("Start", "start.md")]);
+        var cleared = options.ClearCuratedEntries();
+        await Assert.That(cleared.CuratedEntries).IsEmpty();
+        await Assert.That(cleared.Excludes).IsSameReferenceAs(options.Excludes);
     }
 }

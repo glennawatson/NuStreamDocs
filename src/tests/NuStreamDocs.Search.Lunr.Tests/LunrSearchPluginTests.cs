@@ -4,9 +4,12 @@
 
 using System.Buffers;
 using System.Globalization;
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using CsCheck;
 using NuStreamDocs.Building;
+using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
 
 namespace NuStreamDocs.Search.Lunr.Tests;
@@ -127,6 +130,83 @@ public class LunrSearchPluginTests
         await Assert.That(File.Exists($"{json}.br")).IsFalse();
     }
 
+    /// <summary>Disabling compression retains the plain index and creates no sidecars.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task FinalizeAsync_CompressionDisabled_WritesOnlyPlainIndex(CancellationToken cancellationToken)
+    {
+        using var fixture = TempBuildFixture.Create();
+        LunrSearchPlugin plugin = new(LunrOptions.Default.WithCompression(SearchCompression.None));
+        await plugin.FinalizeAsync(new(fixture.Root, []), cancellationToken);
+
+        var files = Directory.GetFiles(Path.Combine(fixture.Root, SearchDirectory));
+        await Assert.That(files.Length).IsEqualTo(1);
+        await Assert.That(Path.GetFileName(files[0])).IsEqualTo(IndexFileName);
+    }
+
+    /// <summary>Sidecar generation skips both an absent path and a file that disappeared.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task WriteCompressionSidecarsAsync_MissingIndex_WritesNothing(CancellationToken cancellationToken)
+    {
+        using var fixture = TempBuildFixture.Create();
+        DirectoryPath docs = fixture.Docs;
+        await LunrSearchPlugin.WriteCompressionSidecarsAsync(default, SearchCompression.Default, cancellationToken);
+        await LunrSearchPlugin.WriteCompressionSidecarsAsync(docs.File(IndexFileName), SearchCompression.Smallest, cancellationToken);
+
+        await Assert.That(Directory.GetFiles(docs.Value).Length).IsEqualTo(0);
+    }
+
+    /// <summary>Both compression formats preserve the whole index, including a short final read.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task WriteCompressionSidecarsAsync_RoundTripsGeneratedIndexes(CancellationToken cancellationToken)
+    {
+        const int MinIndexBytes = 256 * 1024;
+        const int MaxIndexBytes = MinIndexBytes + 1024;
+        using var fixture = TempBuildFixture.Create();
+        DirectoryPath docs = fixture.Docs;
+        var path = docs.File(IndexFileName);
+
+        await Assert.That(await RoundTripsCompressionAsync(path, [], cancellationToken)).IsTrue();
+        await Gen.Select(Gen.Int[MinIndexBytes, MaxIndexBytes], Gen.Byte).SampleAsync(
+            async sample =>
+            {
+                var (length, marker) = sample;
+                var data = new byte[length];
+                for (var i = 0; i < data.Length; i++)
+                {
+                    data[i] = (byte)((i ^ (i >> 9)) + marker);
+                }
+
+                return await RoundTripsCompressionAsync(path, data, cancellationToken);
+            },
+            iter: 8,
+            threads: 1);
+    }
+
+    /// <summary>A canceled request does not open or replace either sidecar.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task WriteCompressionSidecarsAsync_CanceledBeforeStarting_WritesNothing(CancellationToken cancellationToken)
+    {
+        using var fixture = TempBuildFixture.Create();
+        DirectoryPath docs = fixture.Docs;
+        var path = docs.File(IndexFileName);
+        await File.WriteAllTextAsync(path.Value, "{}", cancellationToken);
+        using var canceled = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        await canceled.CancelAsync();
+
+        await Assert.That(() => LunrSearchPlugin.WriteCompressionSidecarsAsync(path, SearchCompression.Smallest, canceled.Token).AsTask())
+            .Throws<OperationCanceledException>();
+
+        await Assert.That(Directory.GetFiles(docs.Value).Length).IsEqualTo(1);
+    }
+
     /// <summary>WriteHeadExtra emits the Lunr index path as the search-index discovery target.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -145,6 +225,30 @@ public class LunrSearchPluginTests
     {
         LunrSearchPlugin plugin = new();
         await Assert.That(plugin.Name.SequenceEqual("search"u8)).IsTrue();
+    }
+
+    /// <summary>Checks decompressed bytes for both sidecars against the original input.</summary>
+    /// <param name="path">Scratch input path.</param>
+    /// <param name="data">Input bytes.</param>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>True when both sidecars match the input.</returns>
+    private static async Task<bool> RoundTripsCompressionAsync(FilePath path, byte[] data, CancellationToken cancellationToken)
+    {
+        await File.WriteAllBytesAsync(path.Value, data, cancellationToken);
+        await LunrSearchPlugin.WriteCompressionSidecarsAsync(path, SearchCompression.Smallest, cancellationToken);
+
+        await using MemoryStream recovered = new();
+        await using GZipStream gzip = new(File.OpenRead($"{path.Value}.gz"), CompressionMode.Decompress);
+        await gzip.CopyToAsync(recovered, cancellationToken);
+        if (!recovered.GetBuffer().AsSpan(0, (int)recovered.Length).SequenceEqual(data))
+        {
+            return false;
+        }
+
+        recovered.SetLength(0);
+        await using BrotliStream brotli = new(File.OpenRead($"{path.Value}.br"), CompressionMode.Decompress);
+        await brotli.CopyToAsync(recovered, cancellationToken);
+        return recovered.GetBuffer().AsSpan(0, (int)recovered.Length).SequenceEqual(data);
     }
 
     /// <summary>Drives one Scan call against the plugin.</summary>

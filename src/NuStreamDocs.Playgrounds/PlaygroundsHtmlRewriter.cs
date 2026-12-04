@@ -9,6 +9,9 @@ namespace NuStreamDocs.Playgrounds;
 /// <summary>Rewrites rendered <c>http-request</c> and <c>playground</c> fenced blocks when <c>SuperFencesPlugin</c> is absent.</summary>
 internal static class PlaygroundsHtmlRewriter
 {
+    /// <summary>Maximum fence body size decoded on the stack.</summary>
+    private const int StackDecodeLimit = 512;
+
     /// <summary>Gets the opening HTML prefix for <c>http-request</c> code blocks.</summary>
     private static ReadOnlySpan<byte> HttpFenceOpen => "<pre><code class=\"language-http-request\">"u8;
 
@@ -48,18 +51,55 @@ internal static class PlaygroundsHtmlRewriter
                 break;
             }
 
-            var decoded = HttpRequestParser.DecodeHtmlEntities(html.Slice(bodyStart, closeRel));
-            if (isHttp)
-            {
-                HttpRequestWidgetEmitter.Render(decoded, enableTryIt, output);
-            }
-            else
-            {
-                CodeSandboxWidgetEmitter.Render(decoded, output);
-            }
+            RenderBlock(html.Slice(bodyStart, closeRel), isHttp, enableTryIt, output);
 
             cursor = bodyStart + closeRel + FenceClose.Length;
         }
+    }
+
+    /// <summary>Renders a fenced widget, decoding the payload only when it may contain entities.</summary>
+    /// <param name="payload">HTML-escaped fence content.</param>
+    /// <param name="isHttp">Whether the fence is an HTTP example.</param>
+    /// <param name="enableTryIt">Whether HTTP blocks include the Try-It drawer.</param>
+    /// <param name="output">Destination buffer.</param>
+    private static void RenderBlock(ReadOnlySpan<byte> payload, bool isHttp, bool enableTryIt, IBufferWriter<byte> output)
+    {
+        if (payload.IndexOf((byte)'&') < 0)
+        {
+            RenderWidget(payload, isHttp, enableTryIt, output);
+            return;
+        }
+
+        var rented = payload.Length > StackDecodeLimit ? ArrayPool<byte>.Shared.Rent(payload.Length) : null;
+        Span<byte> buffer = rented is null ? stackalloc byte[payload.Length] : rented;
+        try
+        {
+            var length = HttpRequestParser.DecodeHtmlEntities(payload, buffer);
+            RenderWidget(buffer[..length], isHttp, enableTryIt, output);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+    }
+
+    /// <summary>Renders the widget for a decoded fence payload.</summary>
+    /// <param name="payload">Decoded fence content.</param>
+    /// <param name="isHttp">Whether the fence is an HTTP example.</param>
+    /// <param name="enableTryIt">Whether HTTP blocks include the Try-It drawer.</param>
+    /// <param name="output">Destination buffer.</param>
+    private static void RenderWidget(ReadOnlySpan<byte> payload, bool isHttp, bool enableTryIt, IBufferWriter<byte> output)
+    {
+        if (isHttp)
+        {
+            HttpRequestWidgetEmitter.Render(payload, enableTryIt, output);
+            return;
+        }
+
+        CodeSandboxWidgetEmitter.Render(payload, output);
     }
 
     /// <summary>Finds whichever of <see cref="HttpFenceOpen"/> or <see cref="SandboxFenceOpen"/> occurs earliest in <paramref name="slice"/>.</summary>

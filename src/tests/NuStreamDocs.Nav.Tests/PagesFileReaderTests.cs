@@ -128,6 +128,18 @@ public class PagesFileReaderTests
         await Assert.That(Parse("title: Section\n").ReverseOrder).IsFalse();
     }
 
+    /// <summary>Empty entries are skipped, and a following mapping key ends the block list.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyEntriesAndLaterKeysAreHandled()
+    {
+        var parsed = Parse("nav:\n\n- \n- : untitled.md\n- 'named.md'\nhide: yes\n- ignored.md\n");
+        await Assert.That(JoinEntries(parsed.OrderedEntries)).IsEqualTo("untitled.md|named.md");
+        await Assert.That(parsed.OrderedEntries[0].Title).IsEmpty();
+        await Assert.That(parsed.Hide).IsTrue();
+        await Assert.That(Parse("title: ''\n").Title).IsEmpty();
+    }
+
     /// <summary>Helper to drive the parser over UTF-8 bytes.</summary>
     /// <param name="text">Source text.</param>
     /// <returns>Parsed <c>PagesFile</c>.</returns>

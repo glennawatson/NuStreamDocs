@@ -117,6 +117,9 @@ public class AttrListRewriterPipelineTests
     [Arguments("<p><a>unclosed{: .a}</p>", "<p class=\"a\"><a>unclosed</p>")]
     [Arguments("<p>{: .a}{: .b}</p>", "<p class=\"a\">{: .b}</p>")]
     [Arguments("<br>{: .a }<hr>{: .b }<input>{: .c }", "<br class=\"a\"><hr class=\"b\"><input class=\"c\">")]
+    [Arguments(
+        "<p><em>x</em>{: title=&quot;label&quot; }<br>{: .gap }</p><h1>Heading {: #intro }</h1>",
+        "<p><em title=\"label\">x</em><br class=\"gap\"></p><h1 id=\"intro\">Heading</h1>")]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Task HandlesQuoteEntitiesAndStrayBraces(string html, string expected) =>
         RewritesBoundaryBlockAndInlineShapes(html, expected);

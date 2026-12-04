@@ -16,9 +16,6 @@ internal static class LlmsWriter
     /// <summary>Initial buffer size for <c>llms-full.txt</c>.</summary>
     private const int InitialFullBytes = 16_384;
 
-    /// <summary>Extra byte headroom for sibling heading and newline framing.</summary>
-    private const int SiblingHeaderOverhead = 16;
-
     /// <summary>Writes <c>llms.txt</c>, optional <c>llms-full.txt</c>, and optional <c>.md</c> siblings under <paramref name="outputRoot"/>.</summary>
     /// <param name="outputRoot">Site output directory.</param>
     /// <param name="options">Configured LLM options.</param>
@@ -34,15 +31,16 @@ internal static class LlmsWriter
     {
         _ = outputRoot.Create();
 
-        ArrayBufferWriter<byte> indexSink = new(InitialIndexBytes);
-        BuildIndex(options, siteName, baseUrl, entries, indexSink);
-        outputRoot.File("llms.txt").WriteAllBytes(indexSink.WrittenSpan);
+        using var rental = PageBuilderPool.Rent(options.EmitFullText ? InitialFullBytes : InitialIndexBytes);
+        var sink = rental.Writer;
+        BuildIndex(options, siteName, baseUrl, entries, sink);
+        outputRoot.File("llms.txt").WriteAllBytes(sink.WrittenSpan);
 
         if (options.EmitFullText)
         {
-            ArrayBufferWriter<byte> fullSink = new(InitialFullBytes);
-            BuildFullText(siteName, baseUrl, entries, fullSink);
-            outputRoot.File("llms-full.txt").WriteAllBytes(fullSink.WrittenSpan);
+            sink.ResetWrittenCount();
+            BuildFullText(siteName, baseUrl, entries, sink);
+            outputRoot.File("llms-full.txt").WriteAllBytes(sink.WrittenSpan);
         }
 
         if (!options.EmitMarkdownSiblings)
@@ -52,7 +50,7 @@ internal static class LlmsWriter
 
         for (var i = 0; i < entries.Length; i++)
         {
-            WriteSibling(outputRoot, entries[i]);
+            WriteSibling(outputRoot, entries[i], sink);
         }
     }
 
@@ -195,11 +193,12 @@ internal static class LlmsWriter
     /// <summary>Writes a clean Markdown sibling file under <paramref name="outputRoot"/>.</summary>
     /// <param name="outputRoot">Site output directory.</param>
     /// <param name="entry">Page entry.</param>
-    private static void WriteSibling(in DirectoryPath outputRoot, in LlmsPageEntry entry)
+    /// <param name="sink">Scratch buffer reused between output files.</param>
+    private static void WriteSibling(in DirectoryPath outputRoot, in LlmsPageEntry entry, ArrayBufferWriter<byte> sink)
     {
         var target = outputRoot.File(entry.RelativePath);
         _ = target.Directory.Create();
-        ArrayBufferWriter<byte> sink = new(entry.Title.Length + entry.BodyMarkdown.Length + SiblingHeaderOverhead);
+        sink.ResetWrittenCount();
         if (!entry.BodyMarkdown.AsSpan().StartsWith("# "u8))
         {
             sink.Write("# "u8);

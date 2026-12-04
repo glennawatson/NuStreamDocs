@@ -74,6 +74,24 @@ public class LexerRegistryTests
         await Assert.That(ok).IsFalse();
     }
 
+    /// <summary>Registration counts UTF-8 bytes rather than UTF-16 characters for its alias limit.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task RegistrationRejectsAliasesAtTheByteLimit()
+    {
+        const int MaximumAliasBytes = 63;
+        const int MultibyteCharacters = 32;
+        var withinLimit = new string('a', MaximumAliasBytes);
+        var registry = LexerRegistry.CreateFromStringLexers((withinLimit, PassThroughLexer.Instance));
+        await Assert.That(registry.TryGet(Encoding.UTF8.GetBytes(withinLimit), out var lexer)).IsTrue();
+        await Assert.That(lexer).IsEqualTo(PassThroughLexer.Instance);
+
+        var aboveLimit = new string('é', MultibyteCharacters);
+        var error = await Assert.That(() => LexerRegistry.CreateFromStringLexers((aboveLimit, PassThroughLexer.Instance)))
+            .Throws<ArgumentOutOfRangeException>();
+        await Assert.That(error!.ParamName).IsEqualTo("extra");
+    }
+
     /// <summary><see cref="LexerRegistry.CreateFromStringLexers"/> registers every supplied pair on top of the built-ins.</summary>
     /// <returns>Async test.</returns>
     [Test]

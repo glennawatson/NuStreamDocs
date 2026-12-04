@@ -38,7 +38,7 @@ public static class AssetReferenceValidator
     /// <param name="sink">Diagnostic accumulator.</param>
     private static void ValidatePage(ValidationCorpus corpus, PageLinks page, ConcurrentBag<LinkDiagnostic> sink)
     {
-        if (page.InternalAssets is [])
+        if (page.InternalAssets.Length is 0)
         {
             return;
         }

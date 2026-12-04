@@ -13,40 +13,36 @@ namespace NuStreamDocs.Glossary;
 /// <summary>Loads and normalizes glossary definitions from YAML/JSON files and <see cref="GlossaryOptions.Terms"/>.</summary>
 internal static class GlossaryLoader
 {
+    /// <summary>Stack space sufficient for typical glossary terms.</summary>
+    private const int StackSlugCapacity = 128;
+
     /// <summary>Extra capacity when converting YAML to UTF-8 JSON.</summary>
     private const int YamlBufferSlack = 64;
 
+    /// <summary>Gets the anchor used for terms without ASCII letters or digits.</summary>
+    private static ReadOnlySpan<byte> FallbackSlug => "term"u8;
+
     /// <summary>Converts <paramref name="term"/> to a lowercase hyphenated ASCII anchor slug.</summary>
     /// <param name="term">UTF-8 term bytes.</param>
-    /// <returns>Non-empty UTF-8 slug bytes.</returns>
+    /// <returns>Non-empty, independently owned UTF-8 slug bytes.</returns>
     internal static byte[] Slugify(ReadOnlySpan<byte> term)
     {
-        var buffer = new byte[term.Length];
-        var len = 0;
-        var prevHyphen = true;
-        for (var i = 0; i < term.Length; i++)
+        if (term.Length <= StackSlugCapacity)
         {
-            var b = term[i];
-            if (AsciiByteHelpers.IsAsciiLetter(b) || AsciiByteHelpers.IsAsciiDigit(b))
-            {
-                buffer[len] = AsciiByteHelpers.ToAsciiLowerByte(b);
-                len++;
-                prevHyphen = false;
-            }
-            else if (!prevHyphen)
-            {
-                buffer[len] = (byte)'-';
-                len++;
-                prevHyphen = true;
-            }
+            Span<byte> buffer = stackalloc byte[StackSlugCapacity];
+            var written = WriteSlug(term, buffer);
+            return written == 0 ? FallbackSlug.ToArray() : buffer[..written].ToArray();
         }
 
-        if (len > 0 && buffer[len - 1] == (byte)'-')
+        var length = GetSlugLength(term);
+        if (length == 0)
         {
-            len--;
+            return FallbackSlug.ToArray();
         }
 
-        return len == 0 ? [.. "term"u8] : buffer[..len];
+        var slug = new byte[length];
+        _ = WriteSlug(term, slug);
+        return slug;
     }
 
     /// <summary>Loads glossary entries from <paramref name="options"/> and optional <paramref name="inputRoot"/> file.</summary>
@@ -84,6 +80,59 @@ internal static class GlossaryLoader
         });
 
         return (alphabetical, longestFirst);
+    }
+
+    /// <summary>Counts the ASCII slug bytes, including separators between words.</summary>
+    /// <param name="term">UTF-8 term bytes.</param>
+    /// <returns>The slug length, or zero when the term contains no ASCII words.</returns>
+    private static int GetSlugLength(ReadOnlySpan<byte> term)
+    {
+        var length = 0;
+        var separatorPending = false;
+        for (var i = 0; i < term.Length; i++)
+        {
+            if (!char.IsAsciiLetterOrDigit((char)term[i]))
+            {
+                separatorPending = length > 0;
+                continue;
+            }
+
+            length += 1 + (separatorPending ? 1 : 0);
+            separatorPending = false;
+        }
+
+        return length;
+    }
+
+    /// <summary>Writes a normalized glossary anchor without adding the empty-term fallback.</summary>
+    /// <param name="term">UTF-8 term bytes.</param>
+    /// <param name="destination">Space for the normalized anchor.</param>
+    /// <returns>The number of bytes written, or zero when the term contains no ASCII words.</returns>
+    private static int WriteSlug(ReadOnlySpan<byte> term, Span<byte> destination)
+    {
+        var written = 0;
+        var separatorPending = false;
+        for (var i = 0; i < term.Length; i++)
+        {
+            var letter = term[i];
+            if (!char.IsAsciiLetterOrDigit((char)letter))
+            {
+                separatorPending = written > 0;
+                continue;
+            }
+
+            if (separatorPending)
+            {
+                destination[written] = (byte)'-';
+                written++;
+                separatorPending = false;
+            }
+
+            destination[written] = AsciiByteHelpers.ToAsciiLowerByte(letter);
+            written++;
+        }
+
+        return written;
     }
 
     /// <summary>Resolves <paramref name="glossaryFile"/> relative to <paramref name="inputRoot"/> when unrooted.</summary>

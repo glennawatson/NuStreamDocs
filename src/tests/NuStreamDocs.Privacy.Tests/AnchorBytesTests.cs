@@ -59,6 +59,23 @@ public class AnchorBytesTests
         await Assert.That(Rewrite(Html, true, true)).IsEqualTo(Html);
     }
 
+    /// <summary>Ignores short tag fragments at the end of an otherwise complete page.</summary>
+    /// <param name="html">Page with a malformed or truncated tag at the end.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("text<a")]
+    [Arguments("text<hr")]
+    [Arguments("<p>text</p><")]
+    [Arguments("<p>text</p>")]
+    public async Task RewriteInto_TruncatedTagAtEnd_LeavesPageUnchanged(string html)
+    {
+        ArrayBufferWriter<byte> sink = new();
+        var changed = AnchorBytes.RewriteInto(Encoding.UTF8.GetBytes(html), true, true, sink);
+
+        await Assert.That(changed).IsFalse();
+        await Assert.That(sink.WrittenCount).IsEqualTo(0);
+    }
+
     /// <summary>Mixed-case tag name <c>&lt;A&gt;</c> is recognized case-insensitively (HTML is case-insensitive on tag names).</summary>
     /// <param name="html">Input.</param>
     /// <returns>Async test.</returns>

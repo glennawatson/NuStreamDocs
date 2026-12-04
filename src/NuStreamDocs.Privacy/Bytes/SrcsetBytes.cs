@@ -186,7 +186,7 @@ internal static class SrcsetBytes
             return;
         }
 
-        _ = audit.Set.TryAdd(urlBytes.ToArray(), 0);
+        _ = audit.Set.TryAdd(urlBytes, 0);
     }
 
     /// <summary>Validates <c>\bsrcset\s*=\s*("|')</c> at <paramref name="p"/> and returns the value byte range.</summary>

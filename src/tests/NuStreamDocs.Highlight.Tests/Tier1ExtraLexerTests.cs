@@ -137,7 +137,7 @@ public class Tier1ExtraLexerTests
         const string Source =
             "import SwiftUI\nstruct ContentView: View {\n  var body: some View { Text(\"Hello\") }\n}";
         var escaped = Encoding.UTF8.GetBytes(WebUtility.HtmlEncode(Source));
-        var resolved = LanguageDetector.TryDetect(escaped, LexerRegistry.Default, [], out var languageId);
+        var resolved = LanguageDetector.TryDetect(escaped, [], out var languageId);
         var languageString = Encoding.UTF8.GetString(languageId);
         await Assert.That(resolved).IsTrue();
         await Assert.That(languageString).IsEqualTo("swift");
@@ -150,7 +150,7 @@ public class Tier1ExtraLexerTests
     {
         const string Source = "SELECT name, count FROM users WHERE active = 1 GROUP BY name ORDER BY count DESC;";
         var escaped = Encoding.UTF8.GetBytes(WebUtility.HtmlEncode(Source));
-        var resolved = LanguageDetector.TryDetect(escaped, LexerRegistry.Default, [], out var languageId);
+        var resolved = LanguageDetector.TryDetect(escaped, [], out var languageId);
         var languageString = Encoding.UTF8.GetString(languageId);
         await Assert.That(resolved).IsTrue();
         await Assert.That(languageString).IsEqualTo("sql");
@@ -163,7 +163,7 @@ public class Tier1ExtraLexerTests
     {
         const string Source = "FROM debian:12\nWORKDIR /app\nCOPY . .\nRUN apt-get update\nCMD [\"bash\"]";
         var escaped = Encoding.UTF8.GetBytes(WebUtility.HtmlEncode(Source));
-        var resolved = LanguageDetector.TryDetect(escaped, LexerRegistry.Default, [], out var languageId);
+        var resolved = LanguageDetector.TryDetect(escaped, [], out var languageId);
         var languageString = Encoding.UTF8.GetString(languageId);
         await Assert.That(resolved).IsTrue();
         await Assert.That(languageString).IsEqualTo("dockerfile");
@@ -176,7 +176,7 @@ public class Tier1ExtraLexerTests
     {
         const string Source = "<?php\nnamespace App;\nfunction greet($name) { echo $name; }\n?>";
         var escaped = Encoding.UTF8.GetBytes(WebUtility.HtmlEncode(Source));
-        var resolved = LanguageDetector.TryDetect(escaped, LexerRegistry.Default, [], out var languageId);
+        var resolved = LanguageDetector.TryDetect(escaped, [], out var languageId);
         var languageString = Encoding.UTF8.GetString(languageId);
         await Assert.That(resolved).IsTrue();
         await Assert.That(languageString).IsEqualTo("php");

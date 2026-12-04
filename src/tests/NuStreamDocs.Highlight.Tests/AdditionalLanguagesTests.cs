@@ -53,6 +53,24 @@ public class AdditionalLanguagesTests
         await Assert.That(html.Contains(TrueConstantHtml, StringComparison.Ordinal)).IsTrue();
     }
 
+    /// <summary>YAML distinguishes tags, block indicators, anchors, and list markers.</summary>
+    /// <param name="source">YAML text beginning with the token under test.</param>
+    /// <param name="token">Expected first token text.</param>
+    /// <param name="tokenClass">Expected classification.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("!!str", "!!str", TokenClass.NameAttribute)]
+    [Arguments("!local scalar", "!local", TokenClass.NameAttribute)]
+    [Arguments("-5", "-5", TokenClass.NumberInteger)]
+    [Arguments("-\titem", "-\t", TokenClass.Punctuation)]
+    [Arguments("-no-bullet", "-", TokenClass.Text)]
+    [Arguments("|+2", "|+2", TokenClass.Punctuation)]
+    [Arguments(">-\n  body", ">-", TokenClass.Punctuation)]
+    [Arguments("&base", "&base", TokenClass.NameClass)]
+    [Arguments("*base", "*base", TokenClass.NameClass)]
+    public async Task YamlClassifiesTagsBlockIndicatorsAndSequenceMarkers(string source, string token, TokenClass tokenClass) =>
+        await Assert.That(YamlLexer.Instance.FirstToken(source)).IsEqualTo((token, tokenClass));
+
     /// <summary>CSV classifies the <c>,</c> separator, quoted fields, and unquoted fields with the doubled-quote escape preserved inside strings.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

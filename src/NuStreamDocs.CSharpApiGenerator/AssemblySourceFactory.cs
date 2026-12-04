@@ -54,9 +54,7 @@ internal static class AssemblySourceFactory
         NuGetPackagesInput p => CreateFromPackages(p, logger),
         LocalAssembliesInput l => new LocalAssemblySource(l.Tfm, l.AssemblyPaths, l.FallbackSearchPaths),
         CustomInput c => c.Source,
-        _ => throw new ArgumentException(
-            StringCompose.Concat("Unknown input shape: ", input.GetType().FullName ?? "<null>"),
-            nameof(input))
+        _ => throw CSharpApiGeneratorInput.CreateUnknownInputException(input)
     };
 
     /// <summary>Synthesizes a transient manifest for the inline package list and returns a <see cref="NuGetAssemblySource"/> over it.</summary>

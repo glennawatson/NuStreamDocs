@@ -41,7 +41,7 @@ internal static class ImagesHtmlRewriter
     internal static void Rewrite(
         ReadOnlySpan<byte> html,
         in ImagesOptions options,
-        Func<byte[], ImageDimensions?> dimensionResolver,
+        Func<ReadOnlySpan<byte>, ImageDimensions?> dimensionResolver,
         IBufferWriter<byte> output)
     {
         var cursor = 0;
@@ -251,9 +251,9 @@ internal static class ImagesHtmlRewriter
     /// <param name="dimensionResolver">Dimension lookup callback.</param>
     /// <param name="output">Destination buffer.</param>
     private static void EmitMissingDimensions(
-        in ImgAttributeSummary parsed,
+        ImgAttributeSummary parsed,
         bool injectDimensions,
-        Func<byte[], ImageDimensions?> dimensionResolver,
+        Func<ReadOnlySpan<byte>, ImageDimensions?> dimensionResolver,
         IBufferWriter<byte> output)
     {
         if (!injectDimensions || parsed.HasWidth || parsed.HasHeight || IsRemoteOrDataUri(parsed.Src))
@@ -279,7 +279,7 @@ internal static class ImagesHtmlRewriter
     /// <param name="options">Plugin options.</param>
     /// <param name="output">Destination buffer.</param>
     private static void EmitLoadingAndDecoding(
-        in ImgAttributeSummary parsed,
+        ImgAttributeSummary parsed,
         int imageIndex,
         in ImagesOptions options,
         IBufferWriter<byte> output)
@@ -307,11 +307,11 @@ internal static class ImagesHtmlRewriter
     /// <returns>Collected attribute summary.</returns>
     private static ImgAttributeSummary ScanImgAttributes(ReadOnlySpan<byte> attrs)
     {
-        var summary = new ImgAttributeSummary([], [], false, false, false, false);
+        ImgAttributeSummary summary = default;
         var cursor = 0;
         while (TryReadNextAttribute(attrs, ref cursor, out var name, out var value))
         {
-            summary = ApplyAttribute(name, value, summary);
+            ApplyAttribute(name, value, ref summary);
         }
 
         return summary;
@@ -321,40 +321,45 @@ internal static class ImagesHtmlRewriter
     /// <param name="name">Attribute name bytes.</param>
     /// <param name="value">Attribute value bytes.</param>
     /// <param name="summary">Current summary.</param>
-    /// <returns>Updated summary.</returns>
-    private static ImgAttributeSummary ApplyAttribute(
-        ReadOnlySpan<byte> name,
+    private static void ApplyAttribute(
+        scoped ReadOnlySpan<byte> name,
         ReadOnlySpan<byte> value,
-        in ImgAttributeSummary summary)
+        ref ImgAttributeSummary summary)
     {
         if (name.SequenceEqual("src"u8))
         {
-            return summary with { Src = value.ToArray() };
+            summary.Src = value;
+            return;
         }
 
         if (name.SequenceEqual("title"u8))
         {
-            return summary with { Title = value.ToArray() };
+            summary.Title = value;
+            return;
         }
 
         if (name.SequenceEqual("width"u8))
         {
-            return summary with { HasWidth = true };
+            summary.HasWidth = true;
+            return;
         }
 
         if (name.SequenceEqual("height"u8))
         {
-            return summary with { HasHeight = true };
+            summary.HasHeight = true;
+            return;
         }
 
         if (name.SequenceEqual("loading"u8))
         {
-            return summary with { HasLoading = true };
+            summary.HasLoading = true;
+            return;
         }
 
-        return name.SequenceEqual("decoding"u8)
-            ? summary with { HasDecoding = true }
-            : summary;
+        if (name.SequenceEqual("decoding"u8))
+        {
+            summary.HasDecoding = true;
+        }
     }
 
     /// <summary>Reads the next HTML attribute name and optional value from <paramref name="attrs"/>.</summary>
@@ -365,7 +370,7 @@ internal static class ImagesHtmlRewriter
     /// <returns><c>true</c> when an attribute was read.</returns>
     private static bool TryReadNextAttribute(
         ReadOnlySpan<byte> attrs,
-        ref int cursor,
+        scoped ref int cursor,
         out ReadOnlySpan<byte> name,
         out ReadOnlySpan<byte> value)
     {
@@ -403,7 +408,7 @@ internal static class ImagesHtmlRewriter
     /// <param name="attrs">Attribute buffer.</param>
     /// <param name="cursor">Offset immediately after <c>=</c>.</param>
     /// <returns>Attribute value slice.</returns>
-    private static ReadOnlySpan<byte> ReadAttrValue(ReadOnlySpan<byte> attrs, ref int cursor)
+    private static ReadOnlySpan<byte> ReadAttrValue(ReadOnlySpan<byte> attrs, scoped ref int cursor)
     {
         if (cursor >= attrs.Length)
         {
@@ -450,18 +455,25 @@ internal static class ImagesHtmlRewriter
         output.Write(scratch[..written]);
     }
 
-    /// <summary>Immutable summary of attributes declared on a single <c>&lt;img&gt;</c> tag.</summary>
-    /// <param name="Src">UTF-8 <c>src</c> attribute bytes.</param>
-    /// <param name="Title">UTF-8 <c>title</c> attribute bytes.</param>
-    /// <param name="HasWidth">Whether <c>width</c> is present.</param>
-    /// <param name="HasHeight">Whether <c>height</c> is present.</param>
-    /// <param name="HasLoading">Whether <c>loading</c> is present.</param>
-    /// <param name="HasDecoding">Whether <c>decoding</c> is present.</param>
-    private readonly record struct ImgAttributeSummary(
-        byte[] Src,
-        byte[] Title,
-        bool HasWidth,
-        bool HasHeight,
-        bool HasLoading,
-        bool HasDecoding);
+    /// <summary>Attributes declared on a single <c>&lt;img&gt;</c> tag.</summary>
+    private ref struct ImgAttributeSummary
+    {
+        /// <summary>Gets or sets the UTF-8 <c>src</c> attribute value.</summary>
+        public ReadOnlySpan<byte> Src { get; set; }
+
+        /// <summary>Gets or sets the UTF-8 <c>title</c> attribute value.</summary>
+        public ReadOnlySpan<byte> Title { get; set; }
+
+        /// <summary>Gets or sets whether <c>width</c> is present.</summary>
+        public bool HasWidth { get; set; }
+
+        /// <summary>Gets or sets whether <c>height</c> is present.</summary>
+        public bool HasHeight { get; set; }
+
+        /// <summary>Gets or sets whether <c>loading</c> is present.</summary>
+        public bool HasLoading { get; set; }
+
+        /// <summary>Gets or sets whether <c>decoding</c> is present.</summary>
+        public bool HasDecoding { get; set; }
+    }
 }

@@ -132,4 +132,20 @@ public class FontsourceProviderTests
     public async Task PinnedVersionMustBeNonEmpty() =>
         await Assert.That(static () => FontsOptions.Default.AddFontsourceFont(FamilyBytes, ReadOnlySpan<byte>.Empty, NormalWeight))
             .Throws<ArgumentException>();
+
+    /// <summary>Without explicit subsets, Fontsource reads the default Latin stylesheet.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task EmptySubsetListUsesLatin(CancellationToken cancellationToken)
+    {
+        using TempDir dir = new();
+        var cache = new FontDownloadCache(dir.Root, true);
+        var face = FontsOptions.Default.AddFontsourceFont(FamilyBytes).Faces[0];
+        var cssUrl = FontsourceProvider.BuildStylesheetUrl(PackageId, LatestVersion, Subset, NormalWeight, FontStyle.Normal);
+        await File.WriteAllTextAsync(cache.CacheFilePath(cssUrl), "/* Unavailable font variant. */", cancellationToken);
+
+        var resources = await FontsourceProvider.Instance.ResolveAsync(face, [], cache, default, null, cancellationToken);
+        await Assert.That(resources).IsEmpty();
+    }
 }

@@ -88,28 +88,34 @@ public sealed class HighlightPlugin : IPagePostRenderPlugin, IStaticAssetProvide
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteHeadExtra(IBufferWriter<byte> writer) => writer.Write(HeadExtraSnippet);
 
-    /// <summary>Decodes HTML-escaped UTF-8 bytes into a fresh byte array; copies verbatim when no entities are present.</summary>
-    /// <param name="bytes">Source bytes.</param>
-    /// <returns>Decoded bytes.</returns>
-    private static byte[] HtmlUnescapeBytes(ReadOnlySpan<byte> bytes)
+    /// <summary>Rents storage only when the consumer needs the decoded form of escaped bytes.</summary>
+    /// <param name="bytes">HTML-escaped input.</param>
+    /// <param name="required">Whether the consumer reads the decoded bytes.</param>
+    /// <returns>The scratch rental, or an empty rental when the input can be used directly.</returns>
+    private static PageBuilderRental RentDecodeBuffer(ReadOnlySpan<byte> bytes, bool required) =>
+        required && bytes.Contains((byte)'&') ? PageBuilderPool.Rent(bytes.Length) : default;
+
+    /// <summary>Returns the source bytes or a decoded view valid for the lifetime of the scratch buffer.</summary>
+    /// <param name="bytes">HTML-escaped input.</param>
+    /// <param name="scratch">Destination for decoded bytes, or null when decoding is not needed.</param>
+    /// <returns>The bytes to pass to the fence parser or lexer.</returns>
+    private static ReadOnlySpan<byte> DecodeFenceBytes(ReadOnlySpan<byte> bytes, ArrayBufferWriter<byte>? scratch)
     {
-        if (bytes.IndexOf((byte)'&') < 0)
+        if (scratch is null)
         {
-            return bytes.ToArray();
+            return bytes;
         }
 
-        using var rental = PageBuilderPool.Rent(bytes.Length);
-        var sink = rental.Writer;
-        HtmlEntityDecoder.DecodeInto(sink, bytes);
-        return sink.WrittenSpan.ToArray();
+        HtmlEntityDecoder.DecodeInto(scratch, bytes);
+        return scratch.WrittenSpan;
     }
 
     /// <summary>Slices the <c>data-info</c> attribute value out of the <c>&lt;code …&gt;</c> opening, or returns empty when absent.</summary>
     /// <param name="source">UTF-8 source.</param>
     /// <param name="afterLang">Offset just past the closing quote of <c>language-X</c>.</param>
     /// <param name="openTagEnd">Offset of the closing <c>&gt;</c> of the open tag.</param>
-    /// <returns>Decoded fence-info bytes (HTML entities unescaped).</returns>
-    private static byte[] ExtractDataInfo(ReadOnlySpan<byte> source, int afterLang, int openTagEnd)
+    /// <returns>HTML-escaped fence-info bytes.</returns>
+    private static ReadOnlySpan<byte> ExtractDataInfo(ReadOnlySpan<byte> source, int afterLang, int openTagEnd)
     {
         var attrs = source[afterLang..openTagEnd];
         var marker = " data-info=\""u8;
@@ -121,7 +127,7 @@ public sealed class HighlightPlugin : IPagePostRenderPlugin, IStaticAssetProvide
 
         var valStart = idx + marker.Length;
         var endRel = attrs[valStart..].IndexOf((byte)'"');
-        return endRel < 0 ? [] : HtmlUnescapeBytes(attrs.Slice(valStart, endRel));
+        return endRel < 0 ? [] : attrs.Slice(valStart, endRel);
     }
 
     /// <summary>Locates the closing <c>&lt;/code&gt;</c> and <c>&lt;/pre&gt;</c> tags starting from <paramref name="bodyStart"/>.</summary>
@@ -183,15 +189,18 @@ public sealed class HighlightPlugin : IPagePostRenderPlugin, IStaticAssetProvide
     /// <summary>Reads <c>linenums</c>, <c>hl_lines</c>, and <c>{...}</c> fence-info attributes.</summary>
     /// <param name="dataInfo">Decoded fence-info bytes.</param>
     /// <param name="startLine">Updated starting line number when <c>linenums</c> is present.</param>
-    /// <param name="highlighted">Populated highlighted line set when range tokens are present.</param>
+    /// <param name="highlightSpec">Range specification from the named attribute.</param>
+    /// <param name="braceSpec">Range specification from the brace attribute.</param>
     private static void ReadFenceLineAttributes(
         ReadOnlySpan<byte> dataInfo,
         ref int? startLine,
-        out HashSet<int>? highlighted)
+        out ReadOnlySpan<byte> highlightSpec,
+        out ReadOnlySpan<byte> braceSpec)
     {
-        highlighted = null;
         if (dataInfo.IsEmpty)
         {
+            highlightSpec = [];
+            braceSpec = [];
             return;
         }
 
@@ -200,25 +209,18 @@ public sealed class HighlightPlugin : IPagePostRenderPlugin, IStaticAssetProvide
             startLine = LineHighlightSet.ParseStartLine(lineNumVal);
         }
 
-        if (FenceAttrParser.TryGetHighlightLines(dataInfo, out var hlVal))
-        {
-            LineHighlightSet.ParseInto(hlVal, ref highlighted);
-        }
-
-        if (FenceAttrParser.TryGetBraceHighlightLines(dataInfo, out var braceVal))
-        {
-            LineHighlightSet.ParseInto(braceVal, ref highlighted);
-        }
+        _ = FenceAttrParser.TryGetHighlightLines(dataInfo, out highlightSpec);
+        _ = FenceAttrParser.TryGetBraceHighlightLines(dataInfo, out braceSpec);
     }
 
     /// <summary>Slices off a single trailing <c>\n</c> when present.</summary>
-    /// <param name="bytes">Source byte array.</param>
+    /// <param name="bytes">Source bytes.</param>
     /// <param name="trailingNewline"><c>true</c> when <paramref name="bytes"/> ended with <c>\n</c>.</param>
     /// <returns>Body memory without the trailing <c>\n</c>.</returns>
-    private static ReadOnlyMemory<byte> StripTrailingNewline(byte[] bytes, out bool trailingNewline)
+    private static ReadOnlySpan<byte> StripTrailingNewline(ReadOnlySpan<byte> bytes, out bool trailingNewline)
     {
-        trailingNewline = bytes.Length > 0 && bytes[^1] == (byte)'\n';
-        return trailingNewline ? bytes.AsMemory(0, bytes.Length - 1) : bytes;
+        trailingNewline = !bytes.IsEmpty && bytes[^1] == (byte)'\n';
+        return trailingNewline ? bytes[..^1] : bytes;
     }
 
     /// <summary>Bulk-writes <paramref name="bytes"/> into <paramref name="writer"/>.</summary>
@@ -234,6 +236,39 @@ public sealed class HighlightPlugin : IPagePostRenderPlugin, IStaticAssetProvide
         var dst = writer.GetSpan(bytes.Length);
         bytes.CopyTo(dst);
         writer.Advance(bytes.Length);
+    }
+
+    /// <summary>Copies the original code opening or labels an auto-detected block.</summary>
+    /// <param name="opening">Original opening tags, or empty for auto-detection.</param>
+    /// <param name="language">Detected language alias.</param>
+    /// <param name="writer">UTF-8 sink.</param>
+    private static void EmitCodeOpening(ReadOnlySpan<byte> opening, ReadOnlySpan<byte> language, IBufferWriter<byte> writer)
+    {
+        if (!opening.IsEmpty)
+        {
+            Write(writer, opening);
+            return;
+        }
+
+        Write(writer, PreOpen);
+        Write(writer, language);
+        Write(writer, "\">"u8);
+    }
+
+    /// <summary>Highlights a code body or preserves the original bytes when no lexer is registered.</summary>
+    /// <param name="lexer">Registered lexer, or null when unknown.</param>
+    /// <param name="body">Original HTML-escaped code.</param>
+    /// <param name="code">Decoded code for the lexer.</param>
+    /// <param name="writer">UTF-8 sink.</param>
+    private static void EmitBody(Lexer? lexer, ReadOnlySpan<byte> body, ReadOnlySpan<byte> code, IBufferWriter<byte> writer)
+    {
+        if (lexer is null)
+        {
+            Write(writer, body);
+            return;
+        }
+
+        HighlightEmitter.EmitSpan(lexer, code, writer);
     }
 
     /// <summary>Walks <paramref name="source"/>, substituting highlighted bodies for every recognized code block.</summary>
@@ -284,34 +319,14 @@ public sealed class HighlightPlugin : IPagePostRenderPlugin, IStaticAssetProvide
         }
 
         var body = source[bodyStart..bodyEnd];
-        if (!LanguageDetector.TryDetect(body, _registry, _options.DetectionLanguages, out var detectedLanguage))
+        if (!LanguageDetector.TryDetect(body, _options.DetectionLanguages, out var detectedLanguage))
         {
             Write(writer, source[preStart..afterBlock]);
             return afterBlock;
         }
 
-        EmitDetectedBlock(detectedLanguage, body, writer);
+        _ = EmitBlock([], [], detectedLanguage, body, writer);
         return afterBlock;
-    }
-
-    /// <summary>Emits the rewritten form of an auto-detected block: opening wrapper + <c>&lt;pre&gt;&lt;code class="language-…"&gt;</c> + highlighted body + close + closing wrapper.</summary>
-    /// <param name="languageBytes">Detected language alias bytes.</param>
-    /// <param name="body">Original (HTML-escaped) body bytes.</param>
-    /// <param name="writer">UTF-8 sink.</param>
-    private void EmitDetectedBlock(
-        ReadOnlySpan<byte> languageBytes,
-        ReadOnlySpan<byte> body,
-        IBufferWriter<byte> writer)
-    {
-        var plan = PrepareBlock(default, body);
-        EmitOpeningWrapper(default, plan.HasFocus, writer);
-        Write(writer, "<pre><code class=\"language-"u8);
-        Write(writer, languageBytes);
-        Write(writer, "\">"u8);
-        EmitBody(writer, languageBytes, body, plan);
-        Write(writer, CodeClose);
-        Write(writer, PreClose);
-        EmitClosingWrapper(writer);
     }
 
     /// <summary>Processes one matched <c>&lt;pre&gt;&lt;code class="language-…"&gt;</c> block; emits the rewritten form and returns the offset to resume scanning at.</summary>
@@ -339,7 +354,6 @@ public sealed class HighlightPlugin : IPagePostRenderPlugin, IStaticAssetProvide
         }
 
         var openTagEnd = afterLang + openTagEndRel;
-        var dataInfo = ExtractDataInfo(source, afterLang, openTagEnd);
         var bodyStart = openTagEnd + 1;
         if (!TryLocateClosingTags(source, bodyStart, out var bodyEnd, out var afterBlock))
         {
@@ -347,39 +361,68 @@ public sealed class HighlightPlugin : IPagePostRenderPlugin, IStaticAssetProvide
             return source.Length;
         }
 
-        var hasCallouts = EmitWrappedBlock(source, preStart, bodyStart, bodyEnd, dataInfo, languageBytes, writer);
+        var rawInfo = ExtractDataInfo(source, afterLang, openTagEnd);
+        using var decodedInfo = RentDecodeBuffer(rawInfo, required: true);
+        var dataInfo = DecodeFenceBytes(rawInfo, decodedInfo.Writer);
+        var hasCallouts = EmitBlock(source[preStart..bodyStart], dataInfo, languageBytes, source[bodyStart..bodyEnd], writer);
         return hasCallouts ? TryRewriteTrailingCalloutList(source, afterBlock, writer) : afterBlock;
     }
 
-    /// <summary>Emits the rewritten block and returns <c>true</c> when inline callout badges were emitted.</summary>
-    /// <param name="source">UTF-8 source.</param>
-    /// <param name="preStart">Offset of <c>&lt;pre&gt;</c>.</param>
-    /// <param name="bodyStart">Offset of the first body byte.</param>
-    /// <param name="bodyEnd">Offset of <c>&lt;/code&gt;</c>.</param>
+    /// <summary>Renders a labeled or auto-detected code block.</summary>
+    /// <param name="opening">Original opening tags, or empty to label an auto-detected block.</param>
     /// <param name="dataInfo">Decoded fence-info bytes (may be empty).</param>
     /// <param name="languageBytes">Language alias bytes.</param>
+    /// <param name="body">HTML-escaped code bytes.</param>
     /// <param name="writer">UTF-8 sink.</param>
     /// <returns><c>true</c> when at least one numbered callout badge was emitted.</returns>
-    private bool EmitWrappedBlock(
-        ReadOnlySpan<byte> source,
-        int preStart,
-        int bodyStart,
-        int bodyEnd,
+    private bool EmitBlock(
+        ReadOnlySpan<byte> opening,
         ReadOnlySpan<byte> dataInfo,
         ReadOnlySpan<byte> languageBytes,
+        ReadOnlySpan<byte> body,
         IBufferWriter<byte> writer)
     {
-        var body = source[bodyStart..bodyEnd];
-        var plan = PrepareBlock(dataInfo, body);
-        EmitOpeningWrapper(dataInfo, plan.HasFocus, writer);
+        int? startLine = _options.LineNumbers ? 1 : null;
+        ReadFenceLineAttributes(dataInfo, ref startLine, out var highlightSpec, out var braceSpec);
+        var requiredWords = LineHighlightSet.GetRequiredWordCount(body, highlightSpec, braceSpec);
+        Span<ulong> highlighted = stackalloc ulong[Math.Min(requiredWords, LineHighlightSet.MaxWordCount)];
+        var hasHighlights = LineHighlightSet.ParseSpecs(highlightSpec, braceSpec, highlighted);
+        _ = _registry.TryGet(languageBytes, out var lexer);
+        var mayHaveAnnotations = _options.EnableAnnotations && CodeAnnotationPreprocessor.MayContainAnnotations(body);
+        var lineLayout = startLine.HasValue || hasHighlights;
+        var readsCode = lexer is not null || mayHaveAnnotations || lineLayout;
+        using var decoded = RentDecodeBuffer(body, readsCode);
+        var code = DecodeFenceBytes(body, decoded.Writer);
 
-        Write(writer, source[preStart..bodyStart]);
-        EmitBody(writer, languageBytes, body, plan);
-        Write(writer, CodeClose);
-        Write(writer, PreClose);
+        var lineBody = StripTrailingNewline(code, out var trailingNewline);
+        Span<LineAnnotation> inlineAnnotations = stackalloc LineAnnotation[LineAnnotationBuffer.InlineCapacity];
+        var annotations = new LineAnnotationBuffer(inlineAnnotations);
+        try
+        {
+            using var cleaned = mayHaveAnnotations ? PageBuilderPool.Rent(lineBody.Length) : default;
+            var hasAnnotations = CodeAnnotationPreprocessor.TryExtract(lineBody, cleaned.Writer, ref annotations, out var hasFocus, out var hasCallouts);
 
-        EmitClosingWrapper(writer);
-        return plan.HasCallouts;
+            EmitOpeningWrapper(dataInfo, hasFocus, writer);
+            EmitCodeOpening(opening, languageBytes, writer);
+            if (hasAnnotations || lineLayout)
+            {
+                var display = hasAnnotations ? cleaned.Writer.WrittenSpan : lineBody;
+                AnnotatedHighlightEmitter.Emit(lexer, display, trailingNewline, annotations.Written, annotations.FirstLineIndex, new(highlighted, startLine), writer);
+            }
+            else
+            {
+                EmitBody(lexer, body, code, writer);
+            }
+
+            Write(writer, CodeClose);
+            Write(writer, PreClose);
+            EmitClosingWrapper(writer);
+            return hasCallouts;
+        }
+        finally
+        {
+            annotations.Dispose();
+        }
     }
 
     /// <summary>Emits the opening wrapper div + title + copy button when <see cref="HighlightOptions.WrapInHighlightDiv"/> is on.</summary>
@@ -443,88 +486,4 @@ public sealed class HighlightPlugin : IPagePostRenderPlugin, IStaticAssetProvide
             writer,
             "<button class=\"md-clipboard md-icon\" type=\"button\" aria-label=\"Copy to clipboard\"></button>"u8);
     }
-
-    /// <summary>Resolves fence line-number/highlight attributes and inline directives for <paramref name="body"/>.</summary>
-    /// <param name="dataInfo">Decoded fence-info bytes.</param>
-    /// <param name="body">HTML-escaped code body.</param>
-    /// <returns>Prepared rendering plan for the block.</returns>
-    private BlockAnnotationPlan PrepareBlock(ReadOnlySpan<byte> dataInfo, ReadOnlySpan<byte> body)
-    {
-        int? startLine = _options.LineNumbers ? 1 : null;
-        ReadFenceLineAttributes(dataInfo, ref startLine, out var highlighted);
-
-        byte[]? unescaped = null;
-        if (_options.EnableAnnotations && CodeAnnotationPreprocessor.MayContainAnnotations(body))
-        {
-            unescaped = HtmlUnescapeBytes(body);
-            var bodySlice = StripTrailingNewline(unescaped, out var hasTrailingNl);
-            if (CodeAnnotationPreprocessor.TryExtract(bodySlice.Span, out var clean, out var annotations, out var hasFocus, out var hasCallouts))
-            {
-                return new(true, clean, hasTrailingNl, annotations, highlighted, startLine, hasFocus, hasCallouts);
-            }
-        }
-
-        if (startLine.HasValue || highlighted is not null)
-        {
-            var rawUnescaped = unescaped ?? HtmlUnescapeBytes(body);
-            var cleanBody = StripTrailingNewline(rawUnescaped, out var hasTrailingNl);
-            return new(true, cleanBody, hasTrailingNl, [], highlighted, startLine, false, false);
-        }
-
-        return new(false, unescaped, false, [], null, null, false, false);
-    }
-
-    /// <summary>Highlights <paramref name="body"/> when a lexer is registered for <paramref name="languageBytes"/>; otherwise emits it verbatim (or line-wrapped when annotated).</summary>
-    /// <param name="writer">UTF-8 sink.</param>
-    /// <param name="languageBytes">Language alias bytes from the class attribute.</param>
-    /// <param name="body">Body bytes between <c>&gt;</c> and <c>&lt;/code&gt;</c>.</param>
-    /// <param name="plan">Prepared annotation plan.</param>
-    private void EmitBody(
-        IBufferWriter<byte> writer,
-        ReadOnlySpan<byte> languageBytes,
-        ReadOnlySpan<byte> body,
-        in BlockAnnotationPlan plan)
-    {
-        var hasLexer = _registry.TryGet(languageBytes, out var lexer) && lexer is not null;
-        if (plan.UseAnnotatedEmitter)
-        {
-            AnnotatedHighlightEmitter.Emit(
-                hasLexer ? lexer : null,
-                plan.CleanBody,
-                plan.TrailingNewline,
-                plan.Annotations,
-                plan.HighlightedLines,
-                plan.StartLine,
-                writer);
-            return;
-        }
-
-        if (!hasLexer)
-        {
-            Write(writer, body);
-            return;
-        }
-
-        var unescaped = !plan.CleanBody.IsEmpty ? plan.CleanBody : HtmlUnescapeBytes(body);
-        HighlightEmitter.Emit(lexer!, unescaped, writer);
-    }
-
-    /// <summary>Carries resolved per-block annotation state between preparation and emission.</summary>
-    /// <param name="UseAnnotatedEmitter"><c>true</c> when line-wrapping emission is required.</param>
-    /// <param name="CleanBody">Cached unescaped (and optionally marker-stripped) code bytes.</param>
-    /// <param name="TrailingNewline">Whether the original code block ended with <c>\n</c>.</param>
-    /// <param name="Annotations">Per-line inline directives and callouts.</param>
-    /// <param name="HighlightedLines">1-based highlighted line numbers.</param>
-    /// <param name="StartLine">Optional starting line number.</param>
-    /// <param name="HasFocus">Whether any line uses <c>[!code focus]</c>.</param>
-    /// <param name="HasCallouts">Whether any line uses <c>(N)!</c>.</param>
-    private readonly record struct BlockAnnotationPlan(
-        bool UseAnnotatedEmitter,
-        ReadOnlyMemory<byte> CleanBody,
-        bool TrailingNewline,
-        LineAnnotation[] Annotations,
-        HashSet<int>? HighlightedLines,
-        int? StartLine,
-        bool HasFocus,
-        bool HasCallouts);
 }

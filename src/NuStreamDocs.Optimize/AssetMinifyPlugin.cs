@@ -70,6 +70,11 @@ public sealed class AssetMinifyPlugin(ILogger logger) : IBuildFinalizePlugin
         }
 
         var source = await File.ReadAllBytesAsync(path.Value, cancellationToken).ConfigureAwait(false);
+        if (source.Length is 0)
+        {
+            return 0;
+        }
+
         var output = new ArrayBufferWriter<byte>(source.Length);
         if (!TryMinify(kind, source, output) || output.WrittenCount >= source.Length)
         {

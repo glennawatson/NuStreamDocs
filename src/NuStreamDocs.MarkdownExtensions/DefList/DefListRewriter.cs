@@ -4,7 +4,6 @@
 
 using System.Buffers;
 using NuStreamDocs.Common;
-using NuStreamDocs.Markdown.Common;
 
 namespace NuStreamDocs.MarkdownExtensions.DefList;
 
@@ -22,8 +21,7 @@ internal static class DefListRewriter
         var i = 0;
         while (i < source.Length)
         {
-            if (MarkdownCodeScanner.AtLineStart(source, i)
-                && TryParseGroup(source, i, out var groupEnd))
+            if (TryParseGroup(source, i, out var groupEnd))
             {
                 EmitGroup(source[i..groupEnd], writer);
                 i = groupEnd;
@@ -106,7 +104,7 @@ internal static class DefListRewriter
                 writer.Write("<dd>"u8);
                 XmlEntityEscaper.WriteEscaped(
                     writer,
-                    TrimNewline(group[(i + DefinitionPrefixLength)..lineEnd]),
+                    AsciiByteHelpers.TrimTrailingNewline(group[(i + DefinitionPrefixLength)..lineEnd]),
                     XmlEntityEscaper.Mode.HtmlAttribute);
                 writer.Write("</dd>\n"u8);
             }
@@ -115,7 +113,7 @@ internal static class DefListRewriter
                 writer.Write("<dt>"u8);
                 XmlEntityEscaper.WriteEscaped(
                     writer,
-                    TrimNewline(group[i..lineEnd]),
+                    AsciiByteHelpers.TrimTrailingNewline(group[i..lineEnd]),
                     XmlEntityEscaper.Mode.HtmlAttribute);
                 writer.Write("</dt>\n"u8);
             }
@@ -124,28 +122,5 @@ internal static class DefListRewriter
         }
 
         writer.Write("</dl>\n\n"u8);
-    }
-
-    /// <summary>Strips a trailing CRLF or LF from <paramref name="line"/>.</summary>
-    /// <param name="line">UTF-8 line bytes.</param>
-    /// <returns>Slice without the line terminator.</returns>
-    private static ReadOnlySpan<byte> TrimNewline(ReadOnlySpan<byte> line)
-    {
-        if (line.Length is 0)
-        {
-            return line;
-        }
-
-        if (line[^1] == (byte)'\n')
-        {
-            line = line[..^1];
-        }
-
-        if (!line.IsEmpty && line[^1] == (byte)'\r')
-        {
-            line = line[..^1];
-        }
-
-        return line;
     }
 }

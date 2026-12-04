@@ -39,18 +39,27 @@ internal static class HeadingSlugifier
     /// <summary>Byte form of the slug used when a heading reduces to nothing.</summary>
     private static readonly byte[] FallbackSlugBytes = [.. "section"u8];
 
-    /// <summary>Assigns slugs to <paramref name="headings"/>, deduplicating within the page.</summary>
+    /// <summary>Copies the heading records and assigns slugs to the copy.</summary>
     /// <param name="html">Original HTML snapshot, used to read each heading's existing-id span and inner text bytes.</param>
-    /// <param name="headings">Heading records to populate; updated in place via a returned new array.</param>
+    /// <param name="headings">Heading records to copy.</param>
     /// <returns>A tuple of <c>(headings with slug populated, collisionCount)</c>.</returns>
     internal static (Heading[] Slugged, int Collisions) AssignSlugs(ReadOnlySpan<byte> html, Heading[] headings)
     {
-        if (headings.Length is 0)
+        var result = headings.AsSpan().ToArray();
+        return (result, AssignSlugsInPlace(html, result));
+    }
+
+    /// <summary>Assigns slugs to the supplied heading records and deduplicates them within the page.</summary>
+    /// <param name="html">Original HTML snapshot.</param>
+    /// <param name="headings">Heading records to populate.</param>
+    /// <returns>The number of duplicate slugs.</returns>
+    internal static int AssignSlugsInPlace(ReadOnlySpan<byte> html, Span<Heading> headings)
+    {
+        if (headings.IsEmpty)
         {
-            return ([], 0);
+            return 0;
         }
 
-        var result = new Heading[headings.Length];
         Dictionary<byte[], int> seen = [with(headings.Length, ByteArrayComparer.Instance)];
         var collisions = 0;
 
@@ -85,10 +94,10 @@ internal static class HeadingSlugifier
                 seen[baseSlug] = 1;
             }
 
-            result[i] = h with { Slug = finalSlug };
+            headings[i] = h with { Slug = finalSlug };
         }
 
-        return (result, collisions);
+        return collisions;
     }
 
     /// <summary>Reduces <paramref name="text"/> bytes to a slug byte array.</summary>
@@ -158,13 +167,6 @@ internal static class HeadingSlugifier
             pendingHyphen = false;
         }
 
-        // Trim trailing hyphen if the last byte ended up being one (defensive — pendingHyphen
-        // wouldn't have flushed it, but a leading hyphen-as-slugByte path could leave one).
-        while (len > 0 && dst[len - 1] is HyphenByte)
-        {
-            len--;
-        }
-
         return len;
     }
 
@@ -190,11 +192,10 @@ internal static class HeadingSlugifier
     /// <returns>The combined slug bytes.</returns>
     private static byte[] AppendSuffix(byte[] baseSlug, int n)
     {
-        Span<byte> digits = stackalloc byte[16];
-        if (!n.TryFormat(digits, out var digitCount, default, CultureInfo.InvariantCulture))
-        {
-            return baseSlug;
-        }
+        // A decimal Int32 needs at most 10 digits and a sign.
+        const int MaxInt32TextLength = 11;
+        Span<byte> digits = stackalloc byte[MaxInt32TextLength];
+        _ = n.TryFormat(digits, out var digitCount, default, CultureInfo.InvariantCulture);
 
         var combined = new byte[baseSlug.Length + 1 + digitCount];
         baseSlug.CopyTo(combined, 0);

@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Text;
 using NuStreamDocs.Common;
 
@@ -134,8 +135,12 @@ public sealed class JsonSchemaContentLoaderTests
         var targetPath = SchemaSourceHelper.BuildTargetPath("///", "already.md");
         await Assert.That(targetPath.Value).IsEqualTo("already.md");
         await Assert.That(SchemaSourceHelper.Slugify("!!!")).IsEqualTo("schema");
-        await Assert.That(Encoding.UTF8.GetString(SchemaSourceHelper.NormalizeJsonOrYaml(" [1]"u8.ToArray()))).IsEqualTo(" [1]");
-        await Assert.That(SchemaSourceHelper.NormalizeJsonOrYaml([])).IsNotNull();
+        await Assert.That(SchemaSourceHelper.HasJsonOpeningDelimiter(" [1]"u8)).IsTrue();
+        await Assert.That(SchemaSourceHelper.HasJsonOpeningDelimiter([])).IsFalse();
+
+        ArrayBufferWriter<byte> normalized = new();
+        SchemaSourceHelper.WriteYamlAsJson([], normalized);
+        await Assert.That(Encoding.UTF8.GetString(normalized.WrittenSpan)).IsEqualTo("{}");
 
         await Assert.That(static () => JsonSchemaPageBuilder.Build([], RefPrefix, "empty")).Throws<ContentLoaderException>();
         await Assert.That(static () => JsonSchemaPageBuilder.Build("[1,2]"u8.ToArray(), RefPrefix, "arr")).Throws<ContentLoaderException>();

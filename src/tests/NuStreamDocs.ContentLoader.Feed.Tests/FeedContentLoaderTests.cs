@@ -15,6 +15,9 @@ public class FeedContentLoaderTests
     /// <summary>Number of items in the RSS fixture.</summary>
     private const int RssItemCount = 2;
 
+    /// <summary>Routes generated entries below the external content folder.</summary>
+    private const string ExternalRoute = "external";
+
     /// <summary>Gets a two-item RSS 2.0 feed.</summary>
     private static ReadOnlySpan<byte> Rss =>
         """
@@ -58,12 +61,48 @@ public class FeedContentLoaderTests
         await Assert.That(Encoding.UTF8.GetString(items[0].ContentHtml)).IsEqualTo("<p>Body</p>");
     }
 
-    /// <summary>Invalid XML throws a <see cref="ContentLoaderException"/>.</summary>
+    /// <summary>Malformed XML and nested markup in a plain-text field are rejected.</summary>
+    /// <param name="xml">XML with a syntax or entry-field error.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task InvalidXmlThrows() =>
-        await Assert.That(static () => _ = RssAtomReader.Read("<not xml"u8.ToArray()))
+    [Arguments("<not xml")]
+    [Arguments("<rss><channel><item><title><i>Invalid title</i></title></item></channel></rss>")]
+    public async Task InvalidXmlThrows(string xml) =>
+        await Assert.That(() => _ = RssAtomReader.Read(Encoding.UTF8.GetBytes(xml)))
             .Throws<ContentLoaderException>();
+
+    /// <summary>Handles empty items, duplicate fields, link precedence, and embedded XHTML.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Read_OptionalAndRepeatedEntryFields_PreservesTheExpectedValues()
+    {
+        var xml = """
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry />
+              <entry>
+                <link />
+                <title />
+                <title>First title</title>
+                <title>Repeated title</title>
+                <link rel="self" href="https://feed.test/self" />
+                <link rel="self" href="https://feed.test/other-self" />
+                <link rel="alternate" href="https://feed.test/alternate" />
+                <link rel="related" href="https://feed.test/related" />
+                <extra><content>Ignored nested content</content></extra>
+                <content />
+                <summary type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>Markup</p></div></summary>
+              </entry>
+            </feed>
+            """u8;
+        var items = RssAtomReader.Read([.. xml]);
+
+        await Assert.That(items).Count().IsEqualTo(RssItemCount);
+        await Assert.That(items[0].Title).IsEmpty();
+        await Assert.That(items[0].ContentHtml).IsEmpty();
+        await Assert.That(Encoding.UTF8.GetString(items[1].Title)).IsEqualTo("First title");
+        await Assert.That(Encoding.UTF8.GetString(items[1].Link)).IsEqualTo("https://feed.test/alternate");
+        await Assert.That(Encoding.UTF8.GetString(items[1].ContentHtml)).Contains("<p>Markup</p>");
+    }
 
     /// <summary>The loader fetches the feed and produces one page per item with frontmatter and body.</summary>
     /// <returns>Async test.</returns>
@@ -111,6 +150,40 @@ public class FeedContentLoaderTests
         await Assert.That(pages[1].RelativePath.Value).IsEqualTo("p/same-title-2.md");
     }
 
+    /// <summary>Uses an entry identifier when the title is absent, falling back if no slug can be made.</summary>
+    /// <param name="cancellationToken">Token that cancels the load.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task LoadAsync_MissingTitles_UsesIdentifierAndFallbackSlug(CancellationToken cancellationToken)
+    {
+        using var fixture = new FeedHttpClientFixture(
+            [.. "<rss><channel><item><guid>Ticket 42!</guid></item><item /></channel></rss>"u8],
+            HttpStatusCode.OK);
+        var loader = new FeedContentLoader("https://feed.test/rss.xml", ExternalRoute, () => fixture.Client, NullLogger.Instance);
+
+        var pages = await loader.LoadAsync(new(default), cancellationToken);
+
+        await Assert.That(pages).Count().IsEqualTo(RssItemCount);
+        await Assert.That(pages[0].RelativePath.Value).IsEqualTo("external/ticket-42.md");
+        await Assert.That(pages[1].RelativePath.Value).IsEqualTo("external/item.md");
+    }
+
+    /// <summary>Escapes quoted scalar content and ensures the document ends in exactly one newline.</summary>
+    /// <param name="hasFinalNewline">Whether the supplied body is already line-terminated.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task BuildMarkdown_EscapedScalarAndBody_UsesExactLineEndings(bool hasFinalNewline)
+    {
+        byte[] body = hasFinalNewline ? [.. "Body\n"u8] : [.. "Body"u8];
+        FeedItem item = new([.. "A \"quote\" and \\slash\r\nLine"u8], [], [], [], body);
+
+        var markdown = Encoding.UTF8.GetString(FeedMarkdown.Build(item, []));
+
+        await Assert.That(markdown).IsEqualTo("---\ntitle: \"A \\\"quote\\\" and \\\\slash  Line\"\n---\n\nBody\n");
+    }
+
     /// <summary>Default loaders reuse their transport without carrying response cookies between feeds.</summary>
     /// <param name="cancellationToken">Token that cancels the test.</param>
     /// <returns>Async test.</returns>
@@ -121,7 +194,10 @@ public class FeedContentLoaderTests
         await using var server = new LoopbackFeedServer(RequestCount, [.. Rss]);
         for (var i = 0; i < RequestCount; i++)
         {
-            var loader = new FeedContentLoader(server.Endpoint, "external");
+            var loader = i is 0
+                ? new FeedContentLoader(server.Endpoint, ExternalRoute)
+                : new FeedContentLoader(server.Endpoint, ExternalRoute, NullLogger.Instance);
+            await Assert.That(loader.Name.SequenceEqual("feed"u8)).IsTrue();
             var pages = await loader.LoadAsync(new(default), cancellationToken);
             await Assert.That(pages[0].RelativePath.Value).IsEqualTo("external/first-post.md");
         }
@@ -154,7 +230,7 @@ public class FeedContentLoaderTests
         }
 
         var endpoint = new Uri("https://factory.test/feed.xml");
-        var loader = new FeedContentLoader(endpoint.AbsoluteUri, "external", CreateClient, NullLogger.Instance);
+        var loader = new FeedContentLoader(endpoint.AbsoluteUri, ExternalRoute, CreateClient, NullLogger.Instance);
         for (var i = 0; i < LoadCount; i++)
         {
             if (fails)

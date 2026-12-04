@@ -67,10 +67,10 @@ public class GoogleFontProviderTests
             cache.CacheFilePath("https://fonts.gstatic.com/s/sourcesans3/v18/lat.woff2"),
             latinBytes);
 
-        // Request only "latin": the cyrillic block (and its woff2, which isn't even in the cache) must be dropped.
+        // Request Latin and Greek: the Cyrillic block is not present in the cache and must be skipped.
         var resources = await GoogleFontProvider.Instance.ResolveAsync(
             face,
-            [[.. "latin"u8]],
+            [[.. "greek"u8], [.. "latin"u8]],
             cache,
             default,
             null,
@@ -110,5 +110,51 @@ public class GoogleFontProviderTests
             CancellationToken.None);
         await Assert.That(resources.Length).IsEqualTo(1);
         await Assert.That(resources[0].Woff2Bytes.SequenceEqual(latinBytes)).IsTrue();
+    }
+
+    /// <summary>Italic families request both italic-axis values with the configured display policy.</summary>
+    /// <param name="display">Font display policy.</param>
+    /// <param name="expected">CSS2 display token.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments(FontDisplay.Auto, "auto")]
+    [Arguments(FontDisplay.Block, "block")]
+    [Arguments(FontDisplay.Fallback, "fallback")]
+    [Arguments(FontDisplay.Optional, "optional")]
+    public async Task BuildsItalicAxisAndDisplayQuery(FontDisplay display, string expected)
+    {
+        var face = FontsOptions.Default.AddGoogleFont(FamilyBytes).WithDisplay(display).Faces[0] with { Styles = [FontStyle.Normal, FontStyle.Italic] };
+        var url = GoogleFontProvider.BuildStylesheetUrl(face);
+        await Assert.That(url.Value).EndsWith($":ital,wght@0,400;1,400&display={expected}");
+    }
+
+    /// <summary>Unlabeled faces are kept even when a subset or usage filter was requested.</summary>
+    /// <param name="all">Whether an empty request keeps all subsets.</param>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task UnlabeledFacesSurviveSubsetFilters(bool all, CancellationToken cancellationToken)
+    {
+        using TempDir dir = new();
+        var cache = new FontDownloadCache(dir.Root, true);
+        var face = FontsOptions.Default.AddGoogleFont(FamilyBytes).Faces[0];
+        const string Resource = "https://example.test/unspecified.woff2";
+        const string Css = $$"""@font-face { src:url('{{Resource}}'); }""";
+        await File.WriteAllTextAsync(cache.CacheFilePath(GoogleFontProvider.BuildStylesheetUrl(face)), Css, cancellationToken);
+        byte[] font = [8];
+        await File.WriteAllBytesAsync(cache.CacheFilePath(Resource), font, cancellationToken);
+        byte[][] requested = all ? [] : ["greek"u8.ToArray(), "cyrillic"u8.ToArray()];
+
+        var resources = await GoogleFontProvider.Instance.ResolveAsync(
+            face,
+            requested,
+            cache,
+            default,
+            UnicodeRangeMatcher.NewSeenBlocks(),
+            cancellationToken);
+        await Assert.That(resources.Length).IsEqualTo(1);
+        await Assert.That(resources[0].Woff2Bytes.SequenceEqual(font)).IsTrue();
     }
 }

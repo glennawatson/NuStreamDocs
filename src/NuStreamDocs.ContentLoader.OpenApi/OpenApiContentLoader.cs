@@ -102,6 +102,11 @@ public sealed class OpenApiContentLoader : IContentLoader
     public async ValueTask<SyntheticPage[]> LoadAsync(ContentLoaderContext context, CancellationToken cancellationToken)
     {
         var raw = await ReadSpecAsync(context.InputRoot, cancellationToken).ConfigureAwait(false);
+        if (raw.Length is 0)
+        {
+            return [];
+        }
+
         var json = LooksLikeJson(raw) ? raw : ConvertYamlToJson(raw);
         return OpenApiPageBuilder.Build(json, RoutePrefixBytes(_routePrefix));
     }

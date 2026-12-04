@@ -13,17 +13,20 @@ public static class Utf8JsonReaderByteExtensions
     /// <summary>Initial capacity for short JSON string arrays.</summary>
     private const int InitialArrayCapacity = 4;
 
+    /// <summary>Largest escaped token decoded with stack storage.</summary>
+    private const int StackDecodeLimit = 256;
+
     /// <summary>Extension members for <c>Utf8JsonReader</c>.</summary>
     /// <param name="reader"></param>
     extension(ref Utf8JsonReader reader)
     {
-        /// <summary>Returns the current string token's UTF-8 bytes as a fresh array.</summary>
-        /// <returns>A copy of the token's UTF-8 bytes.</returns>
+        /// <summary>Copies the raw UTF-8 bytes of the current string token, including any escape sequences.</summary>
+        /// <returns>A copy of the token's UTF-8 bytes without the outer quotes.</returns>
         public byte[] CopyStringValueBytes() =>
             reader.HasValueSequence ? CopySequence(reader.ValueSequence) : reader.ValueSpan.ToArray();
 
-        /// <summary>Reads a JSON array of strings as UTF-8 byte snapshots, advancing past the closing bracket.</summary>
-        /// <returns>The parsed bytes; one entry per JSON string. Returns an empty array when the next token isn't an array start.</returns>
+        /// <summary>Reads decoded string values from a JSON array, advancing to its closing bracket.</summary>
+        /// <returns>One UTF-8 byte array per string value, or an empty array when the next token is not an array start.</returns>
         public byte[][] ReadStringArrayAsBytes()
         {
             if (!reader.Read() || reader.TokenType != JsonTokenType.StartArray)
@@ -36,11 +39,33 @@ public static class Utf8JsonReaderByteExtensions
             {
                 if (reader.TokenType == JsonTokenType.String)
                 {
-                    values.Add(reader.CopyStringValueBytes());
+                    values.Add(reader.ValueIsEscaped ? DecodeStringValue(ref reader) : reader.CopyStringValueBytes());
                 }
             }
 
             return [.. values];
+        }
+    }
+
+    /// <summary>Decodes an escaped JSON string token to UTF-8.</summary>
+    /// <param name="reader">Reader positioned on the string token.</param>
+    /// <returns>A snapshot of the decoded bytes.</returns>
+    internal static byte[] DecodeStringValue(ref Utf8JsonReader reader)
+    {
+        var capacity = reader.HasValueSequence ? checked((int)reader.ValueSequence.Length) : reader.ValueSpan.Length;
+        byte[]? rented = null;
+        Span<byte> scratch = capacity <= StackDecodeLimit ? stackalloc byte[capacity] : (rented = ArrayPool<byte>.Shared.Rent(capacity));
+        try
+        {
+            var written = reader.CopyString(scratch);
+            return scratch[..written].ToArray();
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
         }
     }
 

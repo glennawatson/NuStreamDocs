@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Text;
 using NuStreamDocs.Building;
 using NuStreamDocs.Common;
@@ -172,6 +173,10 @@ public sealed class ImagesPluginTests
             await corruptPath.WriteAllBytesAsync("not-an-image"u8.ToArray(), cancellationToken);
             await Assert.That(ImagesPlugin.ProbeFileDimensions(corruptPath.Value)).IsNull();
 
+            var emptyPath = tempDir.File("empty.png");
+            await emptyPath.WriteAllBytesAsync(ReadOnlyMemory<byte>.Empty, cancellationToken);
+            await Assert.That(ImagesPlugin.ProbeFileDimensions(emptyPath.Value)).IsNull();
+
             await defaultPlugin.ConfigureAsync(new(tempDir, default, [], new()), cancellationToken);
             var missingRenderBuf = new ArrayBufferWriter<byte>();
             defaultPlugin.PostRender(new(IndexMarkdownName, default, "<img src=\"missing.png\"><img src=\"bad.bin\"><img src=\"../../out.png\">"u8, missingRenderBuf));
@@ -183,6 +188,49 @@ public sealed class ImagesPluginTests
             {
                 tempDir.DeleteRecursive(true);
             }
+        }
+    }
+
+    /// <summary>Only bytes within the capped read and present on disk can establish JPEG dimensions.</summary>
+    /// <param name="frameOffset">Byte offset of the JPEG frame following the APP segment.</param>
+    /// <param name="truncateFrame">Whether the file ends before the frame payload completes.</param>
+    /// <param name="expectDimensions">Whether the bounded read can resolve the dimensions.</param>
+    /// <param name="cancellationToken">Cancellation token for writing the fixture.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(12_288, false, true)]
+    [Arguments(16_376, false, false)]
+    [Arguments(12_288, true, false)]
+    public async Task ProbeFileDimensions_LateJpegFrameHonorsReadBoundary(
+        int frameOffset,
+        bool truncateFrame,
+        bool expectDimensions,
+        CancellationToken cancellationToken)
+    {
+        const int SegmentLengthOffset = 4;
+        ReadOnlySpan<byte> startAndAppMarker = [0xFF, 0xD8, 0xFF, 0xE0];
+        ReadOnlySpan<byte> frame = [0xFF, 0xC0, 0, 7, 8, 0x01, 0xC2, 0x03, 0x20];
+        var jpeg = new byte[frameOffset + frame.Length];
+        startAndAppMarker.CopyTo(jpeg);
+        BinaryPrimitives.WriteUInt16BigEndian(jpeg.AsSpan(SegmentLengthOffset), (ushort)(frameOffset - SegmentLengthOffset));
+        frame.CopyTo(jpeg.AsSpan(frameOffset));
+        var parserCanResolveFullImage = ImageHeaderReader.TryReadDimensions(jpeg, out _);
+        await Assert.That(parserCanResolveFullImage).IsTrue();
+
+        DirectoryPath root = new(Directory.CreateTempSubdirectory("nstd-jpeg-probe-").FullName);
+        try
+        {
+            var path = root.File("late-frame.jpg");
+            var written = truncateFrame ? jpeg.AsMemory(0, jpeg.Length - 1) : jpeg.AsMemory();
+            await path.WriteAllBytesAsync(written, cancellationToken);
+
+            var found = ImagesPlugin.ProbeFileDimensions(path.Value);
+            ImageDimensions? expected = expectDimensions ? new(BannerWidth, BannerHeight) : null;
+            await Assert.That(found).IsEqualTo(expected);
+        }
+        finally
+        {
+            root.DeleteRecursive(true);
         }
     }
 

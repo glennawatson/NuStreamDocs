@@ -2,7 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Buffers;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.MarkdownExtensions.AttrList.Bytes;
 
@@ -14,7 +14,7 @@ internal static class AttrListRewriteLoop
     /// <param name="html">UTF-8 page HTML.</param>
     /// <param name="sink">UTF-8 sink.</param>
     /// <returns>True when at least one element was rewritten.</returns>
-    internal static bool RewriteInto<TStrategy>(ReadOnlySpan<byte> html, IBufferWriter<byte> sink)
+    internal static bool RewriteInto<TStrategy>(scoped ReadOnlySpan<byte> html, ref AttrListStageOutput sink)
         where TStrategy : struct, IAttrListRewriteStrategy<TStrategy>
     {
         var changed = false;
@@ -28,7 +28,7 @@ internal static class AttrListRewriteLoop
                 break;
             }
 
-            if (TStrategy.TryRewriteAt(html, cursor + rel, sink, ref lastEmit, out var advanceTo))
+            if (TStrategy.TryRewriteAt(html, cursor + rel, ref sink, ref lastEmit, out var advanceTo))
             {
                 changed = true;
             }
@@ -41,7 +41,7 @@ internal static class AttrListRewriteLoop
             return false;
         }
 
-        sink.Write(html[lastEmit..]);
+        Utf8StringWriter.Write(sink.GetWriter(html.Length), html[lastEmit..], hasContinuation: false);
         return true;
     }
 }

@@ -103,7 +103,7 @@ public sealed class Utf8LineReader : IDisposable
     /// <inheritdoc/>
     public void Dispose()
     {
-        if (_buffer is { Length: > 0 })
+        if (_buffer.Length is not 0)
         {
             ArrayPool<byte>.Shared.Return(_buffer, true);
             _buffer = [];

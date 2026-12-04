@@ -2,6 +2,10 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Text;
+using CsCheck;
+using NuStreamDocs.Plugins;
+
 namespace NuStreamDocs.Sitemap.Tests;
 
 /// <summary>Behavior tests for <c>RedirectsPlugin</c> covering config file + frontmatter alias paths.</summary>
@@ -13,6 +17,52 @@ public class RedirectsPluginTests
     /// <summary>Markdown source filename used by frontmatter fixtures.</summary>
     private const string PageFileName = "page.md";
 
+    /// <summary>File name for the default YAML settings.</summary>
+    private const string ConfigFileName = "redirects.yml";
+
+    /// <summary>Nested path shared by the redirect fixtures.</summary>
+    private const string GuideDirectory = "guide";
+
+    /// <summary>Alias forms normalize to stable output paths while a configured redirect wins on conflict.</summary>
+    /// <param name="cancellationToken">Cancellation for generated redirect inputs and output reads.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task Finalize_GeneratedAliasAndConfig_ResolvesDestinationAndEscapesQueries(CancellationToken cancellationToken)
+    {
+        const int Samples = 32;
+        const int MaxLabelLength = 12;
+        var labels = Gen.String[Gen.Char['a', 'z'], 1, MaxLabelLength];
+        await Gen.Select(labels, Gen.Bool, Gen.Bool, Gen.Bool).SampleAsync(
+            async (label, inline, directoryStyle, useConfig) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                using var input = new RedirectsTempDir();
+                using var output = new RedirectsTempDir();
+                var guide = Directory.CreateDirectory(Path.Combine(input.Root, GuideDirectory)).FullName;
+                var legacy = $"legacy/{label}";
+                var outputPath = directoryStyle ? $"{legacy}/index.html" : $"{legacy}.html";
+                var alias = directoryStyle ? $"{legacy}/" : legacy;
+                var aliases = inline ? $"[{alias}]" : $"\n  - '{alias}'";
+                await File.WriteAllTextAsync(Path.Combine(guide, PageFileName), $"---\naliases: {aliases}\n---\n# Guide", cancellationToken);
+
+                var expected = $"/{GuideDirectory}/page.html";
+                if (useConfig)
+                {
+                    var destination = $"/replacement/{label}.html?one=1&two=2";
+                    await File.WriteAllTextAsync(Path.Combine(input.Root, ConfigFileName), $"{outputPath}: '{destination}'\n", cancellationToken);
+                    expected = $"/replacement/{label}.html?one=1&amp;two=2";
+                }
+
+                var plugin = new RedirectsPlugin();
+                await plugin.DiscoverAsync(new(input.Root, output.Root, [], new()), cancellationToken);
+                await plugin.FinalizeAsync(new(output.Root, []), cancellationToken);
+                var rendered = await File.ReadAllTextAsync(Path.Combine(output.Root, outputPath), cancellationToken);
+                await Assert.That(rendered).Contains($"<meta http-equiv=\"refresh\" content=\"0; url={expected}\">");
+                await Assert.That(rendered).Contains($"<link rel=\"canonical\" href=\"{expected}\">");
+            },
+            iter: Samples);
+    }
+
     /// <summary>A redirects.yml file is loaded and merged into the redirect map.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -20,7 +70,7 @@ public class RedirectsPluginTests
     {
         using RedirectsTempDir input = new();
         using RedirectsTempDir output = new();
-        var configPath = Path.Combine(input.Root, "redirects.yml");
+        var configPath = Path.Combine(input.Root, ConfigFileName);
         const string ConfigBody = "old.html: /new.html\nlegacy/page.html: \"/guide/intro.html\"\n";
         await File.WriteAllTextAsync(configPath, ConfigBody);
 
@@ -39,9 +89,9 @@ public class RedirectsPluginTests
     {
         using RedirectsTempDir input = new();
         using RedirectsTempDir output = new();
-        _ = Directory.CreateDirectory(Path.Combine(input.Root, "guide"));
+        _ = Directory.CreateDirectory(Path.Combine(input.Root, GuideDirectory));
         await File.WriteAllTextAsync(
-            Path.Combine(input.Root, "guide", "intro.md"),
+            Path.Combine(input.Root, GuideDirectory, "intro.md"),
             "---\naliases:\n  - old/page\n  - really/old\n---\nbody");
 
         RedirectsPlugin plugin = new();
@@ -180,7 +230,7 @@ public class RedirectsPluginTests
     {
         using RedirectsTempDir input = new();
         using RedirectsTempDir output = new();
-        await File.WriteAllTextAsync(Path.Combine(input.Root, "redirects.yml"), "old.html: /new.html\n");
+        await File.WriteAllTextAsync(Path.Combine(input.Root, ConfigFileName), "old.html: /new.html\n");
 
         RedirectsPlugin plugin = new(RedirectsOptions.Default with { LoadConfigFile = false }, []);
         await plugin.DiscoverAsync(new(input.Root, output.Root, [], new()), CancellationToken.None);
@@ -225,6 +275,135 @@ public class RedirectsPluginTests
         await Assert.That(stub).Contains("&quot;");
         await Assert.That(stub).Contains("&lt;");
         await Assert.That(stub).Contains("&gt;");
+    }
+
+    /// <summary>Non-mapping lines and blank target URLs do not create redirect stubs.</summary>
+    /// <param name="cancellationToken">Cancels fixture I/O and plugin execution.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DiscoverAsync_NonMappingRowsAndEmptyTargets_SkipsThoseRows(CancellationToken cancellationToken)
+    {
+        using RedirectsTempDir input = new();
+        using RedirectsTempDir output = new();
+        var config = Path.Combine(input.Root, ConfigFileName);
+        await File.WriteAllTextAsync(config, "# redirects\n: bad\nempty.html: ''\nold.html: /destination.html\n", cancellationToken);
+
+        var plugin = new RedirectsPlugin();
+        await plugin.DiscoverAsync(new(input.Root, output.Root, [], new()), cancellationToken);
+        await plugin.FinalizeAsync(new(output.Root, []), cancellationToken);
+
+        var expected = Path.Combine(output.Root, AliasFileName);
+        var files = Directory.GetFiles(output.Root);
+        await Assert.That(files.Length).IsEqualTo(1);
+        await Assert.That(files).Contains(expected);
+        await Assert.That(await File.ReadAllTextAsync(expected, cancellationToken)).Contains("/destination.html");
+    }
+
+    /// <summary>An empty or missing input directory gives discovery nothing to scan.</summary>
+    /// <param name="emptyPath">Whether to omit the input path rather than name a missing directory.</param>
+    /// <param name="cancellationToken">Cancels plugin execution.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task DiscoverAsync_UnavailableInput_SkipsDiscovery(bool emptyPath, CancellationToken cancellationToken)
+    {
+        using RedirectsTempDir output = new();
+        var root = emptyPath ? string.Empty : Path.Combine(output.Root, "missing");
+        var plugin = new RedirectsPlugin();
+        await plugin.DiscoverAsync(new(root, output.Root, [], new()), cancellationToken);
+        await plugin.FinalizeAsync(new(output.Root, []), cancellationToken);
+
+        await Assert.That(Directory.GetFiles(output.Root)).IsEmpty();
+    }
+
+    /// <summary>Explicitly empty configuration and frontmatter names disable both optional sources.</summary>
+    /// <param name="cancellationToken">Cancels fixture I/O and plugin execution.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DiscoverAsync_EmptySourceNames_SkipsBothSources(CancellationToken cancellationToken)
+    {
+        using RedirectsTempDir input = new();
+        using RedirectsTempDir output = new();
+        await File.WriteAllTextAsync(Path.Combine(input.Root, ConfigFileName), "configured.html: /destination.html", cancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(input.Root, PageFileName), "---\naliases: [other.html]\n---\nbody", cancellationToken);
+
+        var options = RedirectsOptions.Default with { ConfigFileName = string.Empty, AliasFrontmatterKey = string.Empty };
+        var plugin = new RedirectsPlugin(options, []);
+        await plugin.DiscoverAsync(new(input.Root, output.Root, [], new()), cancellationToken);
+        await plugin.FinalizeAsync(new(output.Root, []), cancellationToken);
+
+        await Assert.That(Directory.GetFiles(output.Root)).IsEmpty();
+    }
+
+    /// <summary>The block list skips comments and blank aliases and never includes the end of frontmatter.</summary>
+    /// <param name="closingRows">The remaining source after the aliases.</param>
+    /// <param name="cancellationToken">Cancels fixture I/O and plugin execution.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("---\nbody")]
+    [Arguments("title: Test\n---\nbody")]
+    [Arguments("   ")]
+    public async Task DiscoverAsync_AliasBlockWithComments_UsesOnlyNonblankListEntries(string closingRows, CancellationToken cancellationToken)
+    {
+        using RedirectsTempDir input = new();
+        using RedirectsTempDir output = new();
+        await File.WriteAllTextAsync(
+            Path.Combine(input.Root, PageFileName),
+            $"---\n# frontmatter\naliases:\n  # notes\n  - ''\n  - '   '\n  - 'guide\\old'\n{closingRows}",
+            cancellationToken);
+
+        var plugin = new RedirectsPlugin();
+        await plugin.DiscoverAsync(new(input.Root, output.Root, [], new()), cancellationToken);
+        await plugin.FinalizeAsync(new(output.Root, []), cancellationToken);
+
+        var expected = Path.Combine(output.Root, GuideDirectory, AliasFileName);
+        var files = Directory.GetFiles(output.Root, "*.html", SearchOption.AllDirectories);
+        await Assert.That(files.Length).IsEqualTo(1);
+        await Assert.That(files).Contains(expected);
+        await Assert.That(await File.ReadAllTextAsync(expected, cancellationToken)).Contains("/page.html");
+    }
+
+    /// <summary>An opening delimiter without any metadata does not add redirects.</summary>
+    /// <param name="cancellationToken">Cancels fixture I/O and plugin execution.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DiscoverAsync_FrontmatterOpenerAtEof_SkipsAliases(CancellationToken cancellationToken)
+    {
+        using RedirectsTempDir input = new();
+        using RedirectsTempDir output = new();
+        await File.WriteAllTextAsync(Path.Combine(input.Root, PageFileName), "---", cancellationToken);
+
+        var plugin = new RedirectsPlugin();
+        await plugin.DiscoverAsync(new(input.Root, output.Root, [], new()), cancellationToken);
+        await plugin.FinalizeAsync(new(output.Root, []), cancellationToken);
+
+        await Assert.That(Directory.GetFiles(output.Root)).IsEmpty();
+    }
+
+    /// <summary>Discovery uses the normal band and writing redirect stubs is deferred to the late band.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Priorities_DiscoveryAndFinalization_RunInTheirExpectedBands()
+    {
+        var plugin = new RedirectsPlugin();
+        await Assert.That(plugin.DiscoverPriority).IsEqualTo(PluginPriority.Normal);
+        await Assert.That(plugin.FinalizePriority.Band).IsEqualTo(PluginBand.Late);
+    }
+
+    /// <summary>Normalizes source separators and the Markdown suffix without changing Unicode path text.</summary>
+    /// <param name="source">File path relative to the docs root.</param>
+    /// <param name="expected">The rendered relative URL.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("", "")]
+    [Arguments("guide\\n\u00e9.md", "guide/n\u00e9.html")]
+    [Arguments("guide/page.MD", "guide/page.html")]
+    [Arguments("guide\\attachment.txt", "guide/attachment.txt")]
+    public async Task ToHtmlUrlBytes_SourceRelativePath_PreservesUrlText(string source, string expected)
+    {
+        var url = RedirectsPlugin.ToHtmlUrlBytes(source);
+        await Assert.That(Encoding.UTF8.GetString(url)).IsEqualTo(expected);
     }
 
     /// <summary>Disposable scratch directory.</summary>

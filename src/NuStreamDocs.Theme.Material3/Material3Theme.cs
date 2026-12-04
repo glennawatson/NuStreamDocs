@@ -55,9 +55,10 @@ public sealed class Material3Theme : IThemePackage
     /// <returns>A ready-to-use <see cref="Material3Theme"/>.</returns>
     public static Material3Theme Load()
     {
-        var page = ThemeModelLoader.LoadPage(EmbeddedAsset.ReadBytes);
-        var partials = ThemeModelLoader.LoadStandardPartials(EmbeddedAsset.ReadBytes);
-        var assets = ThemeModelLoader.LoadStaticAssets(StaticAssetPaths, EmbeddedAsset.ReadBytes);
+        PartialLoader readBytes = EmbeddedAsset.ReadBytes;
+        var page = ThemeModelLoader.LoadPage(readBytes);
+        var partials = ThemeModelLoader.LoadStandardPartials(readBytes);
+        var assets = ThemeModelLoader.LoadStaticAssets(StaticAssetPaths, readBytes);
         return new(page, partials, assets);
     }
 }

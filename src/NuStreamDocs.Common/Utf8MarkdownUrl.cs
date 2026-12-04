@@ -2,6 +2,9 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+using System.Text;
+
 namespace NuStreamDocs.Common;
 
 /// <summary>
@@ -28,52 +31,83 @@ public static class Utf8MarkdownUrl
     /// <param name="relativePath">Source path relative to the docs root.</param>
     /// <param name="useDirectoryUrls">True for directory-URL mode (<c>foo/bar/</c>); false for flat-URL mode (<c>foo/bar.html</c>).</param>
     /// <returns>UTF-8 URL bytes; an empty array when <paramref name="relativePath"/> is empty.</returns>
-    public static byte[] FromRelativePath(in FilePath relativePath, bool useDirectoryUrls)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static byte[] FromRelativePath(in FilePath relativePath, bool useDirectoryUrls) =>
+        FromRelativePath(relativePath, useDirectoryUrls, default);
+
+    /// <summary>Maps a source path to its rendered URL and prepends an optional URL prefix.</summary>
+    /// <param name="relativePath">Source path relative to the docs root.</param>
+    /// <param name="useDirectoryUrls">True for directory-URL mode; false for flat-URL mode.</param>
+    /// <param name="prefix">URL prefix including any needed trailing slash. Empty returns the relative URL.</param>
+    /// <returns>UTF-8 URL bytes. A self-directory route contributes no bytes when the prefix is nonempty.</returns>
+    public static byte[] FromRelativePath(in FilePath relativePath, bool useDirectoryUrls, ReadOnlySpan<byte> prefix)
     {
         if (relativePath.IsEmpty)
         {
-            return [];
+            return prefix.ToArray();
         }
 
         var span = relativePath.Value.AsSpan();
         var endsWithMd = span.EndsWith(".md", StringComparison.OrdinalIgnoreCase);
         if (!endsWithMd)
         {
-            return CopyWithForwardSlashes(span, default);
+            return ComposeRoute(span, default, prefix);
         }
 
         var stem = span[..^MarkdownExtensionLength];
         if (!useDirectoryUrls)
         {
-            return CopyWithForwardSlashes(stem, HtmlExtension);
+            return ComposeRoute(stem, HtmlExtension, prefix);
         }
 
         var lastSep = stem.LastIndexOfAny('/', '\\');
         var fileName = lastSep < 0 ? stem : stem[(lastSep + 1)..];
         if (!fileName.Equals("index", StringComparison.OrdinalIgnoreCase))
         {
-            return CopyWithForwardSlashes(stem, TrailingSlash);
+            return ComposeRoute(stem, TrailingSlash, prefix);
         }
 
-        return lastSep < 0
-            ? [.. SelfDirectory]
-            : CopyWithForwardSlashes(stem[..(lastSep + 1)], default);
+        if (lastSep < 0)
+        {
+            return prefix.IsEmpty ? SelfDirectory.ToArray() : prefix.ToArray();
+        }
+
+        return ComposeRoute(stem[..(lastSep + 1)], default, prefix);
     }
 
-    /// <summary>Copies <paramref name="path"/> as UTF-8 with <c>\</c> rewritten to <c>/</c>, then appends <paramref name="suffix"/>.</summary>
+    /// <summary>Composes a forward-slashed URL from a prefix, path and suffix.</summary>
     /// <param name="path">Source path span.</param>
     /// <param name="suffix">UTF-8 suffix bytes (e.g. <c>.html</c> or <c>/</c>); empty for no suffix.</param>
-    /// <returns>UTF-8 forward-slashed bytes followed by <paramref name="suffix"/>.</returns>
-    private static byte[] CopyWithForwardSlashes(in ReadOnlySpan<char> path, ReadOnlySpan<byte> suffix)
+    /// <param name="prefix">UTF-8 URL prefix, or empty for a relative route.</param>
+    /// <returns>The complete UTF-8 URL.</returns>
+    private static byte[] ComposeRoute(in ReadOnlySpan<char> path, ReadOnlySpan<byte> suffix, ReadOnlySpan<byte> prefix)
     {
-        var dst = new byte[path.Length + suffix.Length];
-        for (var i = 0; i < path.Length; i++)
+        if (!prefix.IsEmpty && suffix.IsEmpty && path is ['.', '/' or '\\'])
         {
-            var c = path[i];
-            dst[i] = c is '\\' ? (byte)'/' : (byte)c;
+            return prefix.ToArray();
         }
 
-        suffix.CopyTo(dst.AsSpan(path.Length));
+        var isAscii = Ascii.IsValid(path);
+        var pathByteCount = isAscii ? path.Length : Encoding.UTF8.GetByteCount(path);
+        var pathEnd = checked(prefix.Length + pathByteCount);
+        var dst = new byte[checked(pathEnd + suffix.Length)];
+        prefix.CopyTo(dst);
+        var pathBytes = dst.AsSpan(prefix.Length, pathByteCount);
+        if (isAscii)
+        {
+            for (var i = 0; i < path.Length; i++)
+            {
+                var character = path[i];
+                pathBytes[i] = character is '\\' ? (byte)'/' : (byte)character;
+            }
+        }
+        else
+        {
+            _ = Encoding.UTF8.GetBytes(path, pathBytes);
+            pathBytes.Replace((byte)'\\', (byte)'/');
+        }
+
+        suffix.CopyTo(dst.AsSpan(pathEnd));
         return dst;
     }
 }

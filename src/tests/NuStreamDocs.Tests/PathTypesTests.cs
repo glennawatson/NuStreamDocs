@@ -21,6 +21,9 @@ public class PathTypesTests
     /// <summary>Intro Path used by the test cases.</summary>
     private const string IntroPath = "/docs/intro.md";
 
+    /// <summary>Extension used by the renamed file.</summary>
+    private const string HtmlExtension = ".html";
+
     /// <summary>Default-constructed paths report empty.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -68,8 +71,8 @@ public class PathTypesTests
     public async Task WithExtensionRenamesFile()
     {
         FilePath page = new(IntroPath);
-        var html = page.WithExtension(".html");
-        await Assert.That(html.Value).IsEqualTo(Path.ChangeExtension(IntroPath, ".html"));
+        var html = page.WithExtension(HtmlExtension);
+        await Assert.That(html.Value).IsEqualTo(Path.ChangeExtension(IntroPath, HtmlExtension));
     }
 
     /// <summary>Implicit conversion to string lets path types feed BCL APIs unmodified.</summary>
@@ -149,6 +152,101 @@ public class PathTypesTests
         await Assert.That(pattern.Value).IsEqualTo("**/*.md");
         await Assert.That(pattern.IsEmpty).IsFalse();
     }
+
+    /// <summary>Unset path and diagnostic values convert to empty boundary text.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyModelsPreserveTheirBoundaryContracts()
+    {
+        FilePath absent = default;
+        UrlPath url = default;
+        PathSegment segment = default;
+        GlobPattern pattern = default;
+        await Assert.That(absent.FileName).IsEqualTo(string.Empty);
+        await Assert.That(absent.Extension).IsEqualTo(string.Empty);
+        await Assert.That(absent.Directory.IsEmpty).IsTrue();
+        await Assert.That(FilePath.ToStringValue(absent)).IsEqualTo(string.Empty);
+        await Assert.That(absent.ToString()).IsEqualTo(string.Empty);
+        await Assert.That(absent.Replace('\\', '/').IsEmpty).IsTrue();
+        await Assert.That(absent.WithExtension(HtmlExtension).IsEmpty).IsTrue();
+        await Assert.That(UrlPath.ToStringValue(url)).IsEqualTo(string.Empty);
+        await Assert.That(UrlPath.ToReadOnlySpan(url).IsEmpty).IsTrue();
+        await Assert.That(PathSegment.ToStringValue(default)).IsEqualTo(string.Empty);
+        await Assert.That(GlobPattern.ToStringValue(default)).IsEqualTo(string.Empty);
+        await Assert.That(segment.ToString()).IsEqualTo(string.Empty);
+        await Assert.That(pattern.ToString()).IsEqualTo(string.Empty);
+        await Assert.That(PathSegment.ToStringValue((string?)null)).IsEqualTo(string.Empty);
+        await Assert.That(GlobPattern.ToStringValue((string?)null)).IsEqualTo(string.Empty);
+        await Assert.That(new PathSegment(GuideDirectory).ToString()).IsEqualTo(GuideDirectory);
+        await Assert.That(new GlobPattern("*.md").ToString()).IsEqualTo("*.md");
+        await Assert.That((string)DiagnosticMessage.None).IsEqualTo(string.Empty);
+        await Assert.That(DiagnosticMessage.None.ToStringValue()).IsEqualTo(string.Empty);
+        await Assert.That(DiagnosticMessage.FromString(IntroPath).ToString()).IsEqualTo(IntroPath);
+    }
+
+    /// <summary>Relative path wrappers return the input when either path has no value.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task RelativePathsKeepInputsWithoutABaseOrTarget()
+    {
+        FilePath source = IntroPath;
+        FilePath emptyFile = default;
+        DirectoryPath emptyDirectory = default;
+        DirectoryPath folder = DocsDirectory;
+        await Assert.That(emptyDirectory.Relative(source)).IsEqualTo(source);
+        await Assert.That(folder.Relative(emptyFile)).IsEqualTo(emptyFile);
+        await Assert.That(folder.Relative(emptyDirectory)).IsEqualTo(emptyDirectory);
+        await Assert.That(emptyDirectory.Relative(folder)).IsEqualTo(folder);
+        await Assert.That(FilePath.FromString(IntroPath)).IsEqualTo(source);
+        await Assert.That(FilePath.ToStringValue(source)).IsEqualTo(IntroPath);
+        await Assert.That(source.AsSpan().SequenceEqual(IntroPath)).IsTrue();
+        await Assert.That(FilePath.ToReadOnlySpan(source).SequenceEqual(IntroPath)).IsTrue();
+        await Assert.That(FilePath.FromString(null).IsEmpty).IsTrue();
+        var exception = Assert.Throws<ArgumentException>(() => folder.UrlJoin(default));
+        await Assert.That(exception).IsNotNull();
+        await Assert.That(folder.UrlJoin(GuideDirectory).Value).IsEqualTo($"{DocsDirectory}/{GuideDirectory}");
+    }
+
+    /// <summary>Opens file streams with raw bytes and strips the UTF-8 BOM when reading text bytes.</summary>
+    /// <param name="cancellationToken">Cancellation for the stream write and read.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task FilePathStreamsAndBomAwareReads(CancellationToken cancellationToken)
+    {
+        using var fixture = TempBuildFixture.Create();
+        FilePath file = Path.Join(fixture.Input, IntroFileName);
+        byte[] raw = [.. "\uFEFFhello"u8];
+        await using (var writer = file.Create())
+        {
+            await writer.WriteAsync(raw, cancellationToken);
+        }
+
+        await using var reader = file.OpenRead();
+        var actual = new byte[raw.Length];
+        await reader.ReadExactlyAsync(actual, cancellationToken);
+        var text = await file.ReadAllBytesAsync(cancellationToken);
+        await Assert.That(actual.AsSpan().SequenceEqual(raw)).IsTrue();
+        await Assert.That(text.AsSpan().SequenceEqual("hello"u8)).IsTrue();
+    }
+
+    /// <summary>Converts Windows separators without changing valid backslashes in Unix filenames.</summary>
+    /// <param name="separator">Native directory separator.</param>
+    /// <param name="expected">Expected normalized path.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments('/', "guide\\intro.md")]
+    [Arguments('\\', "guide/intro.md")]
+    public async Task RelativePathNormalizationFollowsNativeSeparator(char separator, string expected) =>
+        await Assert.That(DirectoryPath.NormalizeRelativePath("guide\\intro.md", separator).ToStringValue()).IsEqualTo(expected);
+
+    /// <summary>Uses the filesystem probe result to compare differently cased paths.</summary>
+    /// <param name="matches">Whether an alternate spelling reaches the same file.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task PathComparerFollowsFilesystemProbe(bool matches) =>
+        await Assert.That(FileSystemPathComparison.ComparerForAlternateCase(matches).Equals("page", "PAGE")).IsEqualTo(matches);
 
     /// <summary><see cref="DirectoryPath.DeleteRecursive"/> clears read-only file attributes so Git object trees delete cleanly on Windows.</summary>
     /// <param name="cancellationToken">Cancellation token.</param>

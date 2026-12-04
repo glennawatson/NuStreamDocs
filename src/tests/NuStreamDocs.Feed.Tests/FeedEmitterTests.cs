@@ -32,7 +32,7 @@ public class FeedEmitterTests
     {
         using FeedTempDir temp = new();
         var options = TestOptions(FeedFormats.None);
-        var written = FeedEmitter.WriteEnabledFormats(options, temp.Root, [TestPost()], TestTime, NullLogger.Instance);
+        var written = FeedEmitter.WriteEnabledFormats(options, temp.Root, [TestPost()], TestTime, false, NullLogger.Instance);
         await Assert.That(written).IsEqualTo(FeedFormats.None);
         await Assert.That(Directory.GetFiles(temp.Root)).IsEmpty();
     }
@@ -48,6 +48,7 @@ public class FeedEmitterTests
             temp.Root,
             [TestPost()],
             TestTime,
+            false,
             NullLogger.Instance);
         await Assert.That(written).IsEqualTo(FeedFormats.Rss);
         await Assert.That(File.Exists(Path.Combine(temp.Root, RssFile))).IsTrue();
@@ -65,6 +66,7 @@ public class FeedEmitterTests
             temp.Root,
             [TestPost()],
             TestTime,
+            false,
             NullLogger.Instance);
         await Assert.That(written).IsEqualTo(FeedFormats.Atom);
         await Assert.That(File.Exists(Path.Combine(temp.Root, AtomFile))).IsTrue();
@@ -82,6 +84,7 @@ public class FeedEmitterTests
             temp.Root,
             [TestPost()],
             TestTime,
+            false,
             NullLogger.Instance);
         await Assert.That(written).IsEqualTo(FeedFormats.Both);
         await Assert.That(File.Exists(Path.Combine(temp.Root, RssFile))).IsTrue();
@@ -95,7 +98,7 @@ public class FeedEmitterTests
     {
         var opts = TestOptions(FeedFormats.Both);
         var ex = Assert.Throws<ArgumentException>(() =>
-            FeedEmitter.WriteEnabledFormats(opts, string.Empty, [], TestTime, NullLogger.Instance));
+            FeedEmitter.WriteEnabledFormats(opts, string.Empty, [], TestTime, false, NullLogger.Instance));
         await Assert.That(ex).IsNotNull();
     }
 

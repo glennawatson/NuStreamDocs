@@ -5,6 +5,7 @@
 using System.Buffers;
 using System.Runtime.CompilerServices;
 using NuStreamDocs.Common;
+using NuStreamDocs.Html;
 using NuStreamDocs.Markdown.Common;
 
 namespace NuStreamDocs.Arithmatex;
@@ -15,12 +16,15 @@ internal static class ArithmatexRewriter
     /// <summary>Width of the block-math <c>$$</c> marker.</summary>
     private const int BlockMarkerLength = 2;
 
+    /// <summary>Bytes that can start math spans or code.</summary>
+    private static readonly SearchValues<byte> ScanBytes = CodeAwareRewriter.CreateScanBytes("$"u8);
+
     /// <summary>Rewrites <paramref name="source"/> into <paramref name="writer"/>.</summary>
     /// <param name="source">UTF-8 markdown bytes.</param>
     /// <param name="writer">UTF-8 sink.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void Rewrite(ReadOnlySpan<byte> source, IBufferWriter<byte> writer) =>
-        CodeAwareRewriter.Run(source, writer, TryRewriteMath);
+        CodeAwareRewriter.Run(source, writer, TryRewriteMath, ScanBytes);
 
     /// <summary>Tries to match a math span starting at <paramref name="offset"/>.</summary>
     /// <param name="source">UTF-8 source.</param>
@@ -34,7 +38,7 @@ internal static class ArithmatexRewriter
         IBufferWriter<byte> writer,
         out int consumed)
     {
-        if (source[offset] is not (byte)'$')
+        if (source[offset] is not (byte)'$' || IsEscapedDollar(source, offset))
         {
             consumed = 0;
             return false;
@@ -59,20 +63,14 @@ internal static class ArithmatexRewriter
     {
         consumed = 0;
         var contentStart = offset + BlockMarkerLength;
-        var closeRel = source[contentStart..].IndexOf("$$"u8);
-        if (closeRel < 0)
-        {
-            return false;
-        }
-
-        var contentEnd = contentStart + closeRel;
+        var contentEnd = FindBlockClose(source, contentStart);
         if (contentEnd <= contentStart)
         {
             return false;
         }
 
         writer.Write("<div class=\"arithmatex\">\\["u8);
-        writer.Write(source[contentStart..contentEnd]);
+        HtmlEscape.EscapeCode(source[contentStart..contentEnd], writer);
         writer.Write("\\]</div>"u8);
         consumed = contentEnd + BlockMarkerLength - offset;
         return true;
@@ -112,6 +110,31 @@ internal static class ArithmatexRewriter
         return true;
     }
 
+    /// <summary>Finds the first unescaped double-dollar closing marker.</summary>
+    /// <param name="source">UTF-8 Markdown.</param>
+    /// <param name="contentStart">Offset after the opening marker.</param>
+    /// <returns>Closing offset, or -1 when no closer exists.</returns>
+    private static int FindBlockClose(ReadOnlySpan<byte> source, int contentStart)
+    {
+        var cursor = contentStart;
+        while (true)
+        {
+            var relative = source[cursor..].IndexOf("$$"u8);
+            if (relative < 0)
+            {
+                return -1;
+            }
+
+            var close = cursor + relative;
+            if (!IsEscapedDollar(source, close))
+            {
+                return close;
+            }
+
+            cursor = close + 1;
+        }
+    }
+
     /// <summary>Writes TeX with Markdown punctuation escaped.</summary>
     /// <param name="tex">UTF-8 inline TeX.</param>
     /// <param name="writer">UTF-8 sink.</param>
@@ -140,13 +163,14 @@ internal static class ArithmatexRewriter
     /// <returns>Offset of the closing <c>$</c>, or -1 if no valid close was found.</returns>
     private static int FindInlineClose(ReadOnlySpan<byte> source, int contentStart)
     {
-        for (var p = contentStart; p < source.Length; p++)
+        // The opener rejected '$' and line breaks as the first content byte.
+        for (var p = contentStart + 1; p < source.Length; p++)
         {
             switch (source[p])
             {
                 case (byte)'\n':
                     return -1;
-                case (byte)'$' when p > contentStart && IsValidInlineClose(source, p):
+                case (byte)'$' when IsValidInlineClose(source, p):
                     return p;
             }
         }
@@ -160,12 +184,27 @@ internal static class ArithmatexRewriter
     /// <returns>True when the close passes pymdownx's whitespace + digit-suffix rules.</returns>
     private static bool IsValidInlineClose(ReadOnlySpan<byte> source, int offset)
     {
-        if (AsciiByteHelpers.IsAsciiHorizontalWhitespace(source[offset - 1]))
+        if (AsciiByteHelpers.IsAsciiHorizontalWhitespace(source[offset - 1]) || IsEscapedDollar(source, offset))
         {
             return false;
         }
 
         // Reject when the close-$ is followed by an ASCII digit (price-like input).
         return offset + 1 >= source.Length || source[offset + 1] is < (byte)'0' or > (byte)'9';
+    }
+
+    /// <summary>Checks whether a dollar sign follows an unmatched backslash.</summary>
+    /// <param name="source">UTF-8 Markdown.</param>
+    /// <param name="offset">Offset of the dollar sign.</param>
+    /// <returns>True when a backslash escapes the dollar sign.</returns>
+    private static bool IsEscapedDollar(ReadOnlySpan<byte> source, int offset)
+    {
+        var escaped = false;
+        for (var index = offset - 1; index >= 0 && source[index] is (byte)'\\'; index--)
+        {
+            escaped = !escaped;
+        }
+
+        return escaped;
     }
 }

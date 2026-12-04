@@ -135,7 +135,7 @@ internal static class AssetAttributeBytes
         var urlBytes = html[urlStart..urlEnd];
         if (audit.Filter.ShouldLocalize(urlBytes))
         {
-            _ = audit.Set.TryAdd(urlBytes.ToArray(), 0);
+            _ = audit.Set.TryAdd(urlBytes, 0);
         }
 
         advanceTo = urlEnd;

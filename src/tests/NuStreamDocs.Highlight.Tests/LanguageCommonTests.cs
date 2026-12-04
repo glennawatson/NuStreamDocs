@@ -20,6 +20,7 @@ public class LanguageCommonTests
     [Arguments("//\nrest", 2)]
     [Arguments("/ not a comment", 0)]
     [Arguments("/* block */", 0)]
+    [Arguments("", 0)]
     public async Task LineComment_consumes_to_eol(string input, int expected) =>
         await Assert.That(LanguageCommon.LineComment(UTF8.GetBytes(input))).IsEqualTo(expected);
 
@@ -46,6 +47,7 @@ public class LanguageCommonTests
     [Arguments("\"\"", 2)]
     [Arguments("\"unterminated", 0)]
     [Arguments("'wrong quote'", 0)]
+    [Arguments("", 0)]
     public async Task DoubleQuotedStringNoEscape_handles_closing_quote(string input, int expected) =>
         await Assert.That(LanguageCommon.DoubleQuotedStringNoEscape(UTF8.GetBytes(input))).IsEqualTo(expected);
 
@@ -83,6 +85,8 @@ public class LanguageCommonTests
     [Arguments("&;", 0)]
     [Arguments("& a", 0)]
     [Arguments("&unterminated", 0)]
+    [Arguments("plain text", 0)]
+    [Arguments("", 0)]
     public async Task EntityReference_matches_named_and_numeric(string input, int expected) =>
         await Assert.That(LanguageCommon.EntityReference(UTF8.GetBytes(input))).IsEqualTo(expected);
 
@@ -135,12 +139,51 @@ public class LanguageCommonTests
     [Arguments("'a'", 3)]
     [Arguments("'\\n'", 4)]
     [Arguments("'\\t'rest", 4)]
+    [Arguments("'\\t?", 0)]
+    [Arguments("'\\t", 0)]
     [Arguments("'ab'", 0)]
     [Arguments("not a char", 0)]
     [Arguments("'", 0)]
     [Arguments("''", 0)]
     public async Task CharLiteral_matches_typed_or_escape_form(string input, int expected) =>
         await Assert.That(LanguageCommon.CharLiteral(UTF8.GetBytes(input))).IsEqualTo(expected);
+
+    /// <summary>A verbatim string requires its prefix and a complete quoted body.</summary>
+    /// <param name="source">Code fragment to match.</param>
+    /// <param name="expected">Expected matched byte count.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("@\"a\"\"b\" rest", 7)]
+    [Arguments("@\"unfinished", 0)]
+    [Arguments("@identifier", 0)]
+    [Arguments("\"plain\"", 0)]
+    [Arguments("", 0)]
+    public async Task VerbatimStringRequiresCompleteQuotedBody(string source, int expected) =>
+        await Assert.That(LanguageCommon.MatchVerbatimString(UTF8.GetBytes(source))).IsEqualTo(expected);
+
+    /// <summary>A directive starts at a hash after optional inline indentation and ends before the line break.</summary>
+    /// <param name="source">Source fragment to match.</param>
+    /// <param name="expected">Expected matched byte count.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("\t #line 2\r\nnext", 9)]
+    [Arguments("  ", 0)]
+    [Arguments("\tdirective", 0)]
+    public async Task HashPreprocessorRequiresHashAfterIndentation(string source, int expected) =>
+        await Assert.That(LanguageCommon.MatchHashPreprocessor(UTF8.GetBytes(source))).IsEqualTo(expected);
+
+    /// <summary>An optional float suffix is consumed only if it is configured.</summary>
+    /// <param name="source">Code fragment to match.</param>
+    /// <param name="expected">Expected matched byte count.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("2.5f", 4)]
+    [Arguments("2.5;", 3)]
+    [Arguments("2.5", 3)]
+    [Arguments("3f", 0)]
+    public async Task FloatSuffixConsumesOnlyConfiguredBytes(string source, int expected) =>
+        await Assert.That(LanguageCommon.MatchFloatWithOptionalSuffix(UTF8.GetBytes(source), System.Buffers.SearchValues.Create("fF"u8)))
+            .IsEqualTo(expected);
 
     /// <summary>The exposed length constants line up with the matcher results so consumers can size buffers without re-deriving them.</summary>
     /// <returns>Async task.</returns>

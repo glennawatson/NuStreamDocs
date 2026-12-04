@@ -35,6 +35,6 @@ internal static class LinkValidationRun
                 return ValueTask.CompletedTask;
             }).ConfigureAwait(false);
 
-        return [.. diagnostics];
+        return diagnostics.ToArray();
     }
 }

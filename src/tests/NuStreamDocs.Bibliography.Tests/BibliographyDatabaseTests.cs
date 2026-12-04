@@ -96,6 +96,20 @@ public class BibliographyDatabaseTests
     public async Task EmptyDatabaseHasZeroCount() =>
         await Assert.That(BibliographyDatabase.Empty.Count).IsEqualTo(0);
 
+    /// <summary>Every entry must provide a nonempty citation key.</summary>
+    /// <param name="missing">Whether the key is missing rather than empty.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RejectsEntryWithoutKey(bool missing)
+    {
+        CitationEntry entry = new() { Id = missing ? null! : [], Type = EntryType.Other };
+        var error = Assert.Throws<ArgumentException>(() => _ = new BibliographyDatabase([entry]));
+
+        await Assert.That(error.ParamName).IsEqualTo("entries");
+    }
+
     /// <summary>All returns the ordered snapshot.</summary>
     /// <returns>Async test.</returns>
     [Test]

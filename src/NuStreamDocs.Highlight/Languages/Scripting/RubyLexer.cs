@@ -120,16 +120,10 @@ public static class RubyLexer
     /// <summary>Matches a Ruby symbol literal (<c>:name</c>) — colon followed by an identifier body.</summary>
     /// <param name="slice">Slice anchored at the cursor.</param>
     /// <returns>Length matched, or zero.</returns>
-    private static int MatchSymbol(ReadOnlySpan<byte> slice)
-    {
-        if (slice.Length < 2 || slice[0] is not (byte)':' || !TokenMatchers.AsciiIdentifierStart.Contains(slice[1]))
-        {
-            return 0;
-        }
-
-        var idLen = TokenMatchers.MatchAsciiIdentifier(slice[1..]);
-        return idLen is 0 ? 0 : 1 + idLen;
-    }
+    private static int MatchSymbol(ReadOnlySpan<byte> slice) =>
+        slice.Length < 2 || slice[0] is not (byte)':' || !TokenMatchers.AsciiIdentifierStart.Contains(slice[1])
+            ? 0
+            : 1 + TokenMatchers.MatchAsciiIdentifier(slice[1..]);
 
     /// <summary>Matches a Ruby sigil variable: <c>@var</c>, <c>@@var</c>, or <c>$var</c>.</summary>
     /// <param name="slice">Slice anchored at the cursor.</param>

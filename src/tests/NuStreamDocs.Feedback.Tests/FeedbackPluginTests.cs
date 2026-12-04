@@ -35,12 +35,15 @@ public class FeedbackPluginTests
         await Assert.That(html).DoesNotContain("data-link-template");
     }
 
-    /// <summary>Frontmatter <c>feedback: false</c> leaves the page untouched.</summary>
+    /// <summary>Either supported spelling of false leaves the page unchanged.</summary>
+    /// <param name="source">Page source with a negative feedback flag.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task FrontmatterFalseHidesWidget()
+    [Arguments("---\nfeedback: false\n---\n# Hi\n")]
+    [Arguments("---\nfeedback: False\n---\n# Hi\n")]
+    public async Task FrontmatterFalseHidesWidget(string source)
     {
-        var html = Run(new(), "---\nfeedback: false\n---\n# Hi\n"u8, BodyBytes);
+        var html = Run(new(), Encoding.UTF8.GetBytes(source), BodyBytes);
         await Assert.That(html).IsEqualTo(Body);
     }
 
@@ -68,6 +71,32 @@ public class FeedbackPluginTests
         await Assert.That(html).Contains("data-thanks=\"Thanks &quot;friend&quot;\"");
         await Assert.That(html).Contains("data-link-template=\"https://github.com/o/r/issues/new?title={title}&amp;body={url}\"");
         await Assert.That(html).Contains("Useful &lt;b&gt;?");
+    }
+
+    /// <summary>A missing link template does not disable the feedback widget.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task PostRender_NullLinkTemplate_OmitsLinkAttributes()
+    {
+        var options = FeedbackOptions.Default with { NotHelpfulLinkTemplate = null! };
+
+        var html = Run(new(options), default, BodyBytes);
+
+        await Assert.That(html).Contains("class=\"nd-feedback\"");
+        await Assert.That(html).DoesNotContain("data-link-template");
+        await Assert.That(html).DoesNotContain("data-link-text");
+    }
+
+    /// <summary>The widget is a late post-render step even when no article HTML is present.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task PipelineContract_AppendsFeedbackDuringLatePostRendering()
+    {
+        var plugin = new FeedbackPlugin();
+
+        await Assert.That(plugin.Name.SequenceEqual("feedback"u8)).IsTrue();
+        await Assert.That(plugin.PostRenderPriority.Band).IsEqualTo(PluginBand.Late);
+        await Assert.That(plugin.NeedsRewrite([])).IsTrue();
     }
 
     /// <summary>The head extras link the stylesheet and script, and the assets ship with the plugin.</summary>

@@ -16,6 +16,9 @@ public class DocFxTocReaderTests
     /// <summary>Index File Name used by the test cases.</summary>
     private const string IndexFileName = "index.md";
 
+    /// <summary>Directory used for nested guide files.</summary>
+    private const string GuideDirectoryName = "guide";
+
     /// <summary>Expected Entry Count used by the test cases.</summary>
     private const int ExpectedEntryCount = 2;
 
@@ -61,7 +64,7 @@ public class DocFxTocReaderTests
         _ = Directory.CreateDirectory(Path.Combine(fixture.Root, "docs"));
         await File.WriteAllTextAsync(
             Path.Combine(fixture.Root, "docs", TocFileName),
-            "- name: Intro\n  href: intro.md\n");
+            "- name: Intro\n  href: ./notes/../intro.md\n");
         await File.WriteAllTextAsync(Path.Combine(fixture.Root, "docs", "intro.md"), "# Intro");
 
         var entries = DocFxTocReader.ReadTree(fixture.Root);
@@ -84,8 +87,8 @@ public class DocFxTocReaderTests
         await File.WriteAllTextAsync(
             Path.Combine(fixture.Root, TocFileName),
             "- name: Guide\n  href: guide/\n  homepage: guide/index.md\n");
-        _ = Directory.CreateDirectory(Path.Combine(fixture.Root, "guide"));
-        await File.WriteAllTextAsync(Path.Combine(fixture.Root, "guide", IndexFileName), "# Guide");
+        _ = Directory.CreateDirectory(Path.Combine(fixture.Root, GuideDirectoryName));
+        await File.WriteAllTextAsync(Path.Combine(fixture.Root, GuideDirectoryName, IndexFileName), "# Guide");
 
         var entries = DocFxTocReader.ReadTree(fixture.Root);
         await Assert.That(entries.Length).IsEqualTo(1);
@@ -131,5 +134,91 @@ public class DocFxTocReaderTests
         await Assert.That(group.Children.Length).IsEqualTo(ExpectedEntryCount);
         await Assert.That(Encoding.UTF8.GetString(group.Children[0].Path)).IsEqualTo("one.md");
         await Assert.That(Encoding.UTF8.GetString(group.Children[1].Path)).IsEqualTo("two.md");
+    }
+
+    /// <summary>Skips comments and recognizes the last values without retaining ignored links or sequence markers.</summary>
+    /// <param name="cancellationToken">Token that cancels the test.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ReadTree_RepeatedKeysAndQuotedValues_UsesLastValue(CancellationToken cancellationToken)
+    {
+        using var fixture = TempTocTree.Create();
+        const string Toc = "\t# comment\r\n\t\r\n- name: First\n  name: 'Current' # chosen\n  ignored: value\n"
+            + "  href: wrong.md\n  href: \"a\"\n-\n- href: http://example.test/\n- name: 'Unmatched\"\n  href:";
+        const int Count = 4;
+        await File.WriteAllTextAsync(Path.Combine(fixture.Root, TocFileName), Toc, cancellationToken);
+
+        var entries = DocFxTocReader.ReadTree(fixture.Root);
+
+        await Assert.That(entries).Count().IsEqualTo(Count);
+        await Assert.That(Encoding.UTF8.GetString(entries[0].Title)).IsEqualTo("Current");
+        await Assert.That(Encoding.UTF8.GetString(entries[0].Path)).IsEqualTo("a");
+        await Assert.That(entries[1].Title).IsEmpty();
+        await Assert.That(entries[1].Path).IsEmpty();
+        await Assert.That(entries[2].Title).IsEmpty();
+        await Assert.That(Encoding.UTF8.GetString(entries[2].Path)).IsEqualTo("http://example.test/");
+        await Assert.That(Encoding.UTF8.GetString(entries[3].Title)).IsEqualTo("'Unmatched\"");
+        await Assert.That(entries[3].Path).IsEmpty();
+    }
+
+    /// <summary>Returns empty navigation when the root starts with a non-sequence key.</summary>
+    /// <param name="cancellationToken">Token that cancels the test.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ReadTree_NonSequenceRoot_ReturnsEmpty(CancellationToken cancellationToken)
+    {
+        using var fixture = TempTocTree.Create();
+        await File.WriteAllTextAsync(Path.Combine(fixture.Root, TocFileName), "-not-a-sequence\n- name: Section", cancellationToken);
+
+        await Assert.That(DocFxTocReader.ReadTree(fixture.Root)).IsEmpty();
+    }
+
+    /// <summary>Preserves item order when the section grows beyond its initial space.</summary>
+    /// <param name="cancellationToken">Token that cancels the test.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ReadTree_LargeSequence_PreservesFirstAndLastItems(CancellationToken cancellationToken)
+    {
+        using var fixture = TempTocTree.Create();
+        const int ItemCount = 24;
+        var toc = new StringBuilder();
+        for (var i = 0; i < ItemCount; i++)
+        {
+            _ = toc.AppendLine($"- name: Item {i}");
+        }
+
+        await File.WriteAllTextAsync(Path.Combine(fixture.Root, TocFileName), toc.ToString(), cancellationToken);
+
+        var entries = DocFxTocReader.ReadTree(fixture.Root);
+
+        await Assert.That(entries).Count().IsEqualTo(ItemCount);
+        await Assert.That(Encoding.UTF8.GetString(entries[0].Title)).IsEqualTo("Item 0");
+        await Assert.That(Encoding.UTF8.GetString(entries[^1].Title)).IsEqualTo("Item 23");
+    }
+
+    /// <summary>Distinguishes successful and missing includes from directories with no landing page.</summary>
+    /// <param name="cancellationToken">Token that cancels the test.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ReadTree_AlternateTocAndMissingLinks_PreservesSectionsAndEmptyPaths(CancellationToken cancellationToken)
+    {
+        using var fixture = TempTocTree.Create();
+        const string Toc = "- name: Alternate\n  href: guide/OTHER.YAML\n- name: Missing\n  href: missing.yml\n- name: Directory\n  href: guide/\n- name: Missing directory\n  href: missing\\\n";
+        const int Count = 4;
+        await File.WriteAllTextAsync(Path.Combine(fixture.Root, TocFileName), Toc, cancellationToken);
+        _ = Directory.CreateDirectory(Path.Combine(fixture.Root, GuideDirectoryName));
+        await File.WriteAllTextAsync(Path.Combine(fixture.Root, GuideDirectoryName, "OTHER.YAML"), "- name: Included\n  href: included.md", cancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(fixture.Root, GuideDirectoryName, TocFileName), "- name: Index\n  href: index.md", cancellationToken);
+
+        var entries = DocFxTocReader.ReadTree(fixture.Root);
+
+        await Assert.That(entries).Count().IsEqualTo(Count);
+        await Assert.That(entries[0].Path).IsEmpty();
+        await Assert.That(Encoding.UTF8.GetString(entries[0].Children[0].Path)).IsEqualTo("guide/included.md");
+        await Assert.That(entries[1].Path).IsEmpty();
+        await Assert.That(entries[1].Children).IsEmpty();
+        await Assert.That(entries[2].Path).IsEmpty();
+        await Assert.That(Encoding.UTF8.GetString(entries[2].Children[0].Path)).IsEqualTo("guide/index.md");
+        await Assert.That(entries[3].Children).IsEmpty();
     }
 }

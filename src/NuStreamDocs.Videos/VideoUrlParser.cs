@@ -901,16 +901,18 @@ internal static class VideoUrlParser
     /// <param name="span">Candidate duration parameter bytes.</param>
     /// <param name="seconds">Total positive seconds on success.</param>
     /// <returns><c>true</c> when <paramref name="span"/> represents a positive duration.</returns>
-    private static bool TryParseDurationSeconds(ReadOnlySpan<byte> span, out int seconds)
-    {
-        if (TryParsePositiveSeconds(span, out seconds))
-        {
-            return true;
-        }
+    private static bool TryParseDurationSeconds(ReadOnlySpan<byte> span, out int seconds) =>
+        TryParsePositiveSeconds(span, out seconds) || TrySumDurationParts(span, out seconds);
 
+    /// <summary>Combines timestamp fields without overflowing the supported seconds range.</summary>
+    /// <param name="span">Timestamp with duration units.</param>
+    /// <param name="seconds">Total seconds on success.</param>
+    /// <returns>True when the duration fits in a positive signed integer.</returns>
+    private static bool TrySumDurationParts(ReadOnlySpan<byte> span, out int seconds)
+    {
         seconds = -1;
-        var total = 0;
-        var current = 0;
+        var total = 0L;
+        var current = 0L;
         var hasDigits = false;
         for (var i = 0; i < span.Length; i++)
         {
@@ -919,6 +921,11 @@ internal static class VideoUrlParser
             {
                 const int Radix = 10;
                 current = (current * Radix) + (b - (byte)'0');
+                if (current > int.MaxValue)
+                {
+                    return false;
+                }
+
                 hasDigits = true;
                 continue;
             }
@@ -930,17 +937,22 @@ internal static class VideoUrlParser
             }
 
             total += current * factor;
+            if (total > int.MaxValue)
+            {
+                return false;
+            }
+
             current = 0;
             hasDigits = false;
         }
 
         total += hasDigits ? current : 0;
-        if (total <= 0)
+        if (total is <= 0 or > int.MaxValue)
         {
             return false;
         }
 
-        seconds = total;
+        seconds = (int)total;
         return true;
     }
 

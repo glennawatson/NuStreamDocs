@@ -4,6 +4,7 @@
 
 using System.Text;
 using NuStreamDocs.Building;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Config.MkDocs.Tests;
 
@@ -20,6 +21,7 @@ public class MkDocsConfigReaderTests
 
         var config = reader.Read(yaml);
 
+        await Assert.That(reader.FormatName.SequenceEqual("mkdocs"u8)).IsTrue();
         await Assert.That(config.SiteName).IsEqualTo("Hello");
         await Assert.That(config.ThemeName).IsEqualTo("material");
     }
@@ -61,5 +63,27 @@ public class MkDocsConfigReaderTests
 
         await Assert.That(Encoding.UTF8.GetString(builder.SiteName())).IsEqualTo("From-Yaml");
         await Assert.That(Encoding.UTF8.GetString(builder.SiteUrl())).IsEqualTo("https://x.test/");
+    }
+
+    /// <summary>The path overload reads the selected YAML document and applies its metadata.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task UseMkDocsConfigReadsTheConfiguredFile(CancellationToken cancellationToken)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            FilePath path = Path.Combine(directory.FullName, "mkdocs.yml");
+            await File.WriteAllBytesAsync(path, "site_name: File config"u8.ToArray(), cancellationToken);
+            var builder = new DocBuilder();
+
+            await Assert.That(builder.UseMkDocsConfig(path)).IsSameReferenceAs(builder);
+            await Assert.That(builder.SiteName().SequenceEqual("File config"u8)).IsTrue();
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
     }
 }

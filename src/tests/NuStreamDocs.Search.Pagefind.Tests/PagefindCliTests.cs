@@ -4,6 +4,7 @@
 
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace NuStreamDocs.Search.Pagefind.Tests;
@@ -50,6 +51,76 @@ public sealed class PagefindCliTests
             NullLogger.Instance,
             static () => throw new InvalidOperationException("Invalid input must not create a process."),
             cancellationToken)).Throws<ArgumentException>();
+
+    /// <summary>An unresolved binary skips indexing without constructing a process.</summary>
+    /// <param name="logWarnings">Whether the warning is enabled.</param>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RunResolvedAsync_NoBinary_SkipsProcess(bool logWarnings, CancellationToken cancellationToken)
+    {
+        using var files = new PagefindTestFiles();
+        var recorded = new PagefindRecordingLogger();
+        ILogger logger = logWarnings ? recorded : NullLogger.Instance;
+
+        var indexed = await PagefindCli.RunResolvedAsync(
+            null,
+            files.Root,
+            PagefindOptions.Default,
+            logger,
+            static () => throw new InvalidOperationException("A missing binary must not create a process."),
+            cancellationToken);
+
+        await Assert.That(indexed).IsFalse();
+        await Assert.That(recorded.Messages.Count).IsEqualTo(logWarnings ? 1 : 0);
+        if (!logWarnings)
+        {
+            return;
+        }
+
+        await Assert.That(recorded.Messages[0].Level).IsEqualTo(LogLevel.Warning);
+        await Assert.That(recorded.Messages[0].Message).Contains(RuntimeInformation.RuntimeIdentifier);
+    }
+
+    /// <summary>An existing file that cannot execute produces the real startup warning.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task RunAsync_InvalidExecutable_LogsStartupFailure(CancellationToken cancellationToken)
+    {
+        using var files = new PagefindTestFiles();
+        var logger = new PagefindRecordingLogger();
+        var options = PagefindOptions.Default.WithBinaryPath(files.Binary);
+
+        await Assert.That(await PagefindCli.RunAsync(files.Root, options, logger, cancellationToken)).IsFalse();
+        var diagnostic = logger.Messages.Find(static entry => entry.Level is LogLevel.Error);
+        await Assert.That(diagnostic.Message).Contains("Failed to start Pagefind process");
+        await Assert.That(diagnostic.Message).Contains(files.Binary.Value);
+    }
+
+    /// <summary>Process results report the relevant status and captured output.</summary>
+    /// <param name="exitCode">Ordinary exit code.</param>
+    /// <param name="signal">Optional termination signal.</param>
+    /// <param name="expectedMessage">Expected status diagnostic.</param>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(0, null, "Pagefind succeeded (6 byte(s) stdout, 7 byte(s) stderr)")]
+    [Arguments(FailureExitCode, null, "Pagefind exited with code 143. stderr: warning")]
+    [Arguments(0, PosixSignal.SIGTERM, "Pagefind terminated by signal SIGTERM. stderr: warning")]
+    public async Task RunAsync_ProcessReturns_ReportsOutcome(int exitCode, PosixSignal? signal, string expectedMessage, CancellationToken cancellationToken)
+    {
+        using var files = new PagefindTestFiles();
+        using var process = new StubPagefindProcess { ExitStatus = (exitCode, signal), StandardOutput = new MemoryStream([.. "output"u8]), StandardError = new MemoryStream([.. "warning"u8]) };
+        var logger = new PagefindRecordingLogger();
+        var options = PagefindOptions.Default.WithBinaryPath(files.Binary);
+
+        _ = await PagefindCli.RunAsync(files.Root, options, logger, () => process, cancellationToken);
+
+        await Assert.That(logger.Messages[^1].Message).IsEqualTo(expectedMessage);
+    }
 
     /// <summary>Normal exit codes determine success without being interpreted as signals.</summary>
     /// <param name="exitCode">Ordinary exit code reported by the process.</param>

@@ -13,7 +13,7 @@ internal static class Utf8IntParser
     /// <summary>Parses an optional-sign decimal integer from <paramref name="bytes"/>.</summary>
     /// <param name="bytes">UTF-8 bytes; surrounding whitespace already trimmed.</param>
     /// <param name="value">The parsed integer on success.</param>
-    /// <returns>True when every byte is a digit (with an optional leading <c>-</c>) and the result fits in an <see cref="int"/>.</returns>
+    /// <returns>True when the bytes are digits with an optional leading sign and the result fits in an <see cref="int"/>.</returns>
     internal static bool TryParseInt(ReadOnlySpan<byte> bytes, out int value)
     {
         value = 0;
@@ -45,6 +45,7 @@ internal static class Utf8IntParser
             return false;
         }
 
+        var magnitudeLimit = negative ? -(long)int.MinValue : int.MaxValue;
         long acc = 0;
         for (; i < bytes.Length; i++)
         {
@@ -55,13 +56,13 @@ internal static class Utf8IntParser
             }
 
             acc = (acc * DecimalRadix) + (b - (byte)'0');
-            if (acc > int.MaxValue)
+            if (acc > magnitudeLimit)
             {
                 return false;
             }
         }
 
-        value = negative ? -(int)acc : (int)acc;
+        value = (int)(negative ? -acc : acc);
         return true;
     }
 }

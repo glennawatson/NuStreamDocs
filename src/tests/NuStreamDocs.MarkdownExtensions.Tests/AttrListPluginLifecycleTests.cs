@@ -27,6 +27,12 @@ public class AttrListPluginLifecycleTests
     public async Task PostRenderNoOp() =>
         await Assert.That(new AttrListPlugin().NeedsRewrite("<p>plain</p>"u8)).IsFalse();
 
+    /// <summary>Attr-list merging runs in the normal post-render band.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task PostRenderPriority_IsNormal() =>
+        await Assert.That(new AttrListPlugin().PostRenderPriority).IsEqualTo(PluginPriority.Normal);
+
     /// <summary>Drives one PostRender call against a fresh sink and returns the rewritten bytes.</summary>
     /// <param name="html">Input HTML bytes.</param>
     /// <returns>Rewritten output bytes.</returns>

@@ -9,4 +9,8 @@
     <ProjectReference Include="..\..\NuStreamDocs.Versions\NuStreamDocs.Versions.csproj"/>
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="CsCheck"/>
+  </ItemGroup>
+
 </Project>

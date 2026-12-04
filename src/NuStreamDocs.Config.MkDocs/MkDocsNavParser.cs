@@ -3,8 +3,8 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
-using System.Text;
 using System.Text.Json;
+using NuStreamDocs.Common;
 using NuStreamDocs.Nav;
 
 namespace NuStreamDocs.Config.MkDocs;
@@ -12,6 +12,9 @@ namespace NuStreamDocs.Config.MkDocs;
 /// <summary>Parses an mkdocs.yml document's <c>nav:</c> tree into a dialect-neutral <see cref="NavEntry"/> array.</summary>
 public static class MkDocsNavParser
 {
+    /// <summary>Initial JSON buffer capacity for a small navigation tree.</summary>
+    private const int JsonBufferCapacity = 256;
+
     /// <summary>Reads the <c>nav</c> field from <paramref name="utf8Json"/> and returns the curated tree.</summary>
     /// <param name="utf8Json">UTF-8 JSON bytes (post YAML→JSON conversion).</param>
     /// <returns>Curated entries; empty when no <c>nav:</c> block was present.</returns>
@@ -29,9 +32,13 @@ public static class MkDocsNavParser
     /// <returns>Curated entries.</returns>
     public static NavEntry[] FromYaml(ReadOnlySpan<byte> utf8Yaml)
     {
-        // Reuses the existing YAML→JSON pipeline on the way to the array reader.
-        var json = ConvertYamlToJsonBytes(utf8Yaml);
-        return FromJson(json);
+        using var rental = PageBuilderPool.Rent(JsonBufferCapacity);
+        using (Utf8JsonWriter writer = new(rental.Writer))
+        {
+            YamlToJson.Convert(utf8Yaml, writer);
+        }
+
+        return FromJson(rental.Writer.WrittenSpan);
     }
 
     /// <summary>Recursive nav-array reader.</summary>
@@ -78,8 +85,8 @@ public static class MkDocsNavParser
         if (item.ValueKind is JsonValueKind.String)
         {
             // Bare path — empty title means "derive from the file".
-            var path = item.GetString() ?? string.Empty;
-            entry = new([], EncodeUtf8(path), []);
+            var path = Utf8Encoder.Encode(item.GetString());
+            entry = new([], path, []);
             return path.Length > 0;
         }
 
@@ -106,18 +113,17 @@ public static class MkDocsNavParser
         }
 
         var prop = props.Current;
-        var titleBytes = EncodeUtf8(prop.Name);
         switch (prop.Value.ValueKind)
         {
             case JsonValueKind.String:
                 {
-                    entry = new(titleBytes, EncodeUtf8(prop.Value.GetString() ?? string.Empty), []);
+                    entry = new(Utf8Encoder.Encode(prop.Name), Utf8Encoder.Encode(prop.Value.GetString()), []);
                     return true;
                 }
 
             case JsonValueKind.Array:
                 {
-                    entry = new(titleBytes, [], ReadNavArray(prop.Value));
+                    entry = new(Utf8Encoder.Encode(prop.Name), [], ReadNavArray(prop.Value));
                     return true;
                 }
 
@@ -128,22 +134,4 @@ public static class MkDocsNavParser
                 }
         }
     }
-
-    /// <summary>Converts the YAML <paramref name="utf8Yaml"/> bytes into JSON bytes via the existing pipeline.</summary>
-    /// <param name="utf8Yaml">UTF-8 YAML bytes.</param>
-    /// <returns>JSON bytes.</returns>
-    private static byte[] ConvertYamlToJsonBytes(ReadOnlySpan<byte> utf8Yaml)
-    {
-        ArrayBufferWriter<byte> rented = new();
-        using Utf8JsonWriter writer = new(rented);
-        YamlToJson.Convert(utf8Yaml, writer);
-        writer.Flush();
-        return rented.WrittenSpan.ToArray();
-    }
-
-    /// <summary>UTF-8-encodes <paramref name="value"/>; returns an empty array for null or empty input.</summary>
-    /// <param name="value">Source string.</param>
-    /// <returns>UTF-8 bytes.</returns>
-    private static byte[] EncodeUtf8(string? value) =>
-        string.IsNullOrEmpty(value) ? [] : Encoding.UTF8.GetBytes(value);
 }

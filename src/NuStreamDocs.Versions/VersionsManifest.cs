@@ -36,19 +36,30 @@ public static class VersionsManifest
     /// <summary>Parses a JSON array of version entries from UTF-8 bytes.</summary>
     /// <param name="bytes">UTF-8 source.</param>
     /// <returns>The parsed entries.</returns>
+    /// <exception cref="JsonException">The JSON cannot be parsed.</exception>
     public static VersionEntry[] ReadFromUtf8(ReadOnlySpan<byte> bytes)
     {
-        List<VersionEntry> entries = [with(InitialVersionCapacity)];
+        // A final-block reader throws on missing input and on premature end inside the array.
         Utf8JsonReader reader = new(bytes, true, default);
-        if (!reader.Read() || reader.TokenType != JsonTokenType.StartArray)
+        _ = reader.Read();
+        if (reader.TokenType != JsonTokenType.StartArray)
         {
             return [];
         }
 
-        while (reader.Read() && reader.TokenType == JsonTokenType.StartObject)
+        _ = reader.Read();
+        if (reader.TokenType != JsonTokenType.StartObject)
+        {
+            return [];
+        }
+
+        List<VersionEntry> entries = [with(InitialVersionCapacity)];
+        do
         {
             entries.Add(ReadEntry(ref reader));
+            _ = reader.Read();
         }
+        while (reader.TokenType == JsonTokenType.StartObject);
 
         return [.. entries];
     }
@@ -90,26 +101,23 @@ public static class VersionsManifest
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(entry.Version);
 
-        List<VersionEntry> merged = [with(existing.Length + 1)];
-        var replaced = false;
+        var target = existing.Length;
         for (var i = 0; i < existing.Length; i++)
         {
-            if (!replaced && string.Equals(existing[i].Version, entry.Version, StringComparison.Ordinal))
+            if (!string.Equals(existing[i].Version, entry.Version, StringComparison.Ordinal))
             {
-                merged.Add(entry);
-                replaced = true;
                 continue;
             }
 
-            merged.Add(existing[i]);
+            target = i;
+            break;
         }
 
-        if (!replaced)
-        {
-            merged.Add(entry);
-        }
-
-        return [.. merged];
+        var length = target == existing.Length ? existing.Length + 1 : existing.Length;
+        var merged = new VersionEntry[length];
+        existing.AsSpan().CopyTo(merged);
+        merged[target] = entry;
+        return merged;
     }
 
     /// <summary>Reads one <c>{ version, title, aliases }</c> object positioned at its <c>StartObject</c>.</summary>
@@ -117,12 +125,19 @@ public static class VersionsManifest
     /// <returns>The parsed entry.</returns>
     private static VersionEntry ReadEntry(ref Utf8JsonReader reader)
     {
-        var version = string.Empty;
-        var title = string.Empty;
+        ApiCompatString version = default;
+        ApiCompatString title = default;
         byte[][] aliases = [];
 
-        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        while (true)
         {
+            // An incomplete object in a final block throws instead of reporting end of input.
+            _ = reader.Read();
+            if (reader.TokenType == JsonTokenType.EndObject)
+            {
+                return new(version, title, aliases);
+            }
+
             if (reader.TokenType != JsonTokenType.PropertyName)
             {
                 continue;
@@ -131,12 +146,12 @@ public static class VersionsManifest
             if (reader.ValueTextEquals("version"u8))
             {
                 _ = reader.Read();
-                version = reader.GetString() ?? string.Empty;
+                version = reader.GetString();
             }
             else if (reader.ValueTextEquals("title"u8))
             {
                 _ = reader.Read();
-                title = reader.GetString() ?? string.Empty;
+                title = reader.GetString();
             }
             else if (reader.ValueTextEquals("aliases"u8))
             {
@@ -148,8 +163,6 @@ public static class VersionsManifest
                 reader.Skip();
             }
         }
-
-        return new(version, title, aliases);
     }
 
     /// <summary>Writes one entry as a <c>{ version, title, aliases }</c> object.</summary>

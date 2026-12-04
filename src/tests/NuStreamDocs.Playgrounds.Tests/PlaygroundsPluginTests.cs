@@ -50,19 +50,28 @@ public sealed class PlaygroundsPluginTests
     public async Task HttpRequestParserAndEmitter_AllShapes_RenderExpectedSnippets()
     {
         var emptySpec = HttpRequestParser.Parse("   \r\n  "u8);
-        await Assert.That(Encoding.UTF8.GetString(emptySpec.Method)).IsEqualTo("GET");
-        await Assert.That(Encoding.UTF8.GetString(emptySpec.Url)).IsEqualTo("/");
+        var emptyMethod = Encoding.UTF8.GetString(emptySpec.Method);
+        var emptyUrl = Encoding.UTF8.GetString(emptySpec.Url);
+        await Assert.That(emptyMethod).IsEqualTo("GET");
+        await Assert.That(emptyUrl).IsEqualTo("/");
 
         var urlOnlySpec = HttpRequestParser.Parse("https://api.example.com/health"u8);
-        await Assert.That(Encoding.UTF8.GetString(urlOnlySpec.Method)).IsEqualTo("GET");
-        await Assert.That(Encoding.UTF8.GetString(urlOnlySpec.Url)).IsEqualTo("https://api.example.com/health");
+        var urlOnlyMethod = Encoding.UTF8.GetString(urlOnlySpec.Method);
+        var urlOnlyUrl = Encoding.UTF8.GetString(urlOnlySpec.Url);
+        await Assert.That(urlOnlyMethod).IsEqualTo("GET");
+        await Assert.That(urlOnlyUrl).IsEqualTo("https://api.example.com/health");
 
-        var decoded = HttpRequestParser.DecodeHtmlEntities("&lt;a&gt; &amp; &quot;x&quot; &#39;y&#39; &unknown;"u8);
-        await Assert.That(Encoding.UTF8.GetString(decoded)).IsEqualTo("<a> & \"x\" 'y' &unknown;");
-        await Assert.That(Encoding.UTF8.GetString(HttpRequestParser.DecodeHtmlEntities("plain"u8))).IsEqualTo("plain");
+        var encoded = "&lt;a&gt; &amp; &quot;x&quot; &#39;y&#39; &unknown;"u8;
+        var decoded = new byte[encoded.Length];
+        var length = HttpRequestParser.DecodeHtmlEntities(encoded, decoded);
+        var decodedText = Encoding.UTF8.GetString(decoded.AsSpan(0, length));
+        var plainLength = HttpRequestParser.DecodeHtmlEntities("plain"u8, decoded);
+        var plainText = Encoding.UTF8.GetString(decoded.AsSpan(0, plainLength));
+        await Assert.That(decodedText).IsEqualTo("<a> & \"x\" 'y' &unknown;");
+        await Assert.That(plainText).IsEqualTo("plain");
 
         var postSpec = """
-            post https://api.example.com/v1/items?a=1&b=2
+            poST https://api.example.com/v1/items?a=1&b=2
             Authorization: Bearer secret
             X-Trace: <trace>"id"
             malformedHeaderWithoutColon
@@ -79,7 +88,7 @@ public sealed class PlaygroundsPluginTests
         await Assert.That(html).Contains("HttpRequestMessage");
         await Assert.That(html).Contains("await fetch(");
         await Assert.That(html).Contains("nd-http-tryit");
-        await Assert.That(html).Contains("&lt;trace&gt;&quot;id&quot;");
+        await Assert.That(html).Contains("&lt;trace&gt;\\&quot;id\\&quot;");
 
         ArrayBufferWriter<byte> getNoTryIt = new();
         HttpRequestWidgetEmitter.Render("GET https://api.example.com/ping"u8, false, getNoTryIt);
@@ -88,13 +97,32 @@ public sealed class PlaygroundsPluginTests
         await Assert.That(getHtml).DoesNotContain("headers:");
     }
 
+    /// <summary>Preserves one-pass entity decoding and attribute escaping for short and long fences.</summary>
+    /// <param name="titleLength">Length of the title prefix.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(8)]
+    [Arguments(1024)]
+    public async Task HtmlRewriter_SandboxFence_PreservesEntitySemantics(int titleLength)
+    {
+        var title = new string('x', titleLength);
+        var source = Encoding.UTF8.GetBytes(
+            $"<pre><code class=\"language-playground\">provider=codepen\nid=example\ntitle={title} &amp; &amp;lt; &unknown;</code></pre>");
+        ArrayBufferWriter<byte> rewritten = new();
+
+        PlaygroundsHtmlRewriter.Rewrite(source, false, rewritten);
+
+        await Assert.That(Encoding.UTF8.GetString(rewritten.WrittenSpan))
+            .Contains($"title=\"{title} &amp; &amp;lt; &amp;unknown;\"");
+    }
+
     /// <summary>Verifies all sandbox providers (<c>dotnetfiddle</c>, <c>stackblitz</c>, <c>codepen</c>, <c>jsfiddle</c>, custom <c>src</c>) and HTML rewriter branches.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
     public async Task CodeSandboxAndHtmlRewriter_AllProvidersAndOrdering_RenderCleanly()
     {
         ArrayBufferWriter<byte> stackBlitzOut = new();
-        CodeSandboxWidgetEmitter.Render("provider=stackblitz\nid=demo-app\nignoredLine\n=emptyKey\nunknown=1"u8, stackBlitzOut);
+        CodeSandboxWidgetEmitter.Render("provider=STACKBLITZ\nid=demo-app\nignoredLine\n=emptyKey\nunknown=1"u8, stackBlitzOut);
         await Assert.That(Encoding.UTF8.GetString(stackBlitzOut.WrittenSpan)).Contains("https://stackblitz.com/edit/demo-app?embed=1");
 
         ArrayBufferWriter<byte> codePenOut = new();
@@ -131,6 +159,23 @@ public sealed class PlaygroundsPluginTests
         await Assert.That(outHtml).Contains("https://dotnetfiddle.net/Widget/abc");
         await Assert.That(outHtml).Contains("data-url=\"https://api.example.com/items\"");
         await Assert.That(outHtml).Contains("<pre><code class=\"language-http-request\">unclosed");
+    }
+
+    /// <summary>Preserves Unicode provider casing, malformed identifiers, and escaping after option overrides.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task CodeSandbox_UnicodeAndRepeatedOptions_PreserveUrlAndTitle()
+    {
+        byte[] content = [.. "provider=codepen\nprovider=stacKblitz\nsrc=https://unused.example/\nsrc=\ntitle=discarded\ntitle=Last & final\nid=widget&"u8, 0xFF];
+        ArrayBufferWriter<byte> rendered = new();
+
+        CodeSandboxWidgetEmitter.Render(content, rendered);
+
+        var html = Encoding.UTF8.GetString(rendered.WrittenSpan);
+        var providerPrefix = "stacKblitz".ToLowerInvariant() == "stackblitz" ? "https://stackblitz.com/edit/" : "https://dotnetfiddle.net/Widget/";
+        var providerSuffix = "stacKblitz".ToLowerInvariant() == "stackblitz" ? "?embed=1" : string.Empty;
+        await Assert.That(html).Contains($"src=\"{providerPrefix}widget&amp;�{providerSuffix}\"");
+        await Assert.That(html).Contains("title=\"Last &amp; final\"");
     }
 
     /// <summary>Verifies full <see cref="DocBuilder"/> builds both with and without <c>SuperFencesPlugin</c> and across asset toggle modes.</summary>

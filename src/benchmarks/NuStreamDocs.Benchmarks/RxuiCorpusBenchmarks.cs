@@ -9,6 +9,7 @@ using BenchmarkDotNet.Attributes;
 using NuStreamDocs.Autorefs;
 using NuStreamDocs.Bibliography;
 using NuStreamDocs.Building;
+using NuStreamDocs.Common;
 using NuStreamDocs.Highlight;
 using NuStreamDocs.Icons.MaterialDesign;
 using NuStreamDocs.Macros;
@@ -29,8 +30,8 @@ namespace NuStreamDocs.Benchmarks;
 [MemoryDiagnoser]
 public class RxuiCorpusBenchmarks
 {
-    /// <summary>Absolute path to the maintainer's local rxui-website corpus checkout.</summary>
-    private const string RxuiDocsRoot = "/home/glennw/source/rxui/website/docs";
+    /// <summary>Environment variable that points to the ReactiveUI website's docs directory.</summary>
+    private const string DocsRootEnvironmentVariable = "NUSTREAMDOCS_BENCHMARK_RXUI_DOCS";
 
     /// <summary>Approximate heading-id count for the rxui corpus (~13.8K pages × ~10 headings each).</summary>
     /// <remarks>
@@ -41,8 +42,25 @@ public class RxuiCorpusBenchmarks
     /// </remarks>
     private const int RxuiHeadingHint = 150_000;
 
+    /// <summary>Read-only Markdown input for every benchmark iteration.</summary>
+    private DirectoryPath _inputRoot;
+
     /// <summary>Per-iteration output directory created under the system temp.</summary>
-    private string _outputRoot = string.Empty;
+    private DirectoryPath _outputRoot;
+
+    /// <summary>Resolves the documentation fixture from the benchmark environment.</summary>
+    /// <exception cref="InvalidOperationException">The configured docs directory is missing or invalid.</exception>
+    [GlobalSetup]
+    public void GlobalSetup()
+    {
+        var root = Environment.GetEnvironmentVariable(DocsRootEnvironmentVariable);
+        if (string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root) || !Directory.Exists(root))
+        {
+            throw new InvalidOperationException($"Set {DocsRootEnvironmentVariable} to the absolute path of a ReactiveUI website docs directory.");
+        }
+
+        _inputRoot = root;
+    }
 
     /// <summary>Allocates a fresh per-iteration output directory.</summary>
     [IterationSetup]
@@ -66,7 +84,7 @@ public class RxuiCorpusBenchmarks
     [Benchmark(Baseline = true)]
     public Task<int> Baseline() =>
         new DocBuilder()
-            .WithInput(RxuiDocsRoot)
+            .WithInput(_inputRoot)
             .WithOutput(_outputRoot)
             .BuildAsync();
 
@@ -76,7 +94,7 @@ public class RxuiCorpusBenchmarks
     [Benchmark]
     public Task<int> WithMarkdownExtensions() =>
         new DocBuilder()
-            .WithInput(RxuiDocsRoot)
+            .WithInput(_inputRoot)
             .WithOutput(_outputRoot)
             .UseCommonMarkdownExtensions()
             .BuildAsync();
@@ -87,7 +105,7 @@ public class RxuiCorpusBenchmarks
     [Benchmark]
     public Task<int> WithHighlight() =>
         new DocBuilder()
-            .WithInput(RxuiDocsRoot)
+            .WithInput(_inputRoot)
             .WithOutput(_outputRoot)
             .UseHighlight()
             .BuildAsync();
@@ -98,7 +116,7 @@ public class RxuiCorpusBenchmarks
     [Benchmark]
     public Task<int> WithNav() =>
         new DocBuilder()
-            .WithInput(RxuiDocsRoot)
+            .WithInput(_inputRoot)
             .WithOutput(_outputRoot)
             .UseNav()
             .BuildAsync();
@@ -109,7 +127,7 @@ public class RxuiCorpusBenchmarks
     [Benchmark]
     public Task<int> WithMagicLink() =>
         new DocBuilder()
-            .WithInput(RxuiDocsRoot)
+            .WithInput(_inputRoot)
             .WithOutput(_outputRoot)
             .UseMagicLink(new() { DefaultRepo = "reactiveui/ReactiveUI"u8.ToArray(), ExpandUserMentions = true })
             .BuildAsync();
@@ -121,7 +139,7 @@ public class RxuiCorpusBenchmarks
     {
         AutorefsRegistry registry = new(RxuiHeadingHint);
         return new DocBuilder()
-            .WithInput(RxuiDocsRoot)
+            .WithInput(_inputRoot)
             .WithOutput(_outputRoot)
             .UseCommonMarkdownExtensions()
             .UseHighlight()
@@ -139,7 +157,7 @@ public class RxuiCorpusBenchmarks
     [Benchmark]
     public Task<int> WithSnippets() =>
         new DocBuilder()
-            .WithInput(RxuiDocsRoot)
+            .WithInput(_inputRoot)
             .WithOutput(_outputRoot)
             .UseSnippets()
             .BuildAsync();
@@ -150,7 +168,7 @@ public class RxuiCorpusBenchmarks
     [Benchmark]
     public Task<int> WithMacros() =>
         new DocBuilder()
-            .WithInput(RxuiDocsRoot)
+            .WithInput(_inputRoot)
             .WithOutput(_outputRoot)
             .UseMacros(static opts => opts.WithVariable("project", "ReactiveUI"))
             .BuildAsync();
@@ -161,7 +179,7 @@ public class RxuiCorpusBenchmarks
     [Benchmark]
     public Task<int> WithBibliography() =>
         new DocBuilder()
-            .WithInput(RxuiDocsRoot)
+            .WithInput(_inputRoot)
             .WithOutput(_outputRoot)
             .UseBibliography(BibliographyOptions.Default)
             .BuildAsync();
@@ -173,7 +191,7 @@ public class RxuiCorpusBenchmarks
     {
         MdiIconResolver resolver = new();
         return new DocBuilder()
-            .WithInput(RxuiDocsRoot)
+            .WithInput(_inputRoot)
             .WithOutput(_outputRoot)
             .UsePlugin(new IconShortcodePlugin(resolver))
             .BuildAsync();
@@ -186,7 +204,7 @@ public class RxuiCorpusBenchmarks
     {
         AutorefsRegistry registry = new(RxuiHeadingHint);
         return new DocBuilder()
-            .WithInput(RxuiDocsRoot)
+            .WithInput(_inputRoot)
             .WithOutput(_outputRoot)
             .UseAutorefs(registry)
             .UseSphinxInventory(registry)
@@ -201,7 +219,7 @@ public class RxuiCorpusBenchmarks
         AutorefsRegistry registry = new(RxuiHeadingHint);
         MdiIconResolver iconResolver = new();
         return new DocBuilder()
-            .WithInput(RxuiDocsRoot)
+            .WithInput(_inputRoot)
             .WithOutput(_outputRoot)
             .UseSnippets()
             .UseMacros(static opts => opts.WithVariable("project", "ReactiveUI"))
@@ -219,9 +237,9 @@ public class RxuiCorpusBenchmarks
 
     /// <summary>Best-effort recursive directory delete.</summary>
     /// <param name="path">Directory path.</param>
-    private static void TryDelete(string path)
+    private static void TryDelete(DirectoryPath path)
     {
-        if (string.IsNullOrEmpty(path))
+        if (path.IsEmpty)
         {
             return;
         }

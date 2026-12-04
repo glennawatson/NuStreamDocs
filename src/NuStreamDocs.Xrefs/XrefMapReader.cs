@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Text.Json;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Xrefs;
 
@@ -21,12 +22,12 @@ internal static class XrefMapReader
         byte[] baseUrl = [];
 
         Utf8JsonReader reader = new(bytes, true, default);
-        if (!reader.Read() || reader.TokenType is not JsonTokenType.StartObject)
+        if (ReadNextToken(ref reader) is not JsonTokenType.StartObject)
         {
             return new(baseUrl, []);
         }
 
-        while (reader.Read() && reader.TokenType is not JsonTokenType.EndObject)
+        while (ReadNextToken(ref reader) is not JsonTokenType.EndObject)
         {
             if (reader.TokenType is not JsonTokenType.PropertyName)
             {
@@ -64,7 +65,7 @@ internal static class XrefMapReader
             return;
         }
 
-        while (reader.Read() && reader.TokenType is not JsonTokenType.EndArray)
+        while (ReadNextToken(ref reader) is not JsonTokenType.EndArray)
         {
             if (reader.TokenType is not JsonTokenType.StartObject)
             {
@@ -88,7 +89,7 @@ internal static class XrefMapReader
         byte[] uid = [];
         byte[] href = [];
 
-        while (reader.Read() && reader.TokenType is not JsonTokenType.EndObject)
+        while (ReadNextToken(ref reader) is not JsonTokenType.EndObject)
         {
             if (reader.TokenType is not JsonTokenType.PropertyName)
             {
@@ -138,15 +139,29 @@ internal static class XrefMapReader
             return [];
         }
 
-        // ValueSpan length is an upper bound — escapes only shrink the unescaped output.
-        var maxLength = reader.HasValueSequence ? checked((int)reader.ValueSequence.Length) : reader.ValueSpan.Length;
-        if (maxLength is 0)
+        var length = reader.ValueSpan.Length;
+        if (length is 0)
         {
             return [];
         }
 
-        var dst = new byte[maxLength];
-        var written = reader.CopyString(dst);
-        return written == dst.Length ? dst : dst[..written];
+        if (reader.ValueIsEscaped)
+        {
+            return Utf8JsonReaderByteExtensions.DecodeStringValue(ref reader);
+        }
+
+        var bytes = new byte[length];
+        _ = reader.CopyString(bytes);
+        return bytes;
+    }
+
+    /// <summary>Advances to the next token in a complete JSON buffer.</summary>
+    /// <param name="reader">Reader over a complete JSON buffer.</param>
+    /// <returns>The next token type.</returns>
+    private static JsonTokenType ReadNextToken(ref Utf8JsonReader reader)
+    {
+        // Inside a container, a final-block reader throws on incomplete JSON rather than reaching EOF normally.
+        _ = reader.Read();
+        return reader.TokenType;
     }
 }

@@ -12,6 +12,9 @@ namespace NuStreamDocs.Bibliography.Styles.Aglc4;
 /// <summary>Byte-writing helpers shared across the AGLC4 formatters.</summary>
 internal static class Aglc4Writer
 {
+    /// <summary>Maximum decimal digits and sign needed for a signed 32-bit integer.</summary>
+    private const int MaxInt32Bytes = 11;
+
     /// <summary>Writes a UTF-8 byte literal to the sink.</summary>
     /// <param name="bytes">UTF-8 bytes (typically a <c>"..."u8</c> literal).</param>
     /// <param name="writer">Sink.</param>
@@ -39,12 +42,8 @@ internal static class Aglc4Writer
     /// <param name="writer">Sink.</param>
     internal static void WriteInt(int value, IBufferWriter<byte> writer)
     {
-        Span<byte> buffer = stackalloc byte[16];
-        if (!Utf8Formatter.TryFormat(value, buffer, out var written))
-        {
-            return;
-        }
-
+        Span<byte> buffer = stackalloc byte[MaxInt32Bytes];
+        _ = Utf8Formatter.TryFormat(value, buffer, out var written);
         WriteBytes(buffer[..written], writer);
     }
 
@@ -66,7 +65,8 @@ internal static class Aglc4Writer
     /// <summary>Writes the AGLC4 author list — joined as <c>A, B and C</c>.</summary>
     /// <param name="authors">Author list.</param>
     /// <param name="writer">Sink.</param>
-    internal static void WriteAuthors(PersonName[] authors, IBufferWriter<byte> writer)
+    /// <param name="invertFirstAuthor">Whether to invert a personal name in the first author position.</param>
+    internal static void WriteAuthors(PersonName[] authors, IBufferWriter<byte> writer, bool invertFirstAuthor)
     {
         for (var i = 0; i < authors.Length; i++)
         {
@@ -85,14 +85,15 @@ internal static class Aglc4Writer
                     }
             }
 
-            WriteName(authors[i], writer);
+            WriteName(authors[i], writer, invertFirstAuthor && i is 0);
         }
     }
 
-    /// <summary>Writes a single name — <c>Given Family</c> for personal names, the literal for institutional ones.</summary>
+    /// <summary>Writes a personal or institutional name.</summary>
     /// <param name="name">Name.</param>
     /// <param name="writer">Sink.</param>
-    internal static void WriteName(PersonName name, IBufferWriter<byte> writer)
+    /// <param name="invert">Whether to render a two-part personal name surname first.</param>
+    private static void WriteName(PersonName name, IBufferWriter<byte> writer, bool invert)
     {
         if (name.IsInstitutional)
         {
@@ -103,6 +104,14 @@ internal static class Aglc4Writer
         if (name.Given.Length is 0)
         {
             WriteString(name.Family, writer);
+            return;
+        }
+
+        if (invert && name.Family.Length is not 0)
+        {
+            WriteString(name.Family, writer);
+            WriteBytes(", "u8, writer);
+            WriteString(name.Given, writer);
             return;
         }
 

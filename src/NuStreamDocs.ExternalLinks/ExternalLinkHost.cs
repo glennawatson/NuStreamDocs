@@ -61,7 +61,8 @@ internal static class ExternalLinkHost
 
         for (var i = 0; i < internalHosts.Length; i++)
         {
-            if (AsciiByteHelpers.EqualsIgnoreAsciiCase(host, internalHosts[i]))
+            var internalHost = internalHosts[i];
+            if (host.Length == internalHost.Length && AsciiByteHelpers.CompareIgnoreAsciiCase(host, internalHost) == 0)
             {
                 return true;
             }

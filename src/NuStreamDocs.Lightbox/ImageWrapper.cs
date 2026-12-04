@@ -38,22 +38,27 @@ public static class ImageWrapper
 
             Write(sink, rest[..lt]);
             var tagStart = cursor + lt;
-            var rel = source[tagStart..];
-
-            UpdateAnchorDepth(rel, ref anchorDepth);
-
-            if (anchorDepth == 0 && StartsWith(rel, "<img "u8)
-                                 && TryWrapImage(source, tagStart, selector, sink, out var afterTag))
+            var tailStart = tagStart + 1;
+            var end = Utf8HtmlScanner.FindTagEnd(source[tailStart..]);
+            if (end < 0)
             {
-                cursor = afterTag;
+                Write(sink, source[tagStart..]);
+                break;
+            }
+
+            var tagEnd = tailStart + end + 1;
+            var tag = source[tagStart..tagEnd];
+            UpdateAnchorDepth(tag, ref anchorDepth);
+
+            if (anchorDepth == 0 && tag.StartsWith("<img "u8) && TryWrapImage(tag, selector, sink))
+            {
+                cursor = tagEnd;
                 wrapped++;
                 continue;
             }
 
-            // Tag we're not transforming — emit verbatim up to and including the closing '>'.
-            var endIdx = FindTagEnd(source, tagStart);
-            Write(sink, source[tagStart..endIdx]);
-            cursor = endIdx;
+            cursor = SkipRawElement(source, tag, tagEnd);
+            Write(sink, source[tagStart..cursor]);
         }
 
         return wrapped;
@@ -64,13 +69,13 @@ public static class ImageWrapper
     /// <param name="anchorDepth">Open-anchor counter; never decremented below zero.</param>
     private static void UpdateAnchorDepth(ReadOnlySpan<byte> tag, ref int anchorDepth)
     {
-        if (StartsWith(tag, "<a "u8) || StartsWith(tag, "<a>"u8))
+        if (tag.StartsWith("<a "u8) || tag.StartsWith("<a>"u8))
         {
             anchorDepth++;
             return;
         }
 
-        if (!StartsWith(tag, "</a>"u8) || anchorDepth <= 0)
+        if (!tag.StartsWith("</a>"u8) || anchorDepth <= 0)
         {
             return;
         }
@@ -78,29 +83,21 @@ public static class ImageWrapper
         anchorDepth--;
     }
 
-    /// <summary>Emits a glightbox-anchor wrap for the <c>&lt;img&gt;</c> tag at <paramref name="tagStart"/>.</summary>
-    /// <param name="source">Full UTF-8 source.</param>
-    /// <param name="tagStart">Index of the leading <c>&lt;</c>.</param>
+    /// <summary>Emits a glightbox anchor around a complete <c>&lt;img&gt;</c> tag.</summary>
+    /// <param name="tag">UTF-8 image tag.</param>
     /// <param name="selector">UTF-8 class name applied to the wrapping anchor.</param>
     /// <param name="sink">UTF-8 sink.</param>
-    /// <param name="afterTag">Index just past the closing <c>&gt;</c> when wrapping succeeded.</param>
     /// <returns>True when the image was wrapped; false leaves the caller to emit the tag verbatim.</returns>
-    private static bool TryWrapImage(
-        ReadOnlySpan<byte> source,
-        int tagStart,
-        ReadOnlySpan<byte> selector,
-        IBufferWriter<byte> sink,
-        out int afterTag)
+    private static bool TryWrapImage(ReadOnlySpan<byte> tag, ReadOnlySpan<byte> selector, IBufferWriter<byte> sink)
     {
-        afterTag = FindTagEnd(source, tagStart);
-        var tag = source[tagStart..afterTag];
-        if (!TryGetSrcRange(tag, out var srcStart, out var srcLength) || HasEmptyAltText(tag) || IsOptedOutOrIncomplete(tag))
+        var (start, length) = Utf8HtmlScanner.FindAttributeValue(tag, "src"u8);
+        if (length <= 0 || tag[start - 1] is not (byte)'"' || HasEmptyAltText(tag) || HasOptOut(tag))
         {
             return false;
         }
 
         Write(sink, "<a href=\""u8);
-        Write(sink, tag.Slice(srcStart, srcLength));
+        Write(sink, tag.Slice(start, length));
         Write(sink, "\" class=\""u8);
         Write(sink, selector);
         Write(sink, "\">"u8);
@@ -110,22 +107,17 @@ public static class ImageWrapper
     }
 
     /// <summary>Finds the opt-out attribute without matching text inside a quoted value.</summary>
-    /// <param name="tag">Image tag candidate.</param>
-    /// <returns>True when the image opts out or a quoted value is incomplete.</returns>
-    private static bool IsOptedOutOrIncomplete(ReadOnlySpan<byte> tag)
+    /// <param name="tag">Complete image tag.</param>
+    /// <returns>True when the image opts out of automatic wrapping.</returns>
+    private static bool HasOptOut(ReadOnlySpan<byte> tag)
     {
         for (var i = 1; i < tag.Length; i++)
         {
             var current = tag[i];
             if (current is (byte)'"' or (byte)'\'')
             {
-                var close = tag[(i + 1)..].IndexOf(current);
-                if (close < 0)
-                {
-                    return true;
-                }
-
-                i += close + 1;
+                // FindTagEnd has already verified that every quote closes.
+                i += tag[(i + 1)..].IndexOf(current) + 1;
                 continue;
             }
 
@@ -161,52 +153,20 @@ public static class ImageWrapper
         return start >= 0 && AsciiByteHelpers.TrimAsciiWhitespace(tag.Slice(start, length)).IsEmpty;
     }
 
-    /// <summary>Returns the index just past the next <c>&gt;</c> in <paramref name="source"/> from <paramref name="start"/>.</summary>
+    /// <summary>Advances past an element whose text cannot contain markup.</summary>
     /// <param name="source">UTF-8 source.</param>
-    /// <param name="start">Tag-open index.</param>
-    /// <returns>One past the closing angle, or the source length if none.</returns>
-    private static int FindTagEnd(ReadOnlySpan<byte> source, int start)
+    /// <param name="tag">Complete tag.</param>
+    /// <param name="tagEnd">Index after the tag.</param>
+    /// <returns>The tag end, or the end of its raw text element.</returns>
+    private static int SkipRawElement(ReadOnlySpan<byte> source, ReadOnlySpan<byte> tag, int tagEnd)
     {
-        var rest = source[start..];
-        var hit = rest.IndexOf((byte)'>');
-        return hit < 0 ? source.Length : start + hit + 1;
-    }
-
-    /// <summary>True when <paramref name="value"/> begins with <paramref name="prefix"/>.</summary>
-    /// <param name="value">UTF-8 value.</param>
-    /// <param name="prefix">UTF-8 prefix.</param>
-    /// <returns>True on match.</returns>
-    private static bool StartsWith(ReadOnlySpan<byte> value, ReadOnlySpan<byte> prefix) =>
-        value.Length >= prefix.Length && value[..prefix.Length].SequenceEqual(prefix);
-
-    /// <summary>Locates the <c>src="..."</c> attribute value inside an <c>&lt;img&gt;</c> tag and returns its byte range relative to the tag.</summary>
-    /// <param name="tag">Bytes from the leading <c>&lt;</c> through to the closing <c>&gt;</c>.</param>
-    /// <param name="valueStart">Tag-relative byte offset of the first src character on success.</param>
-    /// <param name="valueLength">Length of the src value in bytes on success.</param>
-    /// <returns>True when an src attribute was found.</returns>
-    private static bool TryGetSrcRange(ReadOnlySpan<byte> tag, out int valueStart, out int valueLength)
-    {
-        var marker = " src=\""u8;
-        var pos = tag.IndexOf(marker);
-        if (pos < 0)
-        {
-            valueStart = 0;
-            valueLength = 0;
-            return false;
-        }
-
-        var start = pos + marker.Length;
-        var len = tag[start..].IndexOf((byte)'"');
-        if (len <= 0)
-        {
-            valueStart = 0;
-            valueLength = 0;
-            return false;
-        }
-
-        valueStart = start;
-        valueLength = len;
-        return true;
+        var name = Utf8HtmlScanner.ReadTagName(tag[1..]);
+        return AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "script"u8)
+            || AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "style"u8)
+            || AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "textarea"u8)
+            || AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "title"u8)
+            ? tagEnd + Utf8HtmlScanner.SkipRawText(source[tagEnd..], name)
+            : tagEnd;
     }
 
     /// <summary>Bulk write of UTF-8 bytes into <paramref name="sink"/>.</summary>

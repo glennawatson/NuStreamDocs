@@ -53,6 +53,18 @@ public class WyamFrontmatterReaderTests
         await Assert.That(fm.Tags[2].AsSpan().SequenceEqual("Performance"u8)).IsTrue();
     }
 
+    /// <summary>Repeated tag fields append owned bytes in source order, including duplicates.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task RepeatedTagFieldsKeepSourceOrder()
+    {
+        var source = "---\r\nTags: ,\r\n tags: Beta\r\nignored\r\nTitle: Tags\r\nTags:\r\nTags: , Beta, 日本語,\r\n---\r\nBody"u8.ToArray();
+        var parsed = WyamFrontmatterReader.Parse(source);
+        source.AsSpan().Clear();
+
+        await Assert.That(Array.ConvertAll(parsed.Tags, Encoding.UTF8.GetString).AsSpan().SequenceEqual(["Beta", "Beta", "日本語"])).IsTrue();
+    }
+
     /// <summary>Source without frontmatter yields a default result.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -71,6 +83,33 @@ public class WyamFrontmatterReaderTests
         byte[] source = [.. "---\nTitle: Hello\n---\nBody starts here."u8];
         var fm = WyamFrontmatterReader.Parse(source);
         await Assert.That(Encoding.UTF8.GetString(source.AsSpan(fm.BodyStartOffset))).IsEqualTo("Body starts here.");
+    }
+
+    /// <summary>A closing fence at the end of the file leaves an empty body at a valid offset.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task BodyOffsetAtClosingFenceWithoutNewline()
+    {
+        var source = "---\nignored\nLead: One\nDescription: Two\nTags: , three, , four\n---"u8;
+        var parsed = WyamFrontmatterReader.Parse(source);
+        var byteCount = source.Length;
+        await Assert.That(parsed.BodyStartOffset).IsEqualTo(byteCount);
+        await Assert.That(Encoding.UTF8.GetString(parsed.Lead)).IsEqualTo("One");
+        await Assert.That(Encoding.UTF8.GetString(parsed.Description)).IsEqualTo("Two");
+        await Assert.That(Array.ConvertAll(parsed.Tags, Encoding.UTF8.GetString).AsSpan().SequenceEqual(["three", "four"])).IsTrue();
+    }
+
+    /// <summary>Unclosed frontmatter is not consumed as metadata.</summary>
+    /// <param name="text">Source with an opening fence but no closing fence.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("---")]
+    [Arguments("---\nTitle: Unclosed")]
+    public async Task UnclosedFrontmatterDoesNotConsumeBody(string text)
+    {
+        var parsed = WyamFrontmatterReader.Parse(Encoding.UTF8.GetBytes(text));
+        await Assert.That(parsed.BodyStartOffset).IsEqualTo(0);
+        await Assert.That(parsed.Title).IsEmpty();
     }
 
     /// <summary>Published dates accept valid ISO dates and reject malformed or oversized values.</summary>

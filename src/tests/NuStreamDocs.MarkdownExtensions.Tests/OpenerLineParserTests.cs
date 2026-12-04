@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Text;
 using NuStreamDocs.Common;
 using NuStreamDocs.MarkdownExtensions.Internal;
@@ -22,6 +23,61 @@ public class OpenerLineParserTests
         await Assert.That(p).IsEqualTo(0);
         await Assert.That(tl).IsEqualTo(0);
         _ = ts;
+    }
+
+    /// <summary>An absent title at the end of input is valid and writes no title bytes.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task TryParseTitle_EmptyInput_ProducesEmptyTitle()
+    {
+        var offset = 0;
+        var parsed = OpenerLineParser.TryParseTitle([], ref offset, out _, out var length);
+
+        await Assert.That(parsed).IsTrue();
+        await Assert.That(length).IsEqualTo(0);
+        await Assert.That(offset).IsEqualTo(0);
+    }
+
+    /// <summary>Accepts a complete header without a newline but rejects junk after the title.</summary>
+    /// <param name="source">Bytes after the block prefix.</param>
+    /// <param name="expected">Whether the header is valid.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("tip", true)]
+    [Arguments("tip \"title\" junk", false)]
+    public async Task TryParseTypeAndTitle_EndOfInput_RequiresCompleteHeader(string source, bool expected)
+    {
+        var bytes = Encoding.UTF8.GetBytes(source);
+        var parsed = OpenerLineParser.TryParseTypeAndTitle(bytes, 0, out _, out _, out _, out _, out var end);
+
+        await Assert.That(parsed).IsEqualTo(expected);
+        await Assert.That(end).IsEqualTo(expected ? bytes.Length : 0);
+    }
+
+    /// <summary>An empty title token does not write any bytes.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task WriteTitleCase_EmptyToken_DoesNotWrite()
+    {
+        ArrayBufferWriter<byte> output = new();
+        OpenerLineParser.WriteTitleCase([], output);
+
+        await Assert.That(output.WrittenCount).IsEqualTo(0);
+    }
+
+    /// <summary>Tab-indented lines belong to the body and lose only one leading tab.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ConsumeAndWriteBody_TabIndent_RemovesOuterIndentOnly()
+    {
+        var source = "\tfirst\n\n\t\tsecond\nend"u8;
+        var end = IndentedBlockScanner.ConsumeBody(source, 0);
+        var hasIndentAtEnd = IndentedBlockScanner.HasBodyIndent(source, source.Length);
+        ArrayBufferWriter<byte> output = new();
+        IndentedBlockScanner.WriteDeindented(source[..end], output);
+
+        await Assert.That(hasIndentAtEnd).IsFalse();
+        await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).IsEqualTo("first\n\n\tsecond\n");
     }
 
     /// <summary>A complete "title" advances the cursor past the closing quote.</summary>

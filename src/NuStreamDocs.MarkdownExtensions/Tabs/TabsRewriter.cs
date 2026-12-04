@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
-using System.Buffers.Text;
 using NuStreamDocs.Common;
 using NuStreamDocs.Markdown.Common;
 using NuStreamDocs.MarkdownExtensions.Internal;
@@ -13,9 +12,6 @@ namespace NuStreamDocs.MarkdownExtensions.Tabs;
 /// <summary>Rewrites consecutive <c>=== "Title"</c> openers into a single tabbed-set <c>&lt;div&gt;</c>. The first tab is checked.</summary>
 internal static class TabsRewriter
 {
-    /// <summary>Process-wide counter for unique radio-input names.</summary>
-    private static int _setCounter;
-
     /// <summary>Gets the opener marker.</summary>
     private static ReadOnlySpan<byte> Opener => "=== "u8;
 
@@ -35,12 +31,13 @@ internal static class TabsRewriter
         }
 
         var i = 0;
+        var setId = 0;
         while (i < source.Length)
         {
-            if (MarkdownCodeScanner.AtLineStart(source, i)
-                && TryParseOpener(source, i, out var titleStart, out var titleLen, out var headerEnd))
+            if (TryParseOpener(source, i, out var titleStart, out var titleLen, out var headerEnd))
             {
-                i = EmitSet(source, i, titleStart, titleLen, headerEnd, writer);
+                setId++;
+                i = EmitSet(source, setId, titleStart, titleLen, headerEnd, writer);
                 continue;
             }
 
@@ -50,9 +47,9 @@ internal static class TabsRewriter
         }
     }
 
-    /// <summary>Emits one tabbed-set covering every contiguous opener starting at <paramref name="setStart"/>.</summary>
+    /// <summary>Emits consecutive tab openers as one group.</summary>
     /// <param name="source">UTF-8 markdown bytes.</param>
-    /// <param name="setStart">Offset of the first opener in the set.</param>
+    /// <param name="setId">Identifier unique within the page being rewritten.</param>
     /// <param name="firstTitleStart">Title-token offset of the first opener.</param>
     /// <param name="firstTitleLen">Title-token length of the first opener.</param>
     /// <param name="firstHeaderEnd">Offset just past the first opener's terminator.</param>
@@ -60,43 +57,38 @@ internal static class TabsRewriter
     /// <returns>The exclusive end offset of the rewritten set.</returns>
     private static int EmitSet(
         ReadOnlySpan<byte> source,
-        int setStart,
+        int setId,
         int firstTitleStart,
         int firstTitleLen,
         int firstHeaderEnd,
         IBufferWriter<byte> writer)
     {
-        var setId = Interlocked.Increment(ref _setCounter);
         writer.Write("\n<div class=\"tabbed-set\">\n"u8);
 
-        var cursor = setStart;
         var titleStart = firstTitleStart;
         var titleLen = firstTitleLen;
         var headerEnd = firstHeaderEnd;
         var tabIndex = 0;
 
-        var more = true;
-        while (more)
+        while (true)
         {
             var bodyEnd = IndentedBlockScanner.ConsumeBody(source, headerEnd);
             EmitTab(setId, tabIndex, source.Slice(titleStart, titleLen), source[headerEnd..bodyEnd], writer);
-            cursor = bodyEnd;
             tabIndex++;
 
             // ConsumeBody trims trailing blank lines from its return value, so a `===` opener
             // separated from the previous body by a blank line lands at the start of a `\n`-only
             // line rather than the opener bytes. Skip blanks before re-probing.
-            var probe = SkipBlankLines(source, cursor);
-            more = MarkdownCodeScanner.AtLineStart(source, probe)
-                   && TryParseOpener(source, probe, out titleStart, out titleLen, out headerEnd);
-            if (more)
+            var probe = SkipBlankLines(source, bodyEnd);
+            if (MarkdownCodeScanner.AtLineStart(source, probe)
+                && TryParseOpener(source, probe, out titleStart, out titleLen, out headerEnd))
             {
-                cursor = probe;
+                continue;
             }
-        }
 
-        writer.Write("</div>\n\n"u8);
-        return cursor;
+            writer.Write("</div>\n\n"u8);
+            return bodyEnd;
+        }
     }
 
     /// <summary>Tries to parse a tabs opener starting at <paramref name="offset"/>.</summary>
@@ -157,11 +149,11 @@ internal static class TabsRewriter
         IBufferWriter<byte> writer)
     {
         writer.Write("<input type=\"radio\" name=\"__tabbed_"u8);
-        WriteInt(setId, writer);
+        Utf8StringWriter.WriteInt32(writer, setId);
         writer.Write("\" id=\"__tabbed_"u8);
-        WriteInt(setId, writer);
+        Utf8StringWriter.WriteInt32(writer, setId);
         writer.Write("_"u8);
-        WriteInt(tabIndex, writer);
+        Utf8StringWriter.WriteInt32(writer, tabIndex);
         writer.Write("\""u8);
         if (tabIndex is 0)
         {
@@ -169,9 +161,9 @@ internal static class TabsRewriter
         }
 
         writer.Write(">\n<label for=\"__tabbed_"u8);
-        WriteInt(setId, writer);
+        Utf8StringWriter.WriteInt32(writer, setId);
         writer.Write("_"u8);
-        WriteInt(tabIndex, writer);
+        Utf8StringWriter.WriteInt32(writer, tabIndex);
         writer.Write("\">"u8);
         XmlEntityEscaper.WriteEscaped(writer, title, XmlEntityEscaper.Mode.HtmlAttribute);
         writer.Write("</label>\n<div class=\"tabbed-content\">\n\n"u8);
@@ -199,19 +191,5 @@ internal static class TabsRewriter
         }
 
         return p;
-    }
-
-    /// <summary>Writes <paramref name="value"/> as decimal ASCII bytes.</summary>
-    /// <param name="value">Non-negative integer.</param>
-    /// <param name="writer">UTF-8 sink.</param>
-    private static void WriteInt(int value, IBufferWriter<byte> writer)
-    {
-        Span<byte> buf = stackalloc byte[16];
-        if (!Utf8Formatter.TryFormat(value, buf, out var written))
-        {
-            return;
-        }
-
-        writer.Write(buf[..written]);
     }
 }

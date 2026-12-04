@@ -94,7 +94,7 @@ internal static class SingleStateLexerRules
         if (config.IncludeSignedFloatLiteral)
         {
             rules.Add(new(
-                TokenMatchers.MatchSignedAsciiFloat,
+                static slice => TokenMatchers.MatchSignedAsciiFloat(slice, true),
                 TokenClass.NumberFloat,
                 LexerRule.NoStateChange)
             { FirstBytes = numberFirst });

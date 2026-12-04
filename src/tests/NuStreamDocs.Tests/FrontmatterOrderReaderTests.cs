@@ -3,7 +3,9 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
+using CsCheck;
 using NuStreamDocs.Common;
 using NuStreamDocs.Yaml;
 
@@ -47,6 +49,50 @@ public class FrontmatterOrderReaderTests
         using var fixture = await TempFile.WriteAsync("---\nOrder: -2\n---\n# Body\n");
         await Assert.That(FrontmatterOrderReader.TryRead(fixture.Path, out var order) && order == -NegativeOrderMagnitude).IsTrue();
     }
+
+    /// <summary>Ordering accepts the minimum signed 32-bit value.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task ReadsMinimumOrder()
+    {
+        using var fixture = await TempFile.WriteAsync("---\nOrder: -2147483648\n---\n# Body\n");
+
+        await Assert.That(FrontmatterOrderReader.TryRead(fixture.Path, out var order)).IsTrue();
+        await Assert.That(order).IsEqualTo(int.MinValue);
+    }
+
+    /// <summary>Invalid or out-of-range scalar bytes do not produce a value.</summary>
+    /// <param name="scalar">Candidate scalar text.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("")]
+    [Arguments("+")]
+    [Arguments("-")]
+    [Arguments("10:")]
+    [Arguments("10\0")]
+    [Arguments("2147483648")]
+    [Arguments("-2147483649")]
+    public async Task InvalidIntClearsResult(string scalar)
+    {
+        await Assert.That(Utf8IntParser.TryParseInt(Encoding.UTF8.GetBytes(scalar), out var value)).IsFalse();
+        await Assert.That(value).IsEqualTo(0);
+    }
+
+    /// <summary>Valid signed decimal scalars round-trip through the UTF-8 parser.</summary>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void SignedOrdersRoundTrip() =>
+        Gen.Select(Gen.Int, Gen.Bool, Gen.Int[0, 4]).Sample(
+            static sample =>
+            {
+                var (value, explicitSign, zeros) = sample;
+                var positiveSign = explicitSign ? "+" : string.Empty;
+                var sign = value < 0 ? "-" : positiveSign;
+                var magnitude = Math.Abs((long)value).ToString(CultureInfo.InvariantCulture);
+                var text = $"{sign}{new string('0', zeros)}{magnitude}";
+                return Utf8IntParser.TryParseInt(Encoding.UTF8.GetBytes(text), out var actual) && actual == value;
+            },
+            iter: 256);
 
     /// <summary>Pages without an <c>Order:</c> key short-circuit to false.</summary>
     /// <returns>Async test.</returns>

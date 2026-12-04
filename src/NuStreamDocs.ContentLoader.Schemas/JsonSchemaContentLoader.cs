@@ -62,7 +62,13 @@ public sealed class JsonSchemaContentLoader : IContentLoader
     {
         var raw = _inlineBytes
             ?? await SchemaSourceHelper.ReadLocalFileAsync(_schemaFile, context.InputRoot, "JSON Schema", cancellationToken).ConfigureAwait(false);
-        var json = SchemaSourceHelper.NormalizeJsonOrYaml(raw);
-        return JsonSchemaPageBuilder.Build(json, _routePrefix, _fallbackName);
+        if (SchemaSourceHelper.HasJsonOpeningDelimiter(raw))
+        {
+            return JsonSchemaPageBuilder.Build(raw, _routePrefix, _fallbackName);
+        }
+
+        using var rental = PageBuilderPool.Rent(Math.Max(1, raw.Length));
+        SchemaSourceHelper.WriteYamlAsJson(raw, rental.Writer);
+        return JsonSchemaPageBuilder.Build(rental.Writer.WrittenSpan, _routePrefix, _fallbackName);
     }
 }

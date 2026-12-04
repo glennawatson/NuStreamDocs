@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Text;
 using NuStreamDocs.Common;
 using NuStreamDocs.Html;
 
@@ -19,9 +20,6 @@ internal static class AttrListMarker
 
     /// <summary>Sentinel start offset signalling "no token captured".</summary>
     private const int NoOffset = -1;
-
-    /// <summary>Gets the UTF-8 bytes for the canonical Python-Markdown <c>{:</c> opening marker.</summary>
-    public static ReadOnlySpan<byte> OpenMarker => "{:"u8;
 
     /// <summary>Returns the earliest opener offset within <paramref name="span"/>, or -1 when none is present.</summary>
     /// <param name="span">UTF-8 search span.</param>
@@ -330,14 +328,14 @@ internal static class AttrListMarker
             return pos < end;
         }
 
-        pos = ReadAttrName(source, pos, end, out nameRange);
+        pos = AsciiByteHelpers.SkipWhitespace(source, ReadAttrName(source, pos, end, out nameRange));
         if (pos >= end || source[pos] is not (byte)'=')
         {
             valueRange = new(NoOffset, 0);
             return true;
         }
 
-        pos++; // skip '='
+        pos = AsciiByteHelpers.SkipWhitespace(source, pos + 1);
         pos = ReadHtmlAttributeValue(source, pos, end, out valueRange);
         return true;
     }
@@ -361,7 +359,7 @@ internal static class AttrListMarker
         return offset;
     }
 
-    /// <summary>Reads an HTML attribute value (double-quoted or bare).</summary>
+    /// <summary>Reads a quoted or bare HTML attribute value.</summary>
     /// <param name="source">UTF-8 source.</param>
     /// <param name="offset">Start offset (just past the <c>=</c>).</param>
     /// <param name="end">Hard end (exclusive).</param>
@@ -371,8 +369,9 @@ internal static class AttrListMarker
     {
         if (offset < end)
         {
-            return source[offset] is (byte)'"'
-                ? ReadQuotedValue(source, offset + 1, end, (byte)'"', out valueRange)
+            var delimiter = source[offset];
+            return delimiter is (byte)'"' or (byte)'\''
+                ? ReadQuotedValue(source, offset + 1, end, delimiter, out valueRange)
                 : ReadBareValue(source, offset, end, out valueRange);
         }
 
@@ -399,14 +398,14 @@ internal static class AttrListMarker
         }
 
         var name = source.Slice(nameRange.Start, nameRange.Length);
-        if (name.SequenceEqual("id"u8) && !buffers.IdRange.IsEmpty)
+        if (Ascii.EqualsIgnoreCase(name, "id"u8) && !buffers.IdRange.IsEmpty)
         {
             EmitIdAttr(source, buffers.IdRange, sink);
             buffers.IdEmitted = true;
             return;
         }
 
-        if (name.SequenceEqual("class"u8) && buffers.ClassCount > 0)
+        if (Ascii.EqualsIgnoreCase(name, "class"u8) && buffers.ClassCount > 0)
         {
             EmitClassAttr(source, valueRange, buffers.Classes, sink);
             buffers.ClassEmitted = true;
@@ -417,7 +416,7 @@ internal static class AttrListMarker
         for (var i = 0; i < kvs.Length; i++)
         {
             var attributeKey = source.Slice(kvs[i].Key.Start, kvs[i].Key.Length);
-            if (!name.SequenceEqual(attributeKey))
+            if (!Ascii.EqualsIgnoreCase(name, attributeKey))
             {
                 continue;
             }
@@ -430,7 +429,7 @@ internal static class AttrListMarker
         EmitVerbatimAttr(source, nameRange, valueRange, sink);
     }
 
-    /// <summary>Emits <c>" name=\"value\""</c> verbatim from the source span (no escaping; the source is already well-formed).</summary>
+    /// <summary>Emits an existing attribute without changing the spelling of its value.</summary>
     /// <param name="source">UTF-8 source.</param>
     /// <param name="nameRange">Name range.</param>
     /// <param name="valueRange">Value range; sentinel start emits a bare attribute name.</param>
@@ -448,9 +447,10 @@ internal static class AttrListMarker
             return;
         }
 
-        Utf8StringWriter.Write(sink, "=\""u8);
+        var singleQuoted = source[valueRange.Start - 1] is (byte)'\'';
+        Utf8StringWriter.Write(sink, singleQuoted ? "='"u8 : "=\""u8);
         WriteRange(sink, source, valueRange);
-        Utf8StringWriter.WriteByte(sink, (byte)'"');
+        Utf8StringWriter.WriteByte(sink, singleQuoted ? (byte)'\'' : (byte)'"');
     }
 
     /// <summary>Emits <c>" id=\"...\""</c> using the new id range.</summary>
@@ -479,7 +479,17 @@ internal static class AttrListMarker
         var wrote = false;
         if (!existingValue.IsEmpty)
         {
-            WriteRange(sink, source, existingValue);
+            var existing = source.Slice(existingValue.Start, existingValue.Length);
+            if (existing.IndexOf((byte)'"') < 0)
+            {
+                sink.Write(existing);
+            }
+            else
+            {
+                // A single-quoted source value can contain double quotes.
+                HtmlEscape.EscapeText(existing, sink);
+            }
+
             wrote = true;
         }
 
@@ -521,7 +531,7 @@ internal static class AttrListMarker
     /// <param name="range">Range into <paramref name="source"/>.</param>
     private static void WriteRange(IBufferWriter<byte> sink, ReadOnlySpan<byte> source, in ByteRange range)
     {
-        if (range.Start is NoOffset || range.Length is 0)
+        if (range.Length is 0)
         {
             return;
         }
@@ -623,22 +633,13 @@ internal static class AttrListMarker
     /// <param name="b">Candidate byte.</param>
     /// <returns>True when valid.</returns>
     private static bool IsAttrNameStart(byte b) =>
-        b is >= (byte)'A' and <= (byte)'Z'
-            or >= (byte)'a' and <= (byte)'z'
-            or (byte)'_'
-            or (byte)':';
+        char.IsAsciiLetter((char)b) || b is (byte)'_' or (byte)':';
 
     /// <summary>True when <paramref name="b"/> is a valid attribute-name continuation byte (letters, digits, underscore, colon, dot, dash).</summary>
     /// <param name="b">Candidate byte.</param>
     /// <returns>True when valid.</returns>
     private static bool IsAttrNameContinue(byte b) =>
-        b is >= (byte)'A' and <= (byte)'Z'
-            or >= (byte)'a' and <= (byte)'z'
-            or >= (byte)'0' and <= (byte)'9'
-            or (byte)'_'
-            or (byte)':'
-            or (byte)'.'
-            or (byte)'-';
+        char.IsAsciiLetterOrDigit((char)b) || b is (byte)'_' or (byte)':' or (byte)'.' or (byte)'-';
 
     /// <summary>Stack-local key/value range for one attr-list kv pair — both sides are offsets into the source span.</summary>
     /// <param name="Key">Key range.</param>

@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Text;
+using Microsoft.Extensions.FileSystemGlobbing;
 
 namespace NuStreamDocs.Fonts.Tests;
 
@@ -14,6 +15,9 @@ public class LocalFontProviderTests
 
     /// <summary>Expected number of resolved font files.</summary>
     private const int ExpectedCount = 2;
+
+    /// <summary>Fallback CSS weight when a local face omits weights.</summary>
+    private const int NormalWeight = 400;
 
     /// <summary>Gets the expected family.</summary>
     private static ReadOnlySpan<byte> FamilyBytes => "MyFont"u8;
@@ -71,5 +75,43 @@ public class LocalFontProviderTests
         }
 
         await Assert.That(threw).IsTrue();
+    }
+
+    /// <summary>A local file without a style or weight declaration uses the normal defaults.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task EmptyLocalFaceAttributesUseNormalDefaults(CancellationToken cancellationToken)
+    {
+        using TempDir dir = new();
+        const string FontFile = "regular.woff2";
+        byte[] payload = [1];
+        await File.WriteAllBytesAsync(Path.Combine(dir.Root, FontFile), payload, cancellationToken);
+        var face = FontsOptions.Default.AddLocalFont(FamilyBytes, FontFile).Faces[0] with { Weights = [], Styles = [] };
+        var resources = await LocalFontProvider.Instance.ResolveAsync(face, [], new(dir.Root, true), dir.Root, null, cancellationToken);
+        await Assert.That(resources.Length).IsEqualTo(1);
+        await Assert.That(resources[0].Weight).IsEqualTo(NormalWeight);
+        await Assert.That(resources[0].Style).IsEqualTo(FontStyle.Normal);
+    }
+
+    /// <summary>A deleted file in the glob result does not prevent loading other matched fonts.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task ReturnsSurvivingFilesFromTheGlobSnapshot(CancellationToken cancellationToken)
+    {
+        using TempDir dir = new();
+        const string FontFile = "current.woff2";
+        byte[] payload = [1];
+        await File.WriteAllBytesAsync(Path.Combine(dir.Root, FontFile), payload, cancellationToken);
+        var face = FontsOptions.Default.AddLocalFont(FamilyBytes, "*.woff2").Faces[0];
+        var resources = await LocalFontProvider.ResolveMatchesAsync(
+            face,
+            dir.Root,
+            static (_, _) => [new FilePatternMatch("deleted.woff2", "deleted"), new FilePatternMatch(FontFile, "current")],
+            cancellationToken);
+
+        await Assert.That(resources.Length).IsEqualTo(1);
+        await Assert.That(resources[0].Woff2Bytes.SequenceEqual(payload)).IsTrue();
     }
 }

@@ -46,7 +46,7 @@ internal static class ComponentOptionReader
     /// <param name="value">Option value.</param>
     /// <returns>The unquoted value.</returns>
     internal static ReadOnlySpan<byte> Unquote(ReadOnlySpan<byte> value) =>
-        value is [(byte)'"', .., (byte)'"'] or [(byte)'\'', .., (byte)'\''] && value.Length > 1 ? value[1..^1] : value;
+        value is [(byte)'"', .., (byte)'"'] or [(byte)'\'', .., (byte)'\''] ? value[1..^1] : value;
 
     /// <summary>Finds the line <c>key: value</c>.</summary>
     /// <param name="options">Option lines.</param>

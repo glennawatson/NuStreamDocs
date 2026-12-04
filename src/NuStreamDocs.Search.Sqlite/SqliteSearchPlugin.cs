@@ -91,17 +91,21 @@ public sealed class SqliteSearchPlugin : SearchPluginBase, IStaticAssetProvider
            <script src="/assets/javascripts/sqlite-bind.js" defer></script>
            """u8;
 
+    /// <summary>Logs the size of an existing search index when informational logging is enabled.</summary>
+    /// <param name="path">Path of the generated index.</param>
+    /// <param name="logger">Diagnostic logger.</param>
+    internal static void LogDatabaseWrittenIfPresent(FilePath path, ILogger logger)
+    {
+        if (logger.IsEnabled(LogLevel.Information) && !path.IsEmpty && path.Exists())
+        {
+            SqliteSearchLogging.LogDatabaseWritten(logger, path, new FileInfo(path).Length);
+        }
+    }
+
     /// <inheritdoc/>
     protected override ValueTask OnIndexWrittenAsync(DirectoryPath siteRoot, CancellationToken cancellationToken)
     {
-        var primary = PrimaryIndexPath;
-        if (!primary.IsEmpty && primary.Exists() && _logger.IsEnabled(LogLevel.Information))
-        {
-            var path = primary.Value;
-            var length = new FileInfo(path).Length;
-            SqliteSearchLogging.LogDatabaseWritten(_logger, path, length);
-        }
-
+        LogDatabaseWrittenIfPresent(PrimaryIndexPath, _logger);
         _ = siteRoot;
         _ = cancellationToken;
         return ValueTask.CompletedTask;

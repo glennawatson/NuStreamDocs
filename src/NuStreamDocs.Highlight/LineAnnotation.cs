@@ -4,8 +4,22 @@
 
 namespace NuStreamDocs.Highlight;
 
-/// <summary>Metadata extracted from trailing inline comment markers on a single source code line.</summary>
-/// <param name="Kind">Diff or focus line classification.</param>
-/// <param name="CalloutNumber">Positive callout badge number (<c>(1)!</c>), or <c>0</c> when none.</param>
+/// <summary>A directive or callout extracted from a single source line.</summary>
 [System.Diagnostics.DebuggerDisplay("LineAnnotation: Kind={Kind}, Callout={CalloutNumber}")]
-internal readonly record struct LineAnnotation(LineAnnotationKind Kind, int CalloutNumber);
+internal readonly record struct LineAnnotation
+{
+    /// <summary>Nonnegative directive kind or negated callout number.</summary>
+    private readonly sbyte _code;
+
+    /// <summary>Initializes a new instance of the <see cref="LineAnnotation"/> struct.</summary>
+    /// <param name="kind">Diff or focus line classification.</param>
+    /// <param name="calloutNumber">Callout number from 1 through 99, or zero when none.</param>
+    internal LineAnnotation(LineAnnotationKind kind, int calloutNumber) =>
+        _code = calloutNumber > 0 ? (sbyte)-calloutNumber : (sbyte)kind;
+
+    /// <summary>Gets the diff or focus classification.</summary>
+    internal LineAnnotationKind Kind => _code < 0 ? LineAnnotationKind.None : (LineAnnotationKind)_code;
+
+    /// <summary>Gets the positive badge number, or zero when no badge is present.</summary>
+    internal int CalloutNumber => _code < 0 ? -_code : 0;
+}

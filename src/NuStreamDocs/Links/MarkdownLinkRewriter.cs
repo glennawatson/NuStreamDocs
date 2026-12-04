@@ -163,7 +163,7 @@ internal static class MarkdownLinkRewriter
             return;
         }
 
-        var pathEnd = FindPathEnd(url);
+        var pathEnd = url.IndexOfAny((byte)'#', (byte)'?');
         var path = pathEnd < 0 ? url : url[..pathEnd];
         var tail = pathEnd < 0 ? default : url[pathEnd..];
         if (!path.EndsWith(MarkdownExtension))
@@ -286,20 +286,5 @@ internal static class MarkdownLinkRewriter
         }
 
         return false;
-    }
-
-    /// <summary>Finds the offset of the first <c>#</c> or <c>?</c> in <paramref name="href"/>, whichever comes first.</summary>
-    /// <param name="href">Attribute value bytes.</param>
-    /// <returns>The offset, or -1 when neither is present.</returns>
-    private static int FindPathEnd(ReadOnlySpan<byte> href)
-    {
-        var anchor = href.IndexOf((byte)'#');
-        var query = href.IndexOf((byte)'?');
-        if (anchor < 0)
-        {
-            return query;
-        }
-
-        return query < 0 || anchor < query ? anchor : query;
     }
 }

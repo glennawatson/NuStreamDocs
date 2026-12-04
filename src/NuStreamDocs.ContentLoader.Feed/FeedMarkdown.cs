@@ -26,7 +26,7 @@ internal static class FeedMarkdown
         WriteScalar(writer, "external_url"u8, item.Link);
         writer.Write("---\n\n"u8);
         writer.Write(item.ContentHtml);
-        if (writer.WrittenSpan is not [.., (byte)'\n'])
+        if (writer.WrittenSpan[^1] is not (byte)'\n')
         {
             writer.Write("\n"u8);
         }

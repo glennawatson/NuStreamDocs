@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Reflection.PortableExecutable;
 using SourceDocParser.Model;
 
 namespace NuStreamDocs.CSharpApiGenerator.Tests;
@@ -17,6 +18,15 @@ public class LocalAssemblySourceTests
 
     /// <summary>Duplicate File Name used by the test cases.</summary>
     private const string DuplicateFileName = "Dup.dll";
+
+    /// <summary>CLR data directory offset in a PE32 optional header.</summary>
+    private const int Pe32ClrDirectoryOffset = 208;
+
+    /// <summary>CLR data directory offset in a PE32+ optional header.</summary>
+    private const int Pe32PlusClrDirectoryOffset = 224;
+
+    /// <summary>Size of the CLR data directory's address and length fields.</summary>
+    private const int ClrDirectorySize = 2 * sizeof(uint);
 
     /// <summary>The fallback index includes dlls next to every supplied assembly path.</summary>
     /// <returns>Async test.</returns>
@@ -70,6 +80,53 @@ public class LocalAssemblySourceTests
 
         await Assert.That(group.FallbackIndex).ContainsKey(AssemblyFileName);
         await Assert.That(group.FallbackIndex.ContainsKey("Native.dll")).IsFalse();
+    }
+
+    /// <summary>Excludes a valid PE with no CLR header, even when discovery stops after the first group.</summary>
+    /// <param name="cancellationToken">Token that cancels discovery and fixture I/O.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DiscoverAsync_ValidPeWithoutClrHeader_ExcludesTheFile(CancellationToken cancellationToken)
+    {
+        using TempDir directory = new();
+        const string HeaderOnlyFile = "HeaderOnly.dll";
+        var assembly = await Touch(directory.Root, AssemblyFileName);
+        var bytes = await File.ReadAllBytesAsync(assembly, cancellationToken);
+        using (var original = new PEReader(new MemoryStream(bytes, false)))
+        {
+            var headers = original.PEHeaders;
+            var offset = headers.PEHeader?.Magic is PEMagic.PE32 ? Pe32ClrDirectoryOffset : Pe32PlusClrDirectoryOffset;
+
+            // Leave the PE header valid while omitting the CLR directory's address and length.
+            bytes.AsSpan(headers.PEHeaderStartOffset + offset, ClrDirectorySize).Clear();
+        }
+
+        var headerOnly = Path.Combine(directory.Root, HeaderOnlyFile);
+        await File.WriteAllBytesAsync(headerOnly, bytes, cancellationToken);
+        using var reader = new PEReader(File.OpenRead(headerOnly));
+        await Assert.That(reader.HasMetadata).IsFalse();
+
+        LocalAssemblySource source = new(TargetFramework, [assembly], []);
+        using var discovery = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var enumeration = new CancellationTokenSource();
+        await using var groups = source.DiscoverAsync(discovery.Token).GetAsyncEnumerator(enumeration.Token);
+        await Assert.That(await groups.MoveNextAsync()).IsTrue();
+        await Assert.That(groups.Current.FallbackIndex).ContainsKey(AssemblyFileName);
+        await Assert.That(groups.Current.FallbackIndex.ContainsKey(HeaderOnlyFile)).IsFalse();
+    }
+
+    /// <summary>Cancellation from the consumer reaches the local discovery operation.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DiscoverAsync_CanceledConsumer_StopsBeforeYield()
+    {
+        using var discovery = new CancellationTokenSource();
+        using var enumeration = new CancellationTokenSource();
+        LocalAssemblySource source = new(TargetFramework, [], []);
+        await enumeration.CancelAsync();
+        await using var groups = source.DiscoverAsync(discovery.Token).GetAsyncEnumerator(enumeration.Token);
+
+        await Assert.That(async () => await groups.MoveNextAsync()).Throws<OperationCanceledException>();
     }
 
     /// <summary>A non-existent fallback search path is silently skipped.</summary>

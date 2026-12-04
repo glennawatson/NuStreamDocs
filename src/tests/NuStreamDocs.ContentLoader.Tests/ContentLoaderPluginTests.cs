@@ -11,11 +11,16 @@ namespace NuStreamDocs.ContentLoader.Tests;
 /// <summary>Coverage for <see cref="ContentLoaderPlugin"/> and the builder extensions.</summary>
 public class ContentLoaderPluginTests
 {
-    /// <summary>The plugin name is stable.</summary>
+    /// <summary>The plugin has its registered name and runs in the normal discovery band.</summary>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task NameIsStable() =>
-        await Assert.That(new ContentLoaderPlugin([]).Name.SequenceEqual("content-loader"u8)).IsTrue();
+    public async Task NameIsStable()
+    {
+        var plugin = new ContentLoaderPlugin([]);
+
+        await Assert.That(plugin.Name.SequenceEqual("content-loader"u8)).IsTrue();
+        await Assert.That(plugin.DiscoverPriority).IsEqualTo(PluginPriority.Normal);
+    }
 
     /// <summary>Running the discover hook feeds every loader's pages into the sink.</summary>
     /// <returns>Async test.</returns>

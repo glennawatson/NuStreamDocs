@@ -16,9 +16,6 @@ internal static class SchemaSourceHelper
     /// <summary>ASCII uppercase-to-lowercase offset.</summary>
     private const int AsciiCaseOffset = 'a' - 'A';
 
-    /// <summary>Extra buffer slack when converting YAML to JSON.</summary>
-    private const int YamlBufferPadding = 64;
-
     /// <summary>Initial buffer capacity for array value summaries.</summary>
     private const int InitialArraySummaryCapacity = 32;
 
@@ -47,24 +44,22 @@ internal static class SchemaSourceHelper
         return resolved.ReadAllBytesAsync(cancellationToken);
     }
 
-    /// <summary>Converts YAML bytes to UTF-8 JSON when <paramref name="raw"/> does not begin with <c>{</c> or <c>[</c>.</summary>
+    /// <summary>Detects input that starts with a JSON object or array.</summary>
     /// <param name="raw">UTF-8 JSON or YAML bytes.</param>
-    /// <returns>UTF-8 JSON bytes.</returns>
-    internal static byte[] NormalizeJsonOrYaml(byte[] raw)
+    /// <returns>Whether the first non-whitespace byte is a JSON object or array delimiter.</returns>
+    internal static bool HasJsonOpeningDelimiter(ReadOnlySpan<byte> raw)
     {
         var idx = AsciiByteHelpers.SkipWhitespace(raw, 0);
-        if (idx < raw.Length && raw[idx] is (byte)'{' or (byte)'[')
-        {
-            return raw;
-        }
+        return idx < raw.Length && raw[idx] is (byte)'{' or (byte)'[';
+    }
 
-        var buffer = new ArrayBufferWriter<byte>(raw.Length + YamlBufferPadding);
-        using (var jsonWriter = new Utf8JsonWriter(buffer))
-        {
-            YamlToJson.Convert(raw, jsonWriter);
-        }
-
-        return buffer.WrittenSpan.ToArray();
+    /// <summary>Converts a YAML document into UTF-8 JSON.</summary>
+    /// <param name="yaml">UTF-8 YAML bytes.</param>
+    /// <param name="output">Destination for JSON bytes.</param>
+    internal static void WriteYamlAsJson(ReadOnlySpan<byte> yaml, IBufferWriter<byte> output)
+    {
+        using var writer = new Utf8JsonWriter(output);
+        YamlToJson.Convert(yaml, writer);
     }
 
     /// <summary>Composes the target <see cref="FilePath"/> under <paramref name="routePrefix"/> for <paramref name="pageName"/>.</summary>

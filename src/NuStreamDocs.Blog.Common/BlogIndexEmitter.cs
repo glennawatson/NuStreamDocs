@@ -4,7 +4,7 @@
 
 using System.Buffers;
 using System.Globalization;
-using System.Text;
+using System.Runtime.CompilerServices;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Blog.Common;
@@ -67,10 +67,32 @@ public static class BlogIndexEmitter
     /// <param name="posts">Posts that carry the tag.</param>
     /// <param name="pageDirectoryRelativeUtf8">Forward-slashed UTF-8 bytes of the archive page's directory relative to the docs root (e.g. <c>"articles/tags"u8</c>).</param>
     /// <exception cref="ArgumentException">Thrown when <c>tag.Length is 0</c>.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void WriteTagArchive(
         IBufferWriter<byte> writer,
         byte[] tag,
         BlogPost[] posts,
+        ReadOnlySpan<byte> pageDirectoryRelativeUtf8) =>
+        WriteTagArchiveFromPosts(writer, tag, posts, pageDirectoryRelativeUtf8);
+
+    /// <summary>Creates a reusable writer sized for an index page.</summary>
+    /// <returns>The writer.</returns>
+    public static ArrayBufferWriter<byte> CreateIndexWriter() => new(IndexInitialCapacity);
+
+    /// <summary>Creates a reusable writer sized for an archive page.</summary>
+    /// <returns>The writer.</returns>
+    public static ArrayBufferWriter<byte> CreateArchiveWriter() => new(ArchiveInitialCapacity);
+
+    /// <summary>Writes a tag archive from posts in caller-supplied order.</summary>
+    /// <param name="writer">UTF-8 sink.</param>
+    /// <param name="tag">The tag.</param>
+    /// <param name="posts">Posts that carry the tag.</param>
+    /// <param name="pageDirectoryRelativeUtf8">Forward-slashed UTF-8 bytes of the archive directory relative to the docs root.</param>
+    /// <exception cref="ArgumentException">The tag is empty.</exception>
+    internal static void WriteTagArchiveFromPosts(
+        IBufferWriter<byte> writer,
+        byte[] tag,
+        ReadOnlySpan<BlogPost> posts,
         ReadOnlySpan<byte> pageDirectoryRelativeUtf8)
     {
         if (tag.Length is 0)
@@ -88,14 +110,6 @@ public static class BlogIndexEmitter
             AppendPostCard(writer, posts[i], pageDirectoryRelativeUtf8);
         }
     }
-
-    /// <summary>Creates a reusable writer sized for an index page.</summary>
-    /// <returns>The writer.</returns>
-    public static ArrayBufferWriter<byte> CreateIndexWriter() => new(IndexInitialCapacity);
-
-    /// <summary>Creates a reusable writer sized for an archive page.</summary>
-    /// <returns>The writer.</returns>
-    public static ArrayBufferWriter<byte> CreateArchiveWriter() => new(ArchiveInitialCapacity);
 
     /// <summary>Appends one post's card block to <paramref name="writer"/>.</summary>
     /// <param name="writer">UTF-8 sink.</param>
@@ -207,17 +221,12 @@ public static class BlogIndexEmitter
     /// <param name="writer">UTF-8 sink.</param>
     /// <param name="published">Date to write.</param>
     /// <param name="format">Date format string.</param>
-    private static void WriteDate(IBufferWriter<byte> writer, in DateOnly published, string format)
+    private static void WriteDate(IBufferWriter<byte> writer, in DateOnly published, ApiCompatString format)
     {
-        Span<char> chars = stackalloc char[64];
-        if (!published.TryFormat(chars, out var written, format, CultureInfo.InvariantCulture))
-        {
-            return;
-        }
-
-        var max = Encoding.UTF8.GetMaxByteCount(written);
-        var dst = writer.GetSpan(max);
-        var bytesWritten = Encoding.UTF8.GetBytes(chars[..written], dst);
-        writer.Advance(bytesWritten);
+        // Both invariant formats use ASCII and fit within 18 bytes, including "September 30, 9999".
+        const int MaxDateBytes = 18;
+        var target = writer.GetSpan(MaxDateBytes);
+        _ = published.TryFormat(target, out var written, format.Value.AsSpan(), CultureInfo.InvariantCulture);
+        writer.Advance(written);
     }
 }

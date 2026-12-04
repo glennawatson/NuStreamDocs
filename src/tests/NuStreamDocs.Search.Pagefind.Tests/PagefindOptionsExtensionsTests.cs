@@ -49,6 +49,21 @@ public class PagefindOptionsExtensionsTests
         await Assert.That(afterBytes.SearchableFrontmatterKeys.Length).IsEqualTo(keyCount);
     }
 
+    /// <summary>Appending an empty key list preserves the existing keys.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task AddSearchableFrontmatterKeys_EmptyLists_PreserveKeys()
+    {
+        var options = PagefindOptions.Default.WithSearchableFrontmatterKeys("description");
+        ApiCompatString[] emptyText = [];
+        byte[][] emptyBytes = [];
+        var text = options.AddSearchableFrontmatterKeys(emptyText);
+        var bytes = options.AddSearchableFrontmatterKeys(emptyBytes);
+
+        await Assert.That(text.SearchableFrontmatterKeys).IsSameReferenceAs(options.SearchableFrontmatterKeys);
+        await Assert.That(bytes.SearchableFrontmatterKeys).IsSameReferenceAs(options.SearchableFrontmatterKeys);
+    }
+
     /// <summary><c>ClearSearchableFrontmatterKeys</c> empties the list.</summary>
     /// <returns>Async test.</returns>
     [Test]

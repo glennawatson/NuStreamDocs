@@ -17,6 +17,12 @@ public class TabExpanderTests
     public async Task NoTabNeedsNoExpansion() =>
         await Assert.That(TabExpander.MayNeedExpansion("a\n    b"u8)).IsFalse();
 
+    /// <summary>A final line containing only indentation can be expanded without a line break.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task ExpandsAnIndentationOnlyFinalLine() =>
+        await Assert.That(Expand("\t>"u8)).IsEqualTo("    >");
+
     /// <summary>A leading tab becomes four spaces.</summary>
     /// <returns>Async test.</returns>
     [Test]

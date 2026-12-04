@@ -80,42 +80,47 @@ public static class BuildPipeline
         // Partition into per-phase sorted arrays (one allocation per phase, once per build).
         var phases = PluginPhases.Partition(plugins);
         CrossPageMarkerRegistry crossPageMarkers = new();
-        BuildPhaseShell shell = new(inputRoot, outputRoot, options, pluginTiming, log) { PageOutputs = new(outputRoot) };
+        BuildPhaseShell shell = new(inputRoot, outputRoot, options, pluginTiming, log);
 
         var syntheticPages = await FireStartupPhasesAsync(phases, plugins, shell, crossPageMarkers, cancellationToken).ConfigureAwait(false);
 
         var processed = 0;
         var cacheHits = 0;
-        ParallelOptions parallelOptions = new() { CancellationToken = cancellationToken, MaxDegreeOfParallelism = options.Parallelism };
-
         PerPageDispatch perPage = new(phases, previous, pluginTiming, bufferedPages, SnapshotMarkerNeedles(phases, crossPageMarkers));
 
-        BuildPipelineLoggingHelper.LogRenderStart(log, parallelOptions.MaxDegreeOfParallelism);
+        BuildPipelineLoggingHelper.LogRenderStart(log, options.Parallelism);
         var renderStarted = Stopwatch.GetTimestamp();
-        await Parallel.ForEachAsync(
-            BuildPipelinePageProcessor.EnumerateDiskAndSyntheticAsync(shell, syntheticPages, cancellationToken),
-            parallelOptions,
-            async (item, ct) =>
-            {
-                var (entry, hit, didBuffer) = await BuildPipelinePageProcessor.ProcessOnePageAsync(item, outputRoot, useDirectoryUrls, perPage, ct)
-                    .ConfigureAwait(false);
-                if (!didBuffer)
+        try
+        {
+            await Parallel.ForEachAsync(
+                BuildPipelinePageProcessor.EnumerateDiskAndSyntheticAsync(shell, syntheticPages, cancellationToken),
+                new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = options.Parallelism },
+                async (item, ct) =>
                 {
-                    fresh.Enqueue(entry);
-                }
+                    var (entry, hit, didBuffer) = await BuildPipelinePageProcessor.ProcessOnePageAsync(item, outputRoot, useDirectoryUrls, perPage, ct)
+                        .ConfigureAwait(false);
+                    if (!didBuffer)
+                    {
+                        fresh.Enqueue(entry);
+                    }
 
-                _ = Interlocked.Increment(ref processed);
-                if (hit)
-                {
-                    _ = Interlocked.Increment(ref cacheHits);
-                }
+                    _ = Interlocked.Increment(ref processed);
+                    if (hit)
+                    {
+                        _ = Interlocked.Increment(ref cacheHits);
+                    }
 
-                BuildPipelineLoggingHelper.LogPageProcessed(log, item.RelativePath, hit);
-            }).ConfigureAwait(false);
+                    BuildPipelineLoggingHelper.LogPageProcessed(log, item.RelativePath, hit);
+                }).ConfigureAwait(false);
 
-        BuildPipelineLoggingHelper.LogRenderComplete(log, processed, Stopwatch.GetElapsedTime(renderStarted).TotalSeconds);
+            BuildPipelineLoggingHelper.LogRenderComplete(log, processed, Stopwatch.GetElapsedTime(renderStarted).TotalSeconds);
 
-        await CompleteBuildAsync(phases, plugins, shell, bufferedPages, fresh, previous, cancellationToken).ConfigureAwait(false);
+            await CompleteBuildAsync(phases, plugins, shell, bufferedPages, fresh, previous, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            BuildPipelinePageProcessor.DisposeBufferedPages(bufferedPages);
+        }
 
         var elapsed = Stopwatch.GetElapsedTime(buildStarted);
         pluginTiming.Emit(log);
@@ -149,12 +154,10 @@ public static class BuildPipeline
             await BuildPipelinePageProcessor.DrainBufferedPagesAsync(bufferedPages, phases.PostResolves, fresh, shell, cancellationToken).ConfigureAwait(false);
         }
 
-        if (shell.PageOutputs is { } outputs)
-        {
-            var currentPaths = outputs.GetOutputPaths(shell.OutputRoot);
-            BuildOutputCleanup.RemoveObsolete(previous.GetOutputPaths(), currentPaths, outputs.Comparer, shell);
-            previous.SetOutputPaths(currentPaths);
-        }
+        var outputs = shell.PageOutputs;
+        var currentPaths = outputs.GetOutputPaths(shell.OutputRoot);
+        BuildOutputCleanup.RemoveObsolete(previous.GetOutputPaths(), currentPaths, outputs.Comparer, shell);
+        previous.SetOutputPaths(currentPaths);
 
         // Copy author-supplied static content from docs/ to site/ — images, fonts, vendor JS,
         // anything the page templates or theme options reference by docs-relative path. Runs

@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using NuStreamDocs.Bibliography.Model;
 using NuStreamDocs.Common;
@@ -64,13 +65,13 @@ internal static class CslJsonLoader
     internal static IReadOnlyList<CitationEntry> Parse(in ReadOnlyMemory<byte> json)
     {
         Utf8JsonReader reader = new(json.Span, true, default);
-        if (!reader.Read() || reader.TokenType is not JsonTokenType.StartArray)
+        if (ReadToken(ref reader) is not JsonTokenType.StartArray)
         {
             return [];
         }
 
         List<CitationEntry> entries = [with(InitialEntryCapacity)];
-        while (reader.Read() && reader.TokenType is not JsonTokenType.EndArray)
+        while (ReadToken(ref reader) is not JsonTokenType.EndArray)
         {
             if (reader.TokenType is not JsonTokenType.StartObject)
             {
@@ -85,6 +86,17 @@ internal static class CslJsonLoader
         }
 
         return entries;
+    }
+
+    /// <summary>Advances the reader over a complete JSON input.</summary>
+    /// <param name="reader">The reader to advance.</param>
+    /// <returns>The token at the new position.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static JsonTokenType ReadToken(ref Utf8JsonReader reader)
+    {
+        // The reader is constructed from a complete final block and throws for unfinished containers.
+        _ = reader.Read();
+        return reader.TokenType;
     }
 
     /// <summary>Creates the recognized CSL entry types.</summary>
@@ -117,13 +129,8 @@ internal static class CslJsonLoader
     {
         entry = null!;
         var fields = NewEntryFields();
-        while (reader.Read() && reader.TokenType is not JsonTokenType.EndObject)
+        while (ReadToken(ref reader) is not JsonTokenType.EndObject)
         {
-            if (reader.TokenType is not JsonTokenType.PropertyName)
-            {
-                continue;
-            }
-
             ReadOneProperty(ref reader, ref fields);
         }
 
@@ -207,7 +214,7 @@ internal static class CslJsonLoader
 
         if (reader.ValueTextEquals("type"u8))
         {
-            fields.Type = ParseType(ReadStringBytes(ref reader));
+            fields.Type = ReadType(ref reader);
             return;
         }
 
@@ -238,33 +245,22 @@ internal static class CslJsonLoader
     /// <returns>UTF-8 bytes; empty when the next token isn't a string.</returns>
     private static byte[] ReadStringBytes(ref Utf8JsonReader reader)
     {
-        _ = reader.Read();
-        if (reader.TokenType is not JsonTokenType.String)
+        if (ReadToken(ref reader) is not JsonTokenType.String)
         {
+            reader.Skip();
             return [];
         }
 
-        var maxLength = reader.HasValueSequence ? checked((int)reader.ValueSequence.Length) : reader.ValueSpan.Length;
+        var maxLength = reader.ValueSpan.Length;
         if (maxLength is 0)
         {
             return [];
         }
 
-        // Rent a working buffer for the unescape output; allocate the result once at exact size.
-        // Replaces the prior `new byte[maxLength]` + `dst[..written]` pair (two allocations per
-        // escaped string).
         var pooled = ArrayPool<byte>.Shared.Rent(maxLength);
         try
         {
-            var written = reader.CopyString(pooled);
-            if (written is 0)
-            {
-                return [];
-            }
-
-            var result = new byte[written];
-            pooled.AsSpan(0, written).CopyTo(result);
-            return result;
+            return pooled.AsSpan(0, reader.CopyString(pooled)).ToArray();
         }
         finally
         {
@@ -284,8 +280,9 @@ internal static class CslJsonLoader
             return [];
         }
 
-        List<PersonName> names = [with(InitialPersonCapacity)];
-        while (reader.Read() && reader.TokenType is not JsonTokenType.EndArray)
+        PersonName? first = null;
+        List<PersonName>? names = null;
+        while (ReadToken(ref reader) is not JsonTokenType.EndArray)
         {
             if (reader.TokenType is not JsonTokenType.StartObject)
             {
@@ -293,10 +290,22 @@ internal static class CslJsonLoader
                 continue;
             }
 
-            names.Add(ReadName(ref reader));
+            var name = ReadName(ref reader);
+            if (first is null)
+            {
+                first = name;
+                continue;
+            }
+
+            (names ??= [with(InitialPersonCapacity), first]).Add(name);
         }
 
-        return [.. names];
+        if (names is not null)
+        {
+            return [.. names];
+        }
+
+        return first is null ? [] : [first];
     }
 
     /// <summary>Reads one CSL name object.</summary>
@@ -309,13 +318,8 @@ internal static class CslJsonLoader
         byte[] suffix = [];
         byte[] literal = [];
 
-        while (reader.Read() && reader.TokenType is not JsonTokenType.EndObject)
+        while (ReadToken(ref reader) is not JsonTokenType.EndObject)
         {
-            if (reader.TokenType is not JsonTokenType.PropertyName)
-            {
-                continue;
-            }
-
             if (reader.ValueTextEquals("family"u8))
             {
                 family = ReadStringBytes(ref reader);
@@ -355,13 +359,8 @@ internal static class CslJsonLoader
         }
 
         var year = 0;
-        while (reader.Read() && reader.TokenType is not JsonTokenType.EndObject)
+        while (ReadToken(ref reader) is not JsonTokenType.EndObject)
         {
-            if (reader.TokenType is not JsonTokenType.PropertyName)
-            {
-                continue;
-            }
-
             if (reader.ValueTextEquals("date-parts"u8))
             {
                 year = ReadFirstDatePart(ref reader);
@@ -388,26 +387,29 @@ internal static class CslJsonLoader
             return 0;
         }
 
-        if (!reader.Read() || reader.TokenType is not JsonTokenType.StartArray)
+        var firstPart = ReadToken(ref reader);
+        if (firstPart is JsonTokenType.EndArray)
         {
-            // Outer array empty or malformed.
+            return 0;
+        }
+
+        if (firstPart is not JsonTokenType.StartArray)
+        {
+            reader.Skip();
             SkipUntilArrayEnd(ref reader);
             return 0;
         }
 
-        var year = 0;
-        if (reader.Read() && reader.TokenType is JsonTokenType.Number && reader.TryGetInt32(out var parsed))
+        var firstValue = ReadToken(ref reader);
+        if (firstValue is JsonTokenType.EndArray)
         {
-            year = parsed;
+            SkipUntilArrayEnd(ref reader);
+            return 0;
         }
 
-        // Drain the inner array.
-        while (reader.Read() && reader.TokenType is not JsonTokenType.EndArray)
-        {
-            reader.Skip();
-        }
-
-        // Drain any remaining inner-array entries in the outer array.
+        var year = firstValue is JsonTokenType.Number && reader.TryGetInt32(out var parsed) ? parsed : 0;
+        reader.Skip();
+        SkipUntilArrayEnd(ref reader);
         SkipUntilArrayEnd(ref reader);
         return year;
     }
@@ -416,19 +418,36 @@ internal static class CslJsonLoader
     /// <param name="reader">Reader.</param>
     private static void SkipUntilArrayEnd(ref Utf8JsonReader reader)
     {
-        while (reader.Read() && reader.TokenType is not JsonTokenType.EndArray)
+        while (ReadToken(ref reader) is not JsonTokenType.EndArray)
         {
             reader.Skip();
         }
     }
 
-    /// <summary>Maps the CSL <c>type</c> bytes to our <see cref="EntryType"/> enum.</summary>
-    /// <param name="type">CSL type bytes (kebab-case).</param>
+    /// <summary>Reads and maps the CSL <c>type</c> value.</summary>
+    /// <param name="reader">Reader positioned on the <c>type</c> property-name token.</param>
     /// <returns>The mapped <see cref="EntryType"/>; <see cref="EntryType.Other"/> when unknown.</returns>
-    private static EntryType ParseType(byte[] type) =>
-        EntryTypesByName.GetAlternateLookup<ReadOnlySpan<byte>>().TryGetValue(type, out var entryType)
-            ? entryType
-            : EntryType.Other;
+    private static EntryType ReadType(ref Utf8JsonReader reader)
+    {
+        if (ReadToken(ref reader) is not JsonTokenType.String)
+        {
+            reader.Skip();
+            return EntryType.Other;
+        }
+
+        var pooled = ArrayPool<byte>.Shared.Rent(reader.ValueSpan.Length);
+        try
+        {
+            var value = pooled.AsSpan(0, reader.CopyString(pooled));
+            return EntryTypesByName.GetAlternateLookup<ReadOnlySpan<byte>>().TryGetValue(value, out var entryType)
+                ? entryType
+                : EntryType.Other;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(pooled);
+        }
+    }
 
     /// <summary>Mutable per-entry field bag.</summary>
     [SuppressMessage("Design", "SST2338", Justification = "The parser collects all citation fields together; they are not exclusive alternatives.")]

@@ -68,63 +68,62 @@ public static class SfntTableReader
         }
 
         var numTables = BinaryPrimitives.ReadUInt16BigEndian(sfnt[TableCountOffset..]);
-        if (sfnt.Length < OffsetTableSize + (numTables * TableRecordSize))
+        return sfnt.Length < OffsetTableSize + (numTables * TableRecordSize)
+            ? null
+            : ReadTables(
+                FindTable(sfnt, numTables, HeadTag),
+                FindTable(sfnt, numTables, HheaTag),
+                FindTable(sfnt, numTables, Os2Tag));
+    }
+
+    /// <summary>Reads vertical font metrics from the individual table contents.</summary>
+    /// <param name="head">Font header table.</param>
+    /// <param name="hhea">Horizontal header table.</param>
+    /// <param name="os2">Optional OS/2 table.</param>
+    /// <returns>The metrics or null if a required table is missing or invalid.</returns>
+    internal static FontMetrics? ReadTables(ReadOnlySpan<byte> head, ReadOnlySpan<byte> hhea, ReadOnlySpan<byte> os2)
+    {
+        if (head.Length < HeadUnitsPerEmOffset + Uint16Size || hhea.Length < HheaLineGapOffset + Uint16Size)
         {
             return null;
         }
 
-        if (!TryFindTable(sfnt, numTables, HeadTag, out var headStart, out var headLen)
-            || headLen < HeadUnitsPerEmOffset + Uint16Size)
-        {
-            return null;
-        }
-
-        if (!TryFindTable(sfnt, numTables, HheaTag, out var hheaStart, out var hheaLen)
-            || hheaLen < HheaLineGapOffset + Uint16Size)
-        {
-            return null;
-        }
-
-        var unitsPerEm = BinaryPrimitives.ReadUInt16BigEndian(sfnt.Slice(headStart + HeadUnitsPerEmOffset));
+        var unitsPerEm = BinaryPrimitives.ReadUInt16BigEndian(head[HeadUnitsPerEmOffset..]);
         if (unitsPerEm == 0)
         {
             return null;
         }
 
-        var ascender = BinaryPrimitives.ReadInt16BigEndian(sfnt.Slice(hheaStart + HheaAscenderOffset));
-        var descender = BinaryPrimitives.ReadInt16BigEndian(sfnt.Slice(hheaStart + HheaDescenderOffset));
-        var lineGap = BinaryPrimitives.ReadInt16BigEndian(sfnt.Slice(hheaStart + HheaLineGapOffset));
-        var (xHeight, capHeight) = ReadOs2Heights(sfnt, numTables);
+        var ascender = BinaryPrimitives.ReadInt16BigEndian(hhea[HheaAscenderOffset..]);
+        var descender = BinaryPrimitives.ReadInt16BigEndian(hhea[HheaDescenderOffset..]);
+        var lineGap = BinaryPrimitives.ReadInt16BigEndian(hhea[HheaLineGapOffset..]);
+        var (xHeight, capHeight) = ReadOs2Heights(os2);
         return new(unitsPerEm, ascender, descender, lineGap, xHeight, capHeight);
     }
 
     /// <summary>Reads <c>sxHeight</c> / <c>sCapHeight</c> from an <c>OS/2</c> v2+ table; returns zeroes when the table is absent or too old.</summary>
-    /// <param name="sfnt">Raw sfnt bytes.</param>
-    /// <param name="numTables">Number of table records.</param>
+    /// <param name="os2">The OS/2 table.</param>
     /// <returns>The x-height and cap-height, or <c>(0, 0)</c>.</returns>
-    private static (int XHeight, int CapHeight) ReadOs2Heights(ReadOnlySpan<byte> sfnt, int numTables)
+    private static (int XHeight, int CapHeight) ReadOs2Heights(ReadOnlySpan<byte> os2)
     {
-        if (!TryFindTable(sfnt, numTables, Os2Tag, out var os2Start, out var os2Len)
-            || os2Len < Os2CapHeightOffset + Uint16Size)
+        if (os2.Length < Os2CapHeightOffset + Uint16Size)
         {
             return (0, 0);
         }
 
-        return BinaryPrimitives.ReadUInt16BigEndian(sfnt.Slice(os2Start)) < Os2MetricsMinVersion
+        return BinaryPrimitives.ReadUInt16BigEndian(os2) < Os2MetricsMinVersion
             ? (0, 0)
             : (
-            BinaryPrimitives.ReadInt16BigEndian(sfnt.Slice(os2Start + Os2XHeightOffset)),
-            BinaryPrimitives.ReadInt16BigEndian(sfnt.Slice(os2Start + Os2CapHeightOffset)));
+                BinaryPrimitives.ReadInt16BigEndian(os2[Os2XHeightOffset..]),
+                BinaryPrimitives.ReadInt16BigEndian(os2[Os2CapHeightOffset..]));
     }
 
     /// <summary>Walks the table directory looking for <paramref name="tag"/>.</summary>
     /// <param name="sfnt">Raw sfnt bytes.</param>
     /// <param name="numTables">Number of table records.</param>
     /// <param name="tag">Big-endian table tag to find.</param>
-    /// <param name="start">On success, the table's byte offset within <paramref name="sfnt"/>.</param>
-    /// <param name="length">On success, the table's byte length.</param>
-    /// <returns><see langword="true"/> when the table is present and its slice is within bounds.</returns>
-    private static bool TryFindTable(ReadOnlySpan<byte> sfnt, int numTables, uint tag, out int start, out int length)
+    /// <returns>The table bytes or an empty span if missing or out of bounds.</returns>
+    private static ReadOnlySpan<byte> FindTable(ReadOnlySpan<byte> sfnt, int numTables, uint tag)
     {
         for (var i = 0; i < numTables; i++)
         {
@@ -141,13 +140,9 @@ public static class SfntTableReader
                 break;
             }
 
-            start = (int)offset;
-            length = (int)len;
-            return true;
+            return sfnt.Slice((int)offset, (int)len);
         }
 
-        start = 0;
-        length = 0;
-        return false;
+        return [];
     }
 }

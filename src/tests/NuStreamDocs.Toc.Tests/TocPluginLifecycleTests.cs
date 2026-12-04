@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Text;
+using NuStreamDocs.Plugins;
 
 namespace NuStreamDocs.Toc.Tests;
 
@@ -17,5 +18,8 @@ public class TocPluginLifecycleTests
         TocPlugin plugin = new();
         await Assert.That(plugin.Name.SequenceEqual("toc"u8)).IsTrue();
         await Assert.That(Encoding.UTF8.GetString(TocPlugin.TocMarker)).IsEqualTo("<!--@@toc@@-->");
+
+        const int afterTheme = 1;
+        await Assert.That(plugin.PostRenderPriority).IsEqualTo(new(PluginBand.Latest, afterTheme));
     }
 }

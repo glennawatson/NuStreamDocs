@@ -7,4 +7,10 @@
     <RootNamespace>NuStreamDocs.Search.Lunr.Refresh</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="../../NuStreamDocs.Common/NuStreamDocs.Common.csproj" />
+    <InternalsVisibleTo Include="NuStreamDocs.Search.Lunr.Tests" />
+    <InternalsVisibleTo Include="NuStreamDocs.Benchmarks" />
+  </ItemGroup>
+
 </Project>

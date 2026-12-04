@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Text;
+using NuStreamDocs.Plugins;
 
 namespace NuStreamDocs.Lightbox.Tests;
 
@@ -36,6 +37,25 @@ public class LightboxPluginTests
         plugin.WriteHeadExtra(sink);
         await Assert.That(sink.WrittenCount).IsGreaterThan(0);
     }
+
+    /// <summary>Image wrapping runs during the late post-render phase.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task PostRenderPriority_IsLate() =>
+        await Assert.That(new LightboxPlugin().PostRenderPriority).IsEqualTo(new(PluginBand.Late));
+
+    /// <summary>The plugin only scans pages for images when wrapping is enabled.</summary>
+    /// <param name="wrapImages">Whether the option is enabled.</param>
+    /// <param name="html">HTML to probe.</param>
+    /// <param name="expected">Whether this page is a rewrite candidate.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(true, "<img src=\"a.png\">", true)]
+    [Arguments(true, "<p>Nothing to wrap.</p>", false)]
+    [Arguments(false, "<img src=\"a.png\">", false)]
+    public async Task NeedsRewrite_RequiresWrappingEnabledAndAnImage(bool wrapImages, string html, bool expected) =>
+        await Assert.That(new LightboxPlugin(LightboxOptions.Default with { WrapImages = wrapImages }).NeedsRewrite(Encoding.UTF8.GetBytes(html)))
+            .IsEqualTo(expected);
 
     /// <summary>Empty stylesheet URL skips the stylesheet link.</summary>
     /// <returns>Async test.</returns>

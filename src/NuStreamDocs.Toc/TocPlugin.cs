@@ -83,37 +83,43 @@ public sealed class TocPlugin : IPagePostRenderPlugin
         TocLoggingHelper.LogTocStart(_logger, context.RelativePath.Value);
         var started = Stopwatch.GetTimestamp();
 
-        var headings = HeadingScanner.Scan(snapshot);
-        if (headings.Length is 0)
+        Heading[] headingBuffer = [];
+        try
         {
-            // No headings — pass through verbatim.
-            Utf8StringWriter.Write(output, snapshot);
-            var duration = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            TocLoggingHelper.LogTocComplete(_logger, context.RelativePath.Value, 0, 0, duration);
-            return;
+            var headings = HeadingScanner.ScanRented(snapshot, ref headingBuffer);
+            if (headings.IsEmpty)
+            {
+                Utf8StringWriter.Write(output, snapshot);
+                var duration = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                TocLoggingHelper.LogTocComplete(_logger, context.RelativePath.Value, 0, 0, duration);
+                return;
+            }
+
+            var collisions = HeadingSlugifier.AssignSlugsInPlace(snapshot, headings);
+            if (_options.MarkerSubstitute)
+            {
+                using var rental = PageBuilderPool.Rent(snapshot.Length);
+                var scratch = rental.Writer;
+                HeadingRewriter.RewriteHeadings(snapshot, headings, _permalinkSymbolBytes, scratch);
+                SubstituteMarker(scratch.WrittenSpan, snapshot, headings, output);
+            }
+            else
+            {
+                HeadingRewriter.RewriteHeadings(snapshot, headings, _permalinkSymbolBytes, output);
+            }
+
+            var elapsed = Stopwatch.GetElapsedTime(started);
+            TocLoggingHelper.LogTocComplete(
+                _logger,
+                context.RelativePath.Value,
+                headings.Length,
+                collisions,
+                (long)elapsed.TotalMilliseconds);
         }
-
-        var (slugged, collisions) = HeadingSlugifier.AssignSlugs(snapshot, headings);
-
-        if (_options.MarkerSubstitute)
+        finally
         {
-            using var rental = PageBuilderPool.Rent(snapshot.Length);
-            var scratch = rental.Writer;
-            HeadingRewriter.Rewrite(snapshot, slugged, _permalinkSymbolBytes, scratch);
-            SubstituteMarker(scratch.WrittenSpan, snapshot, slugged, output);
+            HeadingScanner.ReturnRental(headingBuffer);
         }
-        else
-        {
-            HeadingRewriter.Rewrite(snapshot, slugged, _permalinkSymbolBytes, output);
-        }
-
-        var elapsed = Stopwatch.GetElapsedTime(started);
-        TocLoggingHelper.LogTocComplete(
-            _logger,
-            context.RelativePath.Value,
-            slugged.Length,
-            collisions,
-            (long)elapsed.TotalMilliseconds);
     }
 
     /// <summary>Locates the TOC marker in the heading-rewritten body and either splices the fragment in or copies the body verbatim.</summary>
@@ -124,7 +130,7 @@ public sealed class TocPlugin : IPagePostRenderPlugin
     private void SubstituteMarker(
         ReadOnlySpan<byte> rewritten,
         ReadOnlySpan<byte> sourceSnapshot,
-        Heading[] headings,
+        ReadOnlySpan<Heading> headings,
         IBufferWriter<byte> output)
     {
         var markerIndex = rewritten.IndexOf(TocMarker.AsSpan());
@@ -137,8 +143,6 @@ public sealed class TocPlugin : IPagePostRenderPlugin
         var prefix = rewritten[..markerIndex];
         var suffix = rewritten[(markerIndex + TocMarker.Length)..];
 
-        Utf8StringWriter.Write(output, prefix);
-        TocFragmentRenderer.Render(sourceSnapshot, headings, in _options, output);
-        Utf8StringWriter.Write(output, suffix);
+        TocFragmentRenderer.RenderBetween(sourceSnapshot, headings, in _options, prefix, suffix, output);
     }
 }

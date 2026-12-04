@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Common;
@@ -103,9 +104,9 @@ public sealed class GitHubContentLoader : IContentLoader
     public async ValueTask<SyntheticPage[]> LoadAsync(ContentLoaderContext context, CancellationToken cancellationToken)
     {
         var headers = GitHubUrls.Headers(_token);
-        var treeJson = await GetAsync(_httpClientFactory is null ? SharedClient : _httpClientFactory(), headers, cancellationToken).ConfigureAwait(false);
+        var treeJson = await GetAsync(GetHttpClient(), headers, cancellationToken).ConfigureAwait(false);
         var entries = GitHubTreeReader.Read(treeJson, in _repo, PrefixBytes(_sourcePath), PrefixBytes(_routePrefix));
-        if (entries is [])
+        if (entries.Length is 0)
         {
             return [];
         }
@@ -113,6 +114,11 @@ public sealed class GitHubContentLoader : IContentLoader
         var raw = new RawDocumentContentLoader(entries, headers, _httpClientFactory, _logger);
         return await raw.LoadAsync(context, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>Gets the requester supplied by the caller or the shared unauthenticated transport.</summary>
+    /// <returns>The client used for the git-tree request.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal HttpClient GetHttpClient() => _httpClientFactory is null ? SharedClient : _httpClientFactory();
 
     /// <summary>Returns the UTF-8 bytes of a path segment, or an empty span when it is empty.</summary>
     /// <param name="segment">The segment.</param>

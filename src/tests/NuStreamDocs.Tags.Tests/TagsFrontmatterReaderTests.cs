@@ -54,12 +54,36 @@ public class TagsFrontmatterReaderTests
     [Test]
     public async Task EmptyInputReturnsEmpty() => await Assert.That(Read(string.Empty).Length).IsEqualTo(0);
 
+    /// <summary>Skips empty entries and nested keys without consuming the next top-level field.</summary>
+    /// <param name="markdown">Source Markdown with YAML frontmatter.</param>
+    /// <param name="expected">Tags separated by pipes.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("---\nsection:\n  tags: [nested]\ntags: []\n---\n", "")]
+    [Arguments("---\ntags: [first, , '', last]\n---\n", "first|last")]
+    [Arguments("---\ntags:\n  - first\n  - ''\n  - last\nother: true\n---\n", "first|last")]
+    [Arguments("---\ntags:\n  - first\n\n  - ignored\n---\n", "first")]
+    public async Task Read_EmptyAndNestedTags_UsesOnlyNonemptyTopLevelTags(string markdown, string expected) =>
+        await Assert.That(Join(Read(markdown))).IsEqualTo(expected);
+
+    /// <summary>Escaped quotes inside tags do not turn commas into separators, and trailing whitespace is allowed.</summary>
+    /// <param name="list">Inline YAML value.</param>
+    /// <param name="expected">Pipe-delimited tag text.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("['a'', b', last]", "a'', b|last")]
+    [Arguments("[\"a\\\", b\", last]", "a\\\", b|last")]
+    [Arguments("[first, ]", "first")]
+    [Arguments("['unclosed, last]", "'unclosed|last")]
+    public async Task Read_QuotedInlineSeparators_PreservesTagBoundaries(string list, string expected) =>
+        await Assert.That(Join(Read($"---\ntags: {list}\n---\n"))).IsEqualTo(expected);
+
     /// <summary>Drives bytes through <c>TagsFrontmatterReader.Read</c>.</summary>
     /// <param name="markdown">Source text.</param>
     /// <returns>Parsed UTF-8 tag arrays.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static byte[][] Read(string markdown) =>
-        TagsFrontmatterReader.Read(Encoding.UTF8.GetBytes(markdown));
+        TagsFrontmatterReader.Read(Encoding.UTF8.GetBytes(markdown), out _);
 
     /// <summary>Joins <paramref name="tags"/> with <c>|</c> for a flat assertion target — decodes each UTF-8 tag for human-readable failure messages.</summary>
     /// <param name="tags">Source UTF-8 tag arrays.</param>

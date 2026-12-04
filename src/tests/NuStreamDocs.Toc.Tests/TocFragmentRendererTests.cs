@@ -112,6 +112,47 @@ public class TocFragmentRendererTests
         await Assert.That(output).Contains("href=\"#s2\"");
     }
 
+    /// <summary>Renders all six HTML levels, then resumes siblings at the root.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task AllHtmlLevelsFitAndUnwind()
+    {
+        const int levelCount = 6;
+        var html = "<h1 id=\"a\">A</h1><h2 id=\"b\">B</h2><h3 id=\"c\">C</h3><h4 id=\"d\">D</h4><h5 id=\"e\">E</h5><h6 id=\"f\">F</h6><h1 id=\"g\">G</h1>"u8;
+        var slugged = AssignExistingIds(html, HeadingScanner.Scan(html));
+        ArrayBufferWriter<byte> sink = new();
+        TocFragmentRenderer.Render(html, slugged, new(1, levelCount, "#", false), sink);
+        var output = Encoding.UTF8.GetString(sink.WrittenSpan);
+
+        await Assert.That(CountSubstring(output, ListOpen)).IsEqualTo(levelCount);
+        await Assert.That(CountSubstring(output, ListClose)).IsEqualTo(levelCount);
+        await Assert.That(output).Contains("href=\"#f\">F</a></li></ul></li></ul></li></ul></li></ul></li></ul></li><li");
+        await Assert.That(output).Contains("href=\"#g\">G</a></li></ul></nav>");
+    }
+
+    /// <summary>Strips inline tags and escapes text runs, even when a tag is incomplete.</summary>
+    /// <param name="title">Inner contents of the heading.</param>
+    /// <param name="expected">Expected escaped link text.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("<em>Quoted</em> &\" >", "Quoted &amp;&quot; &gt;")]
+    [Arguments("Keep<incomplete", "Keep")]
+    [Arguments("<em></em>", "")]
+    [Arguments("", "")]
+    public async Task TitleTextEscapesWithoutLeakingTags(string title, string expected)
+    {
+        const int includedLevel = 2;
+        var html = Encoding.UTF8.GetBytes($"<h1 id=\"first\">Skip</h1><h2 id=\"included\">{title}</h2><h3 id=\"last\">Skip</h3>");
+        var slugged = AssignExistingIds(html, HeadingScanner.Scan(html));
+        ArrayBufferWriter<byte> sink = new();
+        TocFragmentRenderer.Render(html, slugged, new(includedLevel, includedLevel, "#", false), sink);
+        var output = Encoding.UTF8.GetString(sink.WrittenSpan);
+
+        await Assert.That(output).Contains($"href=\"#included\">{expected}</a>");
+        await Assert.That(output).DoesNotContain("href=\"#first\"");
+        await Assert.That(output).DoesNotContain("href=\"#last\"");
+    }
+
     /// <summary>Uses each heading's explicit id as its slug.</summary>
     /// <param name="html">HTML containing the heading ids.</param>
     /// <param name="headings">Headings to prepare for rendering.</param>

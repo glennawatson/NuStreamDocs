@@ -62,6 +62,7 @@ public static class MarkdownLexer
     /// <returns>Lexer.</returns>
     private static Lexer Build()
     {
+        LexerRuleMatcher matchFence = MatchFenceLine;
         LexerRule[] rules =
         [
             new(TokenMatchers.MatchAsciiWhitespace, TokenClass.Whitespace, LexerRule.NoStateChange) { FirstBytes = WhitespaceFirst, },
@@ -70,8 +71,8 @@ public static class MarkdownLexer
             new(MatchAtxHeading, TokenClass.KeywordDeclaration, LexerRule.NoStateChange) { FirstBytes = HashFirst, RequiresLineStart = true, },
 
             // Fence opener / closer — line-anchored ``` or ~~~.
-            new(MatchFenceLine, TokenClass.CommentPreproc, LexerRule.NoStateChange) { FirstBytes = BacktickFirst, RequiresLineStart = true, },
-            new(MatchFenceLine, TokenClass.CommentPreproc, LexerRule.NoStateChange) { FirstBytes = TildeFirst, RequiresLineStart = true, },
+            new(matchFence, TokenClass.CommentPreproc, LexerRule.NoStateChange) { FirstBytes = BacktickFirst, RequiresLineStart = true, },
+            new(matchFence, TokenClass.CommentPreproc, LexerRule.NoStateChange) { FirstBytes = TildeFirst, RequiresLineStart = true, },
 
             // Blockquote prefix (>).
             new(MatchBlockquotePrefix, TokenClass.Keyword, LexerRule.NoStateChange) { FirstBytes = AngleFirst, RequiresLineStart = true, },

@@ -5,7 +5,10 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Text;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Icons.MaterialDesign.Regen;
 
@@ -37,7 +40,7 @@ public static class Program
     /// <summary>Subdirectory in the cloned repo that holds one SVG per icon.</summary>
     private const string SvgSubdirectory = "svg";
 
-    /// <summary>Lowest printable ASCII byte — bytes below this get hex-escaped in <see cref="Utf8Literal(ReadOnlySpan{byte})"/>.</summary>
+    /// <summary>Lowest ASCII byte written without hex escaping.</summary>
     private const byte FirstPrintableAsciiByte = 0x20;
 
     /// <summary>Highest printable ASCII byte — bytes at or above this (i.e. DEL + non-ASCII) get hex-escaped.</summary>
@@ -52,8 +55,8 @@ public static class Program
     /// <summary>Initial space for a bucket of names with the same UTF-8 length.</summary>
     private const int InitialBucketCapacity = 16;
 
-    /// <summary>Space for literal delimiters and common byte escapes.</summary>
-    private const int LiteralCapacityPadding = 8;
+    /// <summary>Initial capacity for a generated icon case.</summary>
+    private const int InitialGeneratedLineCapacity = 128;
 
     /// <summary>Source form of one length dispatch case.</summary>
     private static readonly CompositeFormat LengthCaseFormat = CompositeFormat.Parse("            case {0}: return TryGetLen{0}(name, out svg);");
@@ -61,48 +64,122 @@ public static class Program
     /// <summary>Entry point.</summary>
     /// <param name="args">CLI args — optional <c>--output &lt;path&gt;</c> to override the generated-file location.</param>
     /// <returns>Process exit code.</returns>
-    public static async Task<int> Main(string[] args)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Task<int> Main(string[] args) =>
+        RunAsync(args, ResolveRepoRoot(), Console.Out, Console.Error, RunCloneProcessAsync, CancellationToken.None);
+
+    /// <summary>Regenerates the catalog using the requested clone runner and diagnostic sinks.</summary>
+    /// <param name="args">Command-line arguments.</param>
+    /// <param name="repoRoot">Root that contains the generated output.</param>
+    /// <param name="stdout">Progress output.</param>
+    /// <param name="stderr">Warnings and errors.</param>
+    /// <param name="runClone">Runner for the upstream checkout command.</param>
+    /// <param name="cancellationToken">Cancellation for cloning and file I/O.</param>
+    /// <returns>The command exit code.</returns>
+    internal static async Task<int> RunAsync(
+        string[] args,
+        DirectoryPath repoRoot,
+        TextWriter stdout,
+        TextWriter stderr,
+        Func<ProcessStartInfo, CancellationToken, Task> runClone,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(args);
-        var outputPath = ResolveOutputPath(args);
-        var stdout = Console.Out;
-        await stdout.WriteLineAsync($"Writing MDI catalogue to: {outputPath}").ConfigureAwait(false);
+        var outputPath = ResolveOutputPath(args, repoRoot);
+        cancellationToken.ThrowIfCancellationRequested();
+        await stdout.WriteLineAsync($"Writing MDI catalogue to: {outputPath}".AsMemory(), cancellationToken).ConfigureAwait(false);
 
-        var workdir = Directory.CreateTempSubdirectory("smkd-mdi-regen-");
+        DirectoryPath workdir = Directory.CreateTempSubdirectory("smkd-mdi-regen-").FullName;
+        var result = 0;
+        ExceptionDispatchInfo? failure = null;
         try
         {
-            await stdout.WriteLineAsync($"Cloning {MdiRepoUrl} → {workdir.FullName}").ConfigureAwait(false);
-            await CloneShallowAsync(MdiRepoUrl, workdir.FullName).ConfigureAwait(false);
-
-            var svgRoot = Path.Combine(workdir.FullName, SvgSubdirectory);
-            if (!Directory.Exists(svgRoot))
-            {
-                await Console.Error.WriteLineAsync($"  error: clone did not produce '{SvgSubdirectory}/' under {workdir.FullName}").ConfigureAwait(false);
-                return 1;
-            }
-
-            await stdout.WriteLineAsync($"Reading SVGs from {svgRoot}").ConfigureAwait(false);
-            var entries = await CollectEntriesAsync(svgRoot).ConfigureAwait(false);
-            await stdout.WriteLineAsync($"Generating catalogue with {entries.Count} entries").ConfigureAwait(false);
-            await WriteGeneratedFileAsync(outputPath, entries).ConfigureAwait(false);
-            await stdout.WriteLineAsync("Done.").ConfigureAwait(false);
-            return 0;
+            result = await RunWithCheckoutAsync(workdir, outputPath, stdout, stderr, runClone, cancellationToken).ConfigureAwait(false);
         }
-        finally
+        catch (Exception exception)
         {
-            try
-            {
-                workdir.Delete(recursive: true);
-            }
-            catch (IOException ex)
-            {
-                await Console.Error.WriteLineAsync($"  warn: temp dir not fully deleted: {ex.Message}").ConfigureAwait(false);
-            }
+            failure = ExceptionDispatchInfo.Capture(exception);
         }
+
+        await DeleteWorkspaceAsync(workdir, stderr).ConfigureAwait(false);
+        failure?.Throw();
+        return result;
+    }
+
+    /// <summary>Runs the clone command and reports failed exit status with its standard error.</summary>
+    /// <param name="info">Process settings with both output streams redirected.</param>
+    /// <param name="cancellationToken">Cancellation checked before starting and after draining the child process.</param>
+    /// <returns>A task that completes once the process exits successfully.</returns>
+    internal static async Task RunCloneProcessAsync(ProcessStartInfo info, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using Process process = new() { StartInfo = info };
+        _ = process.Start();
+
+        // Let an active clone finish using the checkout directory before cleanup can remove it.
+        var stdoutTask = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, CancellationToken.None);
+        var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
+#if NET11_0_OR_GREATER
+        var status = await process.WaitForExitStatusAsync(CancellationToken.None).ConfigureAwait(false);
+#else
+        await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+#endif
+        await stdoutTask.ConfigureAwait(false);
+        var stderr = await stderrTask.ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+#if NET11_0_OR_GREATER
+        CheckCloneExit(status.ExitCode, status.Signal, stderr);
+#else
+        CheckCloneExit(process.ExitCode, null, stderr);
+#endif
+    }
+
+    /// <summary>Rejects a clone process that failed or was terminated by a signal.</summary>
+    /// <param name="exitCode">Child exit code.</param>
+    /// <param name="signal">Terminating signal, when the runtime reports one.</param>
+    /// <param name="error">Captured standard error.</param>
+    /// <exception cref="InvalidOperationException">The process was terminated or failed.</exception>
+    internal static void CheckCloneExit(int exitCode, PosixSignal? signal, ApiCompatString error)
+    {
+        if (signal is { } termination)
+        {
+            throw new InvalidOperationException($"git clone terminated by signal {termination}: {error}");
+        }
+
+        if (exitCode is not 0)
+        {
+            throw new InvalidOperationException($"git clone exited {exitCode}: {error}");
+        }
+    }
+
+    /// <summary>Escapes one char for inclusion inside a single-quoted C# char literal.</summary>
+    /// <param name="value">Char to render.</param>
+    /// <returns>Escaped source form without the surrounding quotes.</returns>
+    internal static ApiCompatString EscapeCharLiteral(char value) =>
+        value switch
+        {
+            '\'' => "\\'",
+            '\\' => "\\\\",
+            _ => value.ToString(CultureInfo.InvariantCulture),
+        };
+
+    /// <summary>Appends a quoted C# UTF-8 literal.</summary>
+    /// <param name="builder">Source line to append to.</param>
+    /// <param name="bytes">UTF-8 bytes.</param>
+    internal static void AppendUtf8Literal(StringBuilder builder, ReadOnlySpan<byte> bytes)
+    {
+        _ = builder.Append('"');
+        for (var i = 0; i < bytes.Length; i++)
+        {
+            AppendByte(builder, bytes[i]);
+        }
+
+        _ = builder.Append("\"u8");
     }
 
     /// <summary>Resolves the output path from CLI args, defaulting to <c>MdiIconData.g.cs</c> under the assembly.</summary>
     /// <param name="args">CLI args.</param>
+    /// <param name="repoRoot">Root that contains the generated output.</param>
     /// <returns>Absolute path constrained to live under the repository root.</returns>
     /// <remarks>
     /// Validates that any caller-supplied <c>--output</c> resolves to a
@@ -111,9 +188,8 @@ public static class Program
     /// so an unconstrained CLI value would be a path-traversal vector
     /// (CWE-23).
     /// </remarks>
-    private static string ResolveOutputPath(string[] args)
+    private static FilePath ResolveOutputPath(string[] args, in DirectoryPath repoRoot)
     {
-        var repoRoot = ResolveRepoRoot();
         for (var i = 0; i < args.Length - 1; i++)
         {
             if (args[i] is "--output" or "-o")
@@ -128,18 +204,18 @@ public static class Program
     /// <summary>Resolves the repository root the regen tool is running inside.</summary>
     /// <returns>Absolute, trailing-slash-free repo root.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static string ResolveRepoRoot() =>
-        Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", ".."));
+    private static DirectoryPath ResolveRepoRoot() =>
+        new(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..")));
 
     /// <summary>Validates that <paramref name="resolved"/> lives under <paramref name="repoRoot"/> and ends in <see cref="RequiredOutputExtension"/>.</summary>
     /// <param name="resolved">Absolute path produced by <see cref="Path.GetFullPath(string)"/>.</param>
     /// <param name="repoRoot">Absolute repo root.</param>
     /// <returns>The validated path.</returns>
     /// <exception cref="ArgumentException">Thrown when validation fails.</exception>
-    private static string ValidateOutputPath(string resolved, string repoRoot)
+    private static FilePath ValidateOutputPath(in FilePath resolved, in DirectoryPath repoRoot)
     {
-        var normalizedRoot = repoRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        if (!resolved.StartsWith(normalizedRoot, StringComparison.Ordinal))
+        var normalizedRoot = repoRoot.Value.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!resolved.AsSpan().StartsWith(normalizedRoot, StringComparison.Ordinal))
         {
             throw new ArgumentException($"--output '{resolved}' resolves outside the repository root '{repoRoot}'.", nameof(resolved));
         }
@@ -152,72 +228,94 @@ public static class Program
         return resolved;
     }
 
-    /// <summary>Runs <c>git clone --depth 1 --single-branch -- &lt;repo&gt; &lt;dir&gt;</c> against the system <c>git</c>.</summary>
-    /// <param name="repoUrl">Upstream URL.</param>
+    /// <summary>Creates the process settings for a shallow upstream clone.</summary>
     /// <param name="targetDirectory">Empty directory to clone into.</param>
-    /// <returns>Task tracking the clone; throws when <c>git</c> exits non-zero.</returns>
-    /// <exception cref="InvalidOperationException">Git could not start or the clone did not complete successfully.</exception>
-    private static async Task CloneShallowAsync(string repoUrl, string targetDirectory)
-    {
-        var info = new ProcessStartInfo("git")
+    /// <returns>The clone command with both output streams redirected.</returns>
+    private static ProcessStartInfo CreateCloneStartInfo(DirectoryPath targetDirectory) =>
+        new("git")
         {
-            ArgumentList = { "clone", "--depth", "1", "--single-branch", "--", repoUrl, targetDirectory },
+            ArgumentList = { "clone", "--depth", "1", "--single-branch", "--", MdiRepoUrl, targetDirectory },
             RedirectStandardError = true,
             RedirectStandardOutput = true,
             UseShellExecute = false,
         };
 
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("Failed to spawn git.");
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-#if NET11_0_OR_GREATER
-        var status = await process.WaitForExitStatusAsync().ConfigureAwait(false);
-#else
-        await process.WaitForExitAsync().ConfigureAwait(false);
-#endif
-        _ = await stdoutTask.ConfigureAwait(false);
-        var stderr = await stderrTask.ConfigureAwait(false);
-#if NET11_0_OR_GREATER
-        if (status is { ExitCode: 0, Signal: null, Canceled: false })
+    /// <summary>Clones the source and writes the catalog if the checkout contains SVGs.</summary>
+    /// <param name="workdir">Temporary checkout directory.</param>
+    /// <param name="outputPath">Destination for the generated source file.</param>
+    /// <param name="stdout">Progress output.</param>
+    /// <param name="stderr">Warnings and errors.</param>
+    /// <param name="runClone">Runner for the upstream checkout command.</param>
+    /// <param name="cancellationToken">Cancellation for cloning and file I/O.</param>
+    /// <returns>The command exit code.</returns>
+    private static async Task<int> RunWithCheckoutAsync(
+        DirectoryPath workdir,
+        FilePath outputPath,
+        TextWriter stdout,
+        TextWriter stderr,
+        Func<ProcessStartInfo, CancellationToken, Task> runClone,
+        CancellationToken cancellationToken)
+    {
+        await stdout.WriteLineAsync($"Cloning {MdiRepoUrl} → {workdir}".AsMemory(), cancellationToken).ConfigureAwait(false);
+        await runClone(CreateCloneStartInfo(workdir), cancellationToken).ConfigureAwait(false);
+
+        var svgRoot = workdir / SvgSubdirectory;
+        if (!Directory.Exists(svgRoot))
         {
-            return;
+            await stderr.WriteLineAsync(
+                $"  error: clone did not produce '{SvgSubdirectory}/' under {workdir}".AsMemory(),
+                cancellationToken).ConfigureAwait(false);
+            return 1;
         }
 
-        if (status.Signal is { } signal)
-        {
-            throw new InvalidOperationException($"git clone terminated by signal {signal}: {stderr}");
-        }
+        await stdout.WriteLineAsync($"Reading SVGs from {svgRoot}".AsMemory(), cancellationToken).ConfigureAwait(false);
+        var entries = await CollectEntriesAsync(svgRoot, stderr, cancellationToken).ConfigureAwait(false);
+        await stdout.WriteLineAsync($"Generating catalogue with {entries.Count} entries".AsMemory(), cancellationToken).ConfigureAwait(false);
+        await WriteGeneratedFileAsync(outputPath, entries, cancellationToken).ConfigureAwait(false);
+        await stdout.WriteLineAsync("Done.".AsMemory(), cancellationToken).ConfigureAwait(false);
+        return 0;
+    }
 
-        throw new InvalidOperationException($"git clone exited {status.ExitCode}: {stderr}");
-#else
-        if (process.ExitCode is 0)
+    /// <summary>Removes the checkout and reports I/O cleanup failures.</summary>
+    /// <param name="workdir">Temporary checkout directory.</param>
+    /// <param name="stderr">Warnings sink.</param>
+    /// <returns>A task tracking the cleanup warning, if any.</returns>
+    private static async Task DeleteWorkspaceAsync(DirectoryPath workdir, TextWriter stderr)
+    {
+        try
         {
-            return;
+            Directory.Delete(workdir, recursive: true);
         }
-
-        throw new InvalidOperationException($"git clone exited {process.ExitCode}: {stderr}");
-#endif
+        catch (IOException ex)
+        {
+            await stderr.WriteLineAsync($"  warn: temp dir not fully deleted: {ex.Message}".AsMemory(), CancellationToken.None).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Reads every <c>.svg</c> under <paramref name="svgRoot"/>, strips the SVG wrapper, and returns <c>(name, path-bytes)</c> pairs sorted by name.</summary>
     /// <param name="svgRoot">Path to the cloned <c>svg/</c> directory.</param>
+    /// <param name="stderr">Receives diagnostics for unsupported SVG files.</param>
+    /// <param name="cancellationToken">Cancellation for reading input files.</param>
     /// <returns>Per-icon path-data entries in <see cref="StringComparer.Ordinal"/> order so generated output is byte-stable.</returns>
-    private static async Task<List<(string Name, byte[] Svg)>> CollectEntriesAsync(string svgRoot)
+    private static async Task<List<(ApiCompatString Name, byte[] Svg)>> CollectEntriesAsync(
+        DirectoryPath svgRoot,
+        TextWriter stderr,
+        CancellationToken cancellationToken)
     {
         var paths = Directory.GetFiles(svgRoot, "*.svg", SearchOption.TopDirectoryOnly);
         Array.Sort(paths, StringComparer.Ordinal);
-        var entries = new List<(string Name, byte[] Svg)>(paths.Length);
+        var entries = new List<(ApiCompatString Name, byte[] Svg)>(paths.Length);
         var skipped = 0;
         for (var i = 0; i < paths.Length; i++)
         {
             var path = paths[i];
-            var name = Path.GetFileNameWithoutExtension(path);
-            var svg = await File.ReadAllBytesAsync(path).ConfigureAwait(false);
+            ApiCompatString name = Path.GetFileNameWithoutExtension(path);
+            var svg = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
             var pathData = ExtractPathData(svg);
             if (pathData is null)
             {
                 skipped++;
-                await Console.Error.WriteLineAsync($"  warn: skipped {name} — could not extract <path d=\"…\"/>").ConfigureAwait(false);
+                await stderr.WriteLineAsync($"  warn: skipped {name} — could not extract <path d=\"…\"/>".AsMemory(), cancellationToken).ConfigureAwait(false);
                 continue;
             }
 
@@ -226,7 +324,7 @@ public static class Program
 
         if (skipped > 0)
         {
-            await Console.Error.WriteLineAsync($"  warn: {skipped} icon(s) skipped due to non-standard SVG shape").ConfigureAwait(false);
+            await stderr.WriteLineAsync($"  warn: {skipped} icon(s) skipped due to non-standard SVG shape".AsMemory(), cancellationToken).ConfigureAwait(false);
         }
 
         return entries;
@@ -252,19 +350,21 @@ public static class Program
     /// <summary>Writes the generated catalogue file (<c>MdiIconData.g.cs</c>) for <paramref name="entries"/>.</summary>
     /// <param name="outputPath">Absolute output path.</param>
     /// <param name="entries">Per-icon entries in ordinal-name order.</param>
+    /// <param name="cancellationToken">Cancellation for writing the generated file.</param>
     /// <returns>Task tracking the write.</returns>
-    private static async Task WriteGeneratedFileAsync(string outputPath, List<(string Name, byte[] Svg)> entries)
+    private static async Task WriteGeneratedFileAsync(FilePath outputPath, List<(ApiCompatString Name, byte[] Svg)> entries, CancellationToken cancellationToken)
     {
-        _ = Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
+        cancellationToken.ThrowIfCancellationRequested();
+        _ = Directory.CreateDirectory(outputPath.Directory);
         await using var writer = new StreamWriter(outputPath, append: false, encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
-        await EmitFilePreambleAsync(writer, entries.Count).ConfigureAwait(false);
+        await EmitFilePreambleAsync(writer, entries.Count, cancellationToken).ConfigureAwait(false);
 
-        var byLength = new SortedList<int, List<(string Name, byte[] Svg)>>(entries.Count);
+        var byLength = new SortedList<int, List<(ApiCompatString Name, byte[] Svg)>>(entries.Count);
         for (var i = 0; i < entries.Count; i++)
         {
             var entry = entries[i];
-            var length = Encoding.UTF8.GetByteCount(entry.Name);
+            var length = Encoding.UTF8.GetByteCount(entry.Name.Value.AsSpan());
             if (!byLength.TryGetValue(length, out var group))
             {
                 group = [with(InitialBucketCapacity)];
@@ -276,29 +376,33 @@ public static class Program
 
         for (var i = 0; i < byLength.Count; i++)
         {
-            await writer.WriteLineAsync(string.Format(CultureInfo.InvariantCulture, LengthCaseFormat, byLength.Keys[i])).ConfigureAwait(false);
+            await writer.WriteLineAsync(
+                string.Format(CultureInfo.InvariantCulture, LengthCaseFormat, byLength.Keys[i]).AsMemory(),
+                cancellationToken).ConfigureAwait(false);
         }
 
-        await writer.WriteLineAsync("            default: svg = default; return false;").ConfigureAwait(false);
-        await writer.WriteLineAsync("        }").ConfigureAwait(false);
-        await writer.WriteLineAsync("    }").ConfigureAwait(false);
+        await writer.WriteLineAsync("            default: svg = default; return false;".AsMemory(), cancellationToken).ConfigureAwait(false);
+        await writer.WriteLineAsync("        }".AsMemory(), cancellationToken).ConfigureAwait(false);
+        await writer.WriteLineAsync("    }".AsMemory(), cancellationToken).ConfigureAwait(false);
 
         // Per-length methods. Within each, switch on the first byte before exact matching.
+        StringBuilder outputLine = new(InitialGeneratedLineCapacity);
         for (var i = 0; i < byLength.Count; i++)
         {
-            await EmitLengthBucketAsync(writer, byLength.Keys[i], byLength.Values[i]).ConfigureAwait(false);
+            await EmitLengthBucketAsync(writer, byLength.Keys[i], byLength.Values[i], outputLine, cancellationToken).ConfigureAwait(false);
         }
 
-        await writer.WriteLineAsync("}").ConfigureAwait(false);
+        await writer.WriteLineAsync("}".AsMemory(), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Writes the fixed file preamble plus the top-level dispatch.</summary>
     /// <param name="writer">Target writer.</param>
     /// <param name="count">Total icon count.</param>
+    /// <param name="cancellationToken">Cancellation for writing source.</param>
     /// <returns>Task tracking the write.</returns>
-    private static async Task EmitFilePreambleAsync(TextWriter writer, int count)
+    private static async Task EmitFilePreambleAsync(TextWriter writer, int count, CancellationToken cancellationToken)
     {
-        await writer.WriteAsync("""
+        ApiCompatString preamble = """
             // Copyright (c) 2026 Glenn Watson and Contributors. All rights reserved.
             // Glenn Watson and Contributors licenses this file to you under the MIT license.
             // See the LICENSE file in the project root for full license information.
@@ -311,11 +415,12 @@ public static class Program
             namespace NuStreamDocs.Icons.MaterialDesign;
 
             /// <summary>Generated MDI icon catalogue — bucket-by-length switch over the upstream <c>Templarian/MaterialDesign-SVG</c> set.</summary>
-            """).ConfigureAwait(false);
-        await writer.WriteLineAsync().ConfigureAwait(false);
-        await EmitSuppressionsAsync(writer).ConfigureAwait(false);
-        await writer.WriteLineAsync().ConfigureAwait(false);
-        await writer.WriteAsync($$"""
+            """;
+        await writer.WriteAsync(preamble.Value.AsMemory(), cancellationToken).ConfigureAwait(false);
+        await writer.WriteLineAsync(ReadOnlyMemory<char>.Empty, cancellationToken).ConfigureAwait(false);
+        await EmitSuppressionsAsync(writer, cancellationToken).ConfigureAwait(false);
+        await writer.WriteLineAsync(ReadOnlyMemory<char>.Empty, cancellationToken).ConfigureAwait(false);
+        ApiCompatString dispatch = $$"""
             internal static class MdiIconData
             {
                 /// <summary>Number of icons in the generated catalogue.</summary>
@@ -329,64 +434,80 @@ public static class Program
                 {
                     switch (name.Length)
                     {
-            """).ConfigureAwait(false);
+            """;
+        await writer.WriteAsync(dispatch.Value.AsMemory(), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Writes one per-length lookup bucket.</summary>
     /// <param name="writer">Target writer.</param>
     /// <param name="length">UTF-8 byte length for the bucket.</param>
     /// <param name="sortedGroup">Entries in ordinal-name order.</param>
+    /// <param name="outputLine">Reusable buffer for a generated icon case.</param>
+    /// <param name="cancellationToken">Cancellation for writing source.</param>
     /// <returns>Task tracking the write.</returns>
-    private static async Task EmitLengthBucketAsync(TextWriter writer, int length, List<(string Name, byte[] Svg)> sortedGroup)
+    private static async Task EmitLengthBucketAsync(
+        TextWriter writer,
+        int length,
+        List<(ApiCompatString Name, byte[] Svg)> sortedGroup,
+        StringBuilder outputLine,
+        CancellationToken cancellationToken)
     {
-        await writer.WriteAsync($$"""
+        ApiCompatString heading = $$"""
 
                 /// <summary>{{length}}-byte names ({{sortedGroup.Count}} entries).</summary>
                 private static bool TryGetLen{{length}}(System.ReadOnlySpan<byte> name, out System.ReadOnlySpan<byte> svg)
                 {
                     switch (name[0])
                     {
-            """).ConfigureAwait(false);
+            """;
+        await writer.WriteAsync(heading.Value.AsMemory(), cancellationToken).ConfigureAwait(false);
 
         var firstIndex = 0;
         while (firstIndex < sortedGroup.Count)
         {
-            var firstByte = (byte)sortedGroup[firstIndex].Name[0];
+            var firstChar = sortedGroup[firstIndex].Name.Value.AsSpan()[0];
             var nextIndex = firstIndex + 1;
-            while (nextIndex < sortedGroup.Count && sortedGroup[nextIndex].Name[0] == sortedGroup[firstIndex].Name[0])
+            while (nextIndex < sortedGroup.Count && sortedGroup[nextIndex].Name.Value.AsSpan()[0] == firstChar)
             {
                 nextIndex++;
             }
 
-            await writer.WriteLineAsync(FormatInvariant("            case (byte)'{0}':", EscapeCharLiteral((char)firstByte))).ConfigureAwait(false);
+            await writer.WriteLineAsync(
+                StringCompose.Concat("            case (byte)'", EscapeCharLiteral((char)(byte)firstChar), "':").AsMemory(),
+                cancellationToken).ConfigureAwait(false);
             for (var i = firstIndex; i < nextIndex; i++)
             {
                 var (entryName, svg) = sortedGroup[i];
-                var nameLiteral = Utf8Literal(entryName);
-                var svgLiteral = Utf8Literal(svg);
-                await writer.WriteLineAsync(FormatInvariant("                if (name.SequenceEqual({0})) {{ svg = {1}; return true; }}", nameLiteral, svgLiteral)).ConfigureAwait(false);
+                _ = outputLine.Clear().Append("                if (name.SequenceEqual(");
+                AppendUtf8Literal(outputLine, Encoding.UTF8.GetBytes((string)entryName));
+                _ = outputLine.Append(")) { svg = ");
+                AppendUtf8Literal(outputLine, svg);
+                _ = outputLine.Append("; return true; }");
+                await writer.WriteLineAsync(outputLine, cancellationToken).ConfigureAwait(false);
             }
 
-            await writer.WriteLineAsync("                break;").ConfigureAwait(false);
+            await writer.WriteLineAsync("                break;".AsMemory(), cancellationToken).ConfigureAwait(false);
             firstIndex = nextIndex;
         }
 
-        await writer.WriteAsync("""
+        ApiCompatString endBucket = """
                         default:
                             break;
                     }
                     svg = default; return false;
                 }
-            """).ConfigureAwait(false);
+            """;
+        await writer.WriteAsync(endBucket.Value.AsMemory(), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Emits the per-class <c>[SuppressMessage]</c> attributes covering the analyzer noise that doesn't apply to a generated catalogue.</summary>
     /// <param name="writer">Source writer.</param>
+    /// <param name="cancellationToken">Cancellation for writing source.</param>
     /// <returns>Task tracking the writes.</returns>
-    private static async Task EmitSuppressionsAsync(TextWriter writer)
+    private static async Task EmitSuppressionsAsync(TextWriter writer, CancellationToken cancellationToken)
     {
         // Each suppression goes on its own multi-line attribute so individual lines stay under 200 chars.
-        var rules = new (string Category, string Rule, string Reason)[]
+        var rules = new (ApiCompatString Category, ApiCompatString Rule, ApiCompatString Reason)[]
         {
             (SonarCategory, "S1541:Methods should not be too complex", "Generated bucket dispatch."),
             (SonarCategory, "S138:Methods should not have too many lines", "Generated catalogue."),
@@ -398,54 +519,14 @@ public static class Program
         for (var i = 0; i < rules.Length; i++)
         {
             var (category, rule, reason) = rules[i];
-            await writer.WriteLineAsync($$"""
+            ApiCompatString attribute = $$"""
                 [System.Diagnostics.CodeAnalysis.SuppressMessage(
                     "{{category}}",
                     "{{rule}}",
                     Justification = "{{reason}}")]
-                """).ConfigureAwait(false);
+                """;
+            await writer.WriteLineAsync(attribute.Value.AsMemory(), cancellationToken).ConfigureAwait(false);
         }
-    }
-
-    /// <summary>Shorthand for <c>string.Format(CultureInfo.InvariantCulture, ...)</c>.</summary>
-    /// <param name="format">Composite format string.</param>
-    /// <param name="args">Arguments.</param>
-    /// <returns>Formatted string.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static string FormatInvariant(string format, params object?[] args) =>
-        string.Format(CultureInfo.InvariantCulture, format, args);
-
-    /// <summary>Escapes one char for inclusion inside a single-quoted C# char literal.</summary>
-    /// <param name="value">Char to render.</param>
-    /// <returns>Escaped source form without the surrounding quotes.</returns>
-    private static string EscapeCharLiteral(char value) =>
-        value switch
-        {
-            '\'' => "\\'",
-            '\\' => "\\\\",
-            _ => value.ToString(CultureInfo.InvariantCulture),
-        };
-
-    /// <summary>Renders <paramref name="value"/> as a C# <c>"..."u8</c> literal — escapes non-printables and quotes.</summary>
-    /// <param name="value">String value.</param>
-    /// <returns>Source-form literal including the trailing <c>u8</c>.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static string Utf8Literal(string value) => Utf8Literal(Encoding.UTF8.GetBytes(value));
-
-    /// <summary>Renders <paramref name="bytes"/> as a C# <c>"..."u8</c> literal — escapes non-printables and quotes.</summary>
-    /// <param name="bytes">UTF-8 bytes.</param>
-    /// <returns>Source-form literal including the trailing <c>u8</c>.</returns>
-    private static string Utf8Literal(ReadOnlySpan<byte> bytes)
-    {
-        var builder = new StringBuilder(bytes.Length + LiteralCapacityPadding);
-        _ = builder.Append('"');
-        for (var i = 0; i < bytes.Length; i++)
-        {
-            AppendByte(builder, bytes[i]);
-        }
-
-        _ = builder.Append("\"u8");
-        return builder.ToString();
     }
 
     /// <summary>Appends one byte's source form to <paramref name="builder"/>.</summary>

@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Text;
+using CsCheck;
 using NuStreamDocs.Building;
 using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
@@ -20,8 +21,68 @@ public class LlmsPluginTests
     /// <summary>File name of the generated index file.</summary>
     private const string LlmsIndexFile = "llms.txt";
 
+    /// <summary>Name of the concatenated Markdown export.</summary>
+    private const string FullTextFile = "llms-full.txt";
+
     /// <summary>Sample heading-only page name.</summary>
     private const string HeadingOnlyPage = "only-heading.md";
+
+    /// <summary>Code examples cannot become index titles or summaries even when they contain fence-like lines.</summary>
+    /// <param name="cancellationToken">Cancellation for generated documents and output reads.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task Finalize_GeneratedFenceExamples_IndexesOnlyRealHeadingsAndProse(CancellationToken cancellationToken)
+    {
+        const int Samples = 64;
+        const int MaxWordLength = 16;
+        const int OuterFenceLength = 4;
+        const int ShortFenceLength = 3;
+        var labels = Gen.String[Gen.Char['a', 'z'], 1, MaxWordLength];
+        await Gen.Select(labels, Gen.OneOf('`', '~'), Gen.Bool, Gen.Bool).SampleAsync(
+            async (label, marker, differentMarker, useDirectoryUrls) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var site = new DirectoryPath(Path.Combine(Path.GetTempPath(), $"nd-llms-model-{Guid.NewGuid():N}")).Create();
+                try
+                {
+                    var outer = new string(marker, OuterFenceLength);
+                    var inner = new string(
+                        (differentMarker, marker) switch
+                        {
+                            (true, '`') => '~',
+                            (true, _) => '`',
+                            _ => marker,
+                        },
+                        ShortFenceLength);
+                    var stem = $"café-{label}";
+                    var source = $"{outer}markdown\n{inner}\n# Example heading\nExample prose.\n{outer}\n\n# Guide {label}\n\nRelease notes for {label} Ω.\n";
+                    var bytes = Encoding.UTF8.GetBytes(source);
+                    var plugin = new LlmsPlugin();
+                    await plugin.ConfigureAsync(
+                        new(site, site, [], new()) { SiteUrl = [.. "https://reference.example.test/"u8], UseDirectoryUrls = useDirectoryUrls },
+                        cancellationToken);
+                    plugin.Scan(new($"{GuideFolder}/{stem}.md", bytes, default));
+                    plugin.Scan(new("hidden.md", "---\nllms: false\n---\n# Do not index\n"u8, default));
+                    await plugin.FinalizeAsync(new(site, []), cancellationToken);
+                    var index = await File.ReadAllTextAsync(site.File(LlmsIndexFile), cancellationToken);
+                    var url = $"https://reference.example.test/{GuideFolder}/{stem}{(useDirectoryUrls ? "/" : ".html")}";
+                    await Assert.That(index).Contains($"- [Guide {label}]({url}): Release notes for {label} Ω.\n");
+                    await Assert.That(index).DoesNotContain("Example heading");
+                    await Assert.That(index).DoesNotContain("Example prose");
+                    await Assert.That(index).DoesNotContain("Do not index");
+                    var sibling = await File.ReadAllTextAsync((site / GuideFolder).File($"{stem}.md"), cancellationToken);
+                    await Assert.That(sibling).IsEqualTo($"# Guide {label}\n\n{source}");
+                    var full = await File.ReadAllTextAsync(site.File(FullTextFile), cancellationToken);
+                    await Assert.That(full).Contains($"Source: {url}");
+                    await Assert.That(full).Contains(source.TrimEnd());
+                }
+                finally
+                {
+                    site.DeleteRecursive(true);
+                }
+            },
+            iter: Samples);
+    }
 
     /// <summary>Full site build emits <c>llms.txt</c>, <c>llms-full.txt</c>, <c>.md</c> siblings, and the <c>&lt;head&gt;</c> link.</summary>
     /// <returns>Async test.</returns>
@@ -46,7 +107,7 @@ public class LlmsPluginTests
                 .BuildAsync();
 
             var indexText = Encoding.UTF8.GetString(await siteDir.File(LlmsIndexFile).ReadAllBytesAsync());
-            var fullText = Encoding.UTF8.GetString(await siteDir.File("llms-full.txt").ReadAllBytesAsync());
+            var fullText = Encoding.UTF8.GetString(await siteDir.File(FullTextFile).ReadAllBytesAsync());
             var installSibling = Encoding.UTF8.GetString(await (siteDir / GuideFolder).File("install.md").ReadAllBytesAsync());
             var setupSibling = Encoding.UTF8.GetString(await (siteDir / GuideFolder).File("setup.md").ReadAllBytesAsync());
             var blankSibling = Encoding.UTF8.GetString(await siteDir.File("blank.md").ReadAllBytesAsync());
@@ -112,7 +173,7 @@ public class LlmsPluginTests
             await plugin.FinalizeAsync(new(tempRoot, [plugin]), CancellationToken.None);
 
             var indexText = Encoding.UTF8.GetString(await tempRoot.File(LlmsIndexFile).ReadAllBytesAsync());
-            var noFullText = !tempRoot.File("llms-full.txt").Exists();
+            var noFullText = !tempRoot.File(FullTextFile).Exists();
             var noSibling = !tempRoot.File(HeadingOnlyPage).Exists();
 
             ArrayBufferWriter<byte> fullFallbackSink = new();

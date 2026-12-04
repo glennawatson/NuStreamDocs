@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\NuStreamDocs.LinkValidator\NuStreamDocs.LinkValidator.csproj"/>
+    <PackageReference Include="CsCheck"/>
   </ItemGroup>
 
 </Project>

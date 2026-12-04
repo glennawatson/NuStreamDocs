@@ -3,7 +3,9 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
+using Microsoft.Extensions.Logging;
 using NuStreamDocs.Plugins;
 
 namespace NuStreamDocs.Versions.Tests;
@@ -15,10 +17,12 @@ public class VersionsPluginTests
     private const string PublishedVersion = "0.4.2";
 
     /// <summary>OnFinalize writes the manifest into the parent of the output root.</summary>
+    /// <param name="cancellationToken">Cancels the finalize operation.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task OnFinalizeWritesManifest()
+    public async Task OnFinalizeWritesManifest(CancellationToken cancellationToken)
     {
+        const int ExpectedLogCount = 2;
         var siteRoot = Path.Combine(
             Path.GetTempPath(),
             $"smd-vplugin-{Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture)}");
@@ -27,19 +31,40 @@ public class VersionsPluginTests
 
         try
         {
-            VersionsPlugin plugin = new(VersionOptions.Latest(PublishedVersion, "0.4 (latest)"));
+            RecordingLogger logger = new();
+            VersionsPlugin plugin = new(VersionOptions.Latest(PublishedVersion, "0.4 (latest)"), logger);
             BuildFinalizeContext context = new(versionRoot, []);
-            await plugin.FinalizeAsync(context, CancellationToken.None);
+            await plugin.FinalizeAsync(context, cancellationToken);
 
             var entries = VersionsManifest.Read(siteRoot);
             await Assert.That(entries.Count).IsEqualTo(1);
             await Assert.That(entries[0].Version).IsEqualTo(PublishedVersion);
             await Assert.That(Encoding.UTF8.GetString(entries[0].Aliases[0])).IsEqualTo("latest");
+
+            var manifestPath = Path.Combine(siteRoot, VersionsManifest.FileName);
+            await Assert.That(logger.Records.Count).IsEqualTo(ExpectedLogCount);
+            await Assert.That(logger.Records[0]).IsEqualTo((LogLevel.Debug, $"Read versions manifest from {manifestPath}: 0 version(s)"));
+            await Assert.That(logger.Records[1]).IsEqualTo((LogLevel.Information, $"Wrote versions manifest to {manifestPath}: 1 version(s)"));
         }
         finally
         {
             Directory.Delete(siteRoot, true);
         }
+    }
+
+    /// <summary>Skips publishing when the output is at a filesystem root with no parent.</summary>
+    /// <param name="cancellationToken">Cancels the finalize operation.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task FinalizeAsync_AtFileSystemRoot_DoesNotPublish(CancellationToken cancellationToken)
+    {
+        var outputRoot = Path.GetPathRoot(Path.GetTempPath());
+        RecordingLogger logger = new();
+        VersionsPlugin plugin = new(new(PublishedVersion, "Stable"), logger);
+
+        await plugin.FinalizeAsync(new(outputRoot, []), cancellationToken);
+
+        await Assert.That(logger.Records).IsEmpty();
     }
 
     /// <summary>A second build for the same version updates the existing entry rather than appending.</summary>
@@ -70,6 +95,34 @@ public class VersionsPluginTests
         finally
         {
             Directory.Delete(siteRoot, true);
+        }
+    }
+
+    /// <summary>Captures enabled diagnostics emitted by the plugin.</summary>
+    private sealed class RecordingLogger : ILogger
+    {
+        /// <summary>Gets emitted log levels and messages in order.</summary>
+        public List<(LogLevel Level, string Message)> Records { get; } = [];
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        /// <inheritdoc/>
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            ArgumentNullException.ThrowIfNull(formatter);
+            Records.Add((logLevel, formatter(state, exception)));
         }
     }
 }

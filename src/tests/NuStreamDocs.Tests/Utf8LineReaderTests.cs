@@ -37,15 +37,49 @@ public class Utf8LineReaderTests
     }
 
     /// <summary>A line longer than the initial buffer triggers buffer growth.</summary>
+    /// <param name="cancellationToken">Cancellation for the line reads.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task LongLineGrowsBuffer()
+    public async Task LongLineGrowsBuffer(CancellationToken cancellationToken)
     {
         string longLine = new('x', LongLineKibibytes * BytesPerKibibyte);
-        var lines = await ReadAll($"{longLine}\nshort\n");
+        await using var stream = new LengthlessStream(Encoding.UTF8.GetBytes($"{longLine}\nshort\n"));
+        var lines = await ReadAll(stream, cancellationToken);
         await Assert.That(lines.Length).IsEqualTo(ExpectedLineCount);
         await Assert.That(lines[0].Length).IsEqualTo(LongLineKibibytes * BytesPerKibibyte);
         await Assert.That(lines[1]).IsEqualTo("short");
+    }
+
+    /// <summary>A forward-only stream does not need to report a length.</summary>
+    /// <param name="cancellationToken">Cancellation for the line reads.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task NonSeekableStreamUsesTheFallbackCapacity(CancellationToken cancellationToken)
+    {
+        await using var stream = new ForwardOnlyStream([.. "line\n"u8]);
+
+        var lines = await ReadAll(stream, cancellationToken);
+
+        await Assert.That(lines.Length).IsEqualTo(1);
+        await Assert.That(lines[0]).IsEqualTo("line");
+    }
+
+    /// <summary>Reads a line from a seekable stream whose size exceeds the trusted initial capacity.</summary>
+    /// <param name="cancellationToken">Cancellation for the stream read.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task LargeLengthHintDoesNotAffectFirstLine(CancellationToken cancellationToken)
+    {
+        const int LargeInputSize = 2 * 1024 * 1024;
+        var input = new byte[LargeInputSize];
+        "a\n"u8.CopyTo(input);
+        await using MemoryStream stream = new(input);
+        using Utf8LineReader reader = new(stream, true);
+
+        var (hasLine, line) = await reader.TryReadLineAsync(cancellationToken);
+
+        await Assert.That(hasLine).IsTrue();
+        await Assert.That(line.Span.SequenceEqual("a"u8)).IsTrue();
     }
 
     /// <summary>Disposing without leaveOpen disposes the underlying stream.</summary>
@@ -67,11 +101,10 @@ public class Utf8LineReaderTests
     [Test]
     public async Task LeaveOpenKeepsStreamAlive()
     {
-        MemoryStream stream = new([.. "a\n"u8]);
-        using (new Utf8LineReader(stream, true))
-        {
-            // ctor only
-        }
+        await using MemoryStream stream = new([.. "a\n"u8]);
+        var reader = new Utf8LineReader(stream, true);
+        reader.Dispose();
+        reader.Dispose();
 
         await Assert.That(stream.CanRead).IsTrue();
     }
@@ -82,11 +115,20 @@ public class Utf8LineReaderTests
     private static async Task<string[]> ReadAll(string source)
     {
         await using MemoryStream stream = new(Encoding.UTF8.GetBytes(source));
+        return await ReadAll(stream, CancellationToken.None);
+    }
+
+    /// <summary>Reads every available line from a stream.</summary>
+    /// <param name="stream">Source stream.</param>
+    /// <param name="cancellationToken">Cancellation for the line reads.</param>
+    /// <returns>Decoded lines.</returns>
+    private static async Task<string[]> ReadAll(Stream stream, CancellationToken cancellationToken)
+    {
         using Utf8LineReader reader = new(stream, true);
         List<string> lines = [];
         while (true)
         {
-            var (hasLine, line) = await reader.TryReadLineAsync(CancellationToken.None);
+            var (hasLine, line) = await reader.TryReadLineAsync(cancellationToken);
             if (!hasLine)
             {
                 break;
@@ -96,5 +138,26 @@ public class Utf8LineReaderTests
         }
 
         return [.. lines];
+    }
+
+    /// <summary>A seekable stream that cannot provide its length up front.</summary>
+    /// <param name="bytes">Source bytes.</param>
+    [System.Diagnostics.DebuggerDisplay("Lengthless stream: {CanRead}")]
+    private sealed class LengthlessStream(byte[] bytes) : MemoryStream(bytes, false)
+    {
+        /// <inheritdoc/>
+        public override long Length => throw new NotSupportedException("The stream cannot report its length.");
+    }
+
+    /// <summary>Models a stream with no seek or length capability.</summary>
+    /// <param name="bytes">Source bytes.</param>
+    [System.Diagnostics.DebuggerDisplay("Forward-only stream: {CanRead}")]
+    private sealed class ForwardOnlyStream(byte[] bytes) : MemoryStream(bytes, false)
+    {
+        /// <inheritdoc/>
+        public override bool CanSeek => false;
+
+        /// <inheritdoc/>
+        public override long Length => throw new InvalidOperationException("A caller must not ask a forward-only stream for its length.");
     }
 }

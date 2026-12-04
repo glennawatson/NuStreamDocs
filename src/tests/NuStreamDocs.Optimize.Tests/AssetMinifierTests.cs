@@ -5,6 +5,7 @@
 using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text;
+using CsCheck;
 
 namespace NuStreamDocs.Optimize.Tests;
 
@@ -20,6 +21,33 @@ public class AssetMinifierTests
     /// <summary>Divisor for a percentage.</summary>
     private const int Percent = 100;
 
+    /// <summary>CSS keeps semantic spaces and JavaScript keeps code line boundaries or declines template literal input.</summary>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task GeneratedAssets_KeepCssTokensAndJavaScriptLineBoundaries()
+    {
+        const int Samples = 64;
+        var words = Gen.String[Gen.Char['a', 'z'], 1, 16];
+        await Gen.Select(words, Gen.Bool, Gen.Bool).SampleAsync(
+            static async (word, useCrlf, templateLiteral) =>
+            {
+                var css = $"/* draft */\n.{word}   :hover {{ width: calc(100% - 2rem); content: 'café  > {word}'; }}";
+                var output = new ArrayBufferWriter<byte>();
+                CssMinifier.Minify(Encoding.UTF8.GetBytes(css), output);
+                await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).IsEqualTo($".{word} :hover{{width:calc(100% - 2rem);content:'café  > {word}'}}");
+
+                output.ResetWrittenCount();
+                var newline = useCrlf ? "\r\n" : "\n";
+                var literal = templateLiteral ? $"`café  {word}`" : $"'café  {word}'";
+                var js = $"  // draft{newline}  function demo() {{{newline}    return{newline}    {literal};{newline}  }}{newline}";
+                var minified = JsLineMinifier.TryMinify(Encoding.UTF8.GetBytes(js), output);
+                await Assert.That(minified).IsEqualTo(!templateLiteral);
+                var expected = templateLiteral ? string.Empty : $"function demo() {{\nreturn\n{literal};\n}}\n";
+                await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).IsEqualTo(expected);
+            },
+            iter: Samples);
+    }
+
     /// <summary>CSS whitespace and comments go where they have no meaning, and the rest is kept.</summary>
     /// <param name="css">Input.</param>
     /// <param name="expected">Minified output.</param>
@@ -32,6 +60,9 @@ public class AssetMinifierTests
     [Arguments(".a::after { content: \"a  ;  }\"; }", ".a::after{content:\"a  ;  }\"}")]
     [Arguments("/*! keep */ .a { b: c }", "/*! keep */.a{b:c}")]
     [Arguments(".a{color:var(--x, rgba(0, 0, 0, .5))}", ".a{color:var(--x,rgba(0,0,0,.5))}")]
+    [Arguments(".a { content: \"a\\\"   b\"; }", ".a{content:\"a\\\"   b\"}")]
+    [Arguments(".a { content: \"incomplete\\", ".a{content:\"incomplete\\")]
+    [Arguments(".a{color:red}/*", ".a{color:red}")]
     public async Task MinifiesCss(string css, string expected)
     {
         var output = new ArrayBufferWriter<byte>();
@@ -53,6 +84,18 @@ public class AssetMinifierTests
         await Assert.That(minified).IsTrue();
         await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan))
             .IsEqualTo("(function () {\nvar a = 1; // trailing\n/*! license */\nvar s = 'x\\\n    y';\n})();\n");
+    }
+
+    /// <summary>A block comment whose opening line contains only its delimiter is removed like any other comment.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task MinifiesJsLines_StandaloneBlockCommentOpener_IsSkipped()
+    {
+        var output = new ArrayBufferWriter<byte>();
+        var minified = JsLineMinifier.TryMinify("/*\n A comment.\n*/\n  let x = 1;\n"u8, output);
+
+        await Assert.That(minified).IsTrue();
+        await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).IsEqualTo("let x = 1;\n");
     }
 
     /// <summary>The Material 3 theme's own stylesheet and script shrink and keep the same braces, brackets and statements.</summary>

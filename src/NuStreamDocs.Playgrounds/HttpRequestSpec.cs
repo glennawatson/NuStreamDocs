@@ -4,14 +4,27 @@
 
 namespace NuStreamDocs.Playgrounds;
 
-/// <summary>Parsed representation of an <c>http-request</c> fenced specification.</summary>
-/// <param name="Method">Uppercase HTTP method bytes (such as <c>GET</c> or <c>POST</c>).</param>
-/// <param name="Url">Target endpoint URL bytes.</param>
-/// <param name="Headers">Parsed <c>Header: Value</c> pairs.</param>
-/// <param name="Body">Optional UTF-8 request body bytes.</param>
+/// <summary>Parsed request data valid while the decoded fence body is available.</summary>
+/// <param name="method">Uppercase HTTP method bytes.</param>
+/// <param name="url">Target endpoint URL bytes.</param>
+/// <param name="headerLines">Unsplit UTF-8 header lines, excluding the body separator.</param>
+/// <param name="body">Optional UTF-8 request body bytes.</param>
 [System.Diagnostics.DebuggerDisplay("HttpRequestSpec: {Method.Length} bytes")]
-internal readonly record struct HttpRequestSpec(
-    byte[] Method,
-    byte[] Url,
-    (byte[] Name, byte[] Value)[] Headers,
-    byte[] Body);
+internal readonly ref struct HttpRequestSpec(
+    ReadOnlySpan<byte> method,
+    ReadOnlySpan<byte> url,
+    ReadOnlySpan<byte> headerLines,
+    ReadOnlySpan<byte> body)
+{
+    /// <summary>Gets the uppercase HTTP method.</summary>
+    internal ReadOnlySpan<byte> Method { get; } = method;
+
+    /// <summary>Gets the target URL.</summary>
+    internal ReadOnlySpan<byte> Url { get; } = url;
+
+    /// <summary>Gets the unsplit header lines.</summary>
+    internal ReadOnlySpan<byte> HeaderLines { get; } = headerLines;
+
+    /// <summary>Gets the optional request body.</summary>
+    internal ReadOnlySpan<byte> Body { get; } = body;
+}

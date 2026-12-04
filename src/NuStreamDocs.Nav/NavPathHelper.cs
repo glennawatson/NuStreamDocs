@@ -10,6 +10,15 @@ namespace NuStreamDocs.Nav;
 /// <summary>Computes source-relative, slash-normalized paths for the nav build.</summary>
 internal static class NavPathHelper
 {
+    /// <summary>Returns whether a link starts with an absolute HTTP or HTTPS scheme.</summary>
+    /// <param name="url">Link text.</param>
+    /// <returns>True for either HTTP(S) scheme, ignoring ASCII case.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsExternalHttpUrl(ReadOnlySpan<byte> url) =>
+        url is [(byte)'h' or (byte)'H', ..]
+        && (AsciiByteHelpers.StartsWithIgnoreAsciiCase(url, 0, "https://"u8)
+            || AsciiByteHelpers.StartsWithIgnoreAsciiCase(url, 0, "http://"u8));
+
     /// <summary>Computes <paramref name="path"/>'s source-relative location under <paramref name="root"/> with forward-slash separators in a single allocation.</summary>
     /// <param name="root">Absolute docs root.</param>
     /// <param name="path">Absolute path under <paramref name="root"/> (file or directory).</param>

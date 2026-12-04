@@ -14,6 +14,9 @@ internal static class HeadingScanner
     /// <summary>Initial heading capacity.</summary>
     private const int InitialHeadingCapacity = 16;
 
+    /// <summary>Expansion factor for headings that exceed the local capacity.</summary>
+    private const int HeadingGrowthFactor = 2;
+
     /// <summary>ASCII byte for the opening angle bracket.</summary>
     private const byte OpenAngle = (byte)'<';
 
@@ -43,20 +46,31 @@ internal static class HeadingScanner
     /// <returns>Heading records ordered by appearance.</returns>
     internal static Heading[] Scan(ReadOnlySpan<byte> html)
     {
-        if (html.IsEmpty)
+        Heading[] rental = [];
+        try
         {
-            return [];
+            return ScanRented(html, ref rental).ToArray();
         }
+        finally
+        {
+            ReturnRental(rental);
+        }
+    }
 
-        List<Heading> found = [with(InitialHeadingCapacity)];
+    /// <summary>Scans a page for headings whose records are borrowed until the buffer is returned.</summary>
+    /// <param name="html">Rendered HTML snapshot.</param>
+    /// <param name="rental">The shared empty array initially. The caller returns the final buffer.</param>
+    /// <returns>Heading records in source order.</returns>
+    internal static Span<Heading> ScanRented(ReadOnlySpan<byte> html, scoped ref Heading[] rental)
+    {
+        var count = 0;
         var cursor = 0;
         var anchorDepth = 0;
         var anchorCursor = 0;
         while (cursor < html.Length
                && Utf8HtmlScanner.TryFindNextHeadingOpen(html, cursor, out var tagStart, out var tagEnd, out var level))
         {
-            // Single linear sweep across the bytes we just skipped so we know whether the
-            // heading sits inside an open <a> without re-scanning the prefix per heading.
+            // Scan only the newly skipped bytes to track enclosing anchors.
             anchorDepth = AdvanceAnchorDepth(html, anchorCursor, tagStart, anchorDepth);
             anchorCursor = tagStart;
 
@@ -67,31 +81,39 @@ internal static class HeadingScanner
                 continue;
             }
 
+            cursor = closeIdx + CloseTagLength;
             if (anchorDepth > 0)
             {
-                cursor = closeIdx + CloseTagLength;
                 continue;
             }
 
             var openTag = html[tagStart..tagEnd];
             var (idLocal, idLen) = Utf8HtmlScanner.FindAttributeValue(openTag, "id"u8);
             var idAbsStart = idLen is 0 ? -1 : tagStart + idLocal;
+            if (count == rental.Length)
+            {
+                var capacity = Math.Max(InitialHeadingCapacity, rental.Length * HeadingGrowthFactor);
+                var expanded = ArrayPool<Heading>.Shared.Rent(capacity);
+                rental.AsSpan().CopyTo(expanded);
+                ReturnRental(rental);
+                rental = expanded;
+            }
 
-            found.Add(new(
-                level,
-                tagStart,
-                tagEnd,
-                closeIdx,
-                tagEnd,
-                closeIdx,
-                idAbsStart,
-                idLen,
-                []));
-
-            cursor = closeIdx + CloseTagLength;
+            rental[count] = new(level, tagStart, tagEnd, closeIdx, tagEnd, closeIdx, idAbsStart, idLen, []);
+            count++;
         }
 
-        return [.. found];
+        return rental.AsSpan(0, count);
+    }
+
+    /// <summary>Returns a rented heading buffer without retaining any slug references.</summary>
+    /// <param name="rental">The rented buffer, or the shared empty array before the first rent.</param>
+    internal static void ReturnRental(Heading[] rental)
+    {
+        if (rental.Length is not 0)
+        {
+            ArrayPool<Heading>.Shared.Return(rental, clearArray: true);
+        }
     }
 
     /// <summary>Streams <paramref name="heading"/>'s inner-text bytes into <paramref name="sink"/>, stripping nested tags and decoding HTML entities. Output is not trimmed.</summary>
@@ -111,13 +133,14 @@ internal static class HeadingScanner
         while (openRel >= 0)
         {
             HtmlEntityDecoder.DecodeInto(sink, inner.Slice(runStart, openRel - runStart));
-            var closeRel = inner[openRel..].IndexOf(CloseAngle);
+            var tagTail = openRel + 1;
+            var closeRel = Utf8HtmlScanner.FindTagEnd(inner[tagTail..]);
             if (closeRel < 0)
             {
                 return;
             }
 
-            runStart = openRel + closeRel + 1;
+            runStart = tagTail + closeRel + 1;
             var nextRel = inner[runStart..].IndexOf(OpenAngle);
             openRel = nextRel < 0 ? -1 : runStart + nextRel;
         }

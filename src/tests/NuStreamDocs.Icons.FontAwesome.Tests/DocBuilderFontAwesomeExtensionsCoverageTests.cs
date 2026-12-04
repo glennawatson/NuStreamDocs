@@ -6,9 +6,18 @@ using NuStreamDocs.Building;
 
 namespace NuStreamDocs.Icons.FontAwesome.Tests;
 
-/// <summary>Coverage for DocBuilderFontAwesomeExtensions.UseFontAwesome(Func) overload.</summary>
+/// <summary>Checks default and customized Font Awesome plugin registration.</summary>
 public class DocBuilderFontAwesomeExtensionsCoverageTests
 {
+    /// <summary>Registering the default plugin returns the supplied builder for chaining.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task UseFontAwesomeDefaultReturnsOriginalBuilder()
+    {
+        var builder = new DocBuilder();
+        await Assert.That(builder.UseFontAwesome()).IsSameReferenceAs(builder);
+    }
+
     /// <summary>UseFontAwesome(builder, configure) registers the plugin.</summary>
     /// <returns>Async test.</returns>
     [Test]

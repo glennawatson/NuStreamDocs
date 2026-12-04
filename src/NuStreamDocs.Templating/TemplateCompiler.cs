@@ -53,19 +53,19 @@ internal static class TemplateCompiler
                 var openIndex = IndexOfOpen(source, pos);
                 if (openIndex < 0)
                 {
-                    AppendLiteral(buffer, ref count, pos, source.Length - pos);
+                    AppendLiteral(ref buffer, ref count, pos, source.Length - pos);
                     break;
                 }
 
                 if (openIndex > pos)
                 {
-                    AppendLiteral(buffer, ref count, pos, openIndex - pos);
+                    AppendLiteral(ref buffer, ref count, pos, openIndex - pos);
                 }
 
-                pos = EmitTag(source, openIndex, buffer, ref count, openStack, ref openCount);
+                pos = EmitTag(source, openIndex, ref buffer, ref count, ref openStack, ref openCount);
             }
 
-            ValidateNoOpenSections(source.Length, openStack, openCount);
+            ValidateNoOpenSections(source.Length, openCount);
 
             var result = new TemplateInstruction[count];
             Array.Copy(buffer, result, count);
@@ -107,11 +107,9 @@ internal static class TemplateCompiler
     /// <param name="count">Cursor; advanced.</param>
     /// <param name="start">Literal start offset.</param>
     /// <param name="length">Literal byte length.</param>
-    private static void AppendLiteral(TemplateInstruction[] buffer, ref int count, int start, int length)
-    {
-        var instructionIndex = count++;
-        buffer[instructionIndex] = new(TemplateOp.Literal, start, length, -1);
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AppendLiteral(ref TemplateInstruction[] buffer, ref int count, int start, int length) =>
+        TemplateBuffer.Append(ref buffer, ref count, new(TemplateOp.Literal, start, length, -1));
 
     /// <summary>Emits the instruction(s) for one tag and returns the cursor past it.</summary>
     /// <param name="source">Source bytes.</param>
@@ -125,14 +123,14 @@ internal static class TemplateCompiler
     private static int EmitTag(
         ReadOnlySpan<byte> source,
         int openIndex,
-        TemplateInstruction[] buffer,
+        ref TemplateInstruction[] buffer,
         ref int count,
-        int[] openStack,
+        ref int[] openStack,
         ref int openCount)
     {
         if (IsTripleOpen(source, openIndex))
         {
-            return EmitTripleVariable(source, openIndex, buffer, ref count);
+            return EmitTripleVariable(source, openIndex, ref buffer, ref count);
         }
 
         var nameStart = openIndex + OpenDelim.Length;
@@ -145,11 +143,11 @@ internal static class TemplateCompiler
         return sigil switch
         {
             (byte)'!' => SkipComment(source, openIndex),
-            (byte)'#' or (byte)'^' => EmitSectionOpen(source, openIndex, sigil, buffer, ref count, openStack, ref openCount),
-            (byte)'/' => EmitSectionClose(source, openIndex, buffer, ref count, openStack, ref openCount),
-            (byte)'&' => EmitRawVariable(source, openIndex, buffer, ref count),
-            (byte)'>' => EmitPartial(source, openIndex, buffer, ref count),
-            _ => EmitEscapedVariable(source, openIndex, buffer, ref count)
+            (byte)'#' or (byte)'^' => EmitSectionOpen(source, openIndex, sigil, ref buffer, ref count, ref openStack, ref openCount),
+            (byte)'/' => EmitSectionClose(source, openIndex, ref buffer, ref count, openStack, ref openCount),
+            (byte)'&' => EmitRawVariable(source, openIndex, ref buffer, ref count),
+            (byte)'>' => EmitPartial(source, openIndex, ref buffer, ref count),
+            _ => EmitEscapedVariable(source, openIndex, ref buffer, ref count)
         };
     }
 
@@ -169,14 +167,13 @@ internal static class TemplateCompiler
     private static int EmitTripleVariable(
         ReadOnlySpan<byte> source,
         int openIndex,
-        TemplateInstruction[] buffer,
+        ref TemplateInstruction[] buffer,
         ref int count)
     {
         var nameStart = openIndex + OpenDelimiterLength + 1;
         var closeIndex = FindCloseDelimiter(source, nameStart, TripleCloseDelim, openIndex);
         var (nameStart2, nameLength) = TrimRange(source, nameStart, closeIndex);
-        var instructionIndex = count++;
-        buffer[instructionIndex] = new(TemplateOp.RawVariable, nameStart2, nameLength, -1);
+        TemplateBuffer.Append(ref buffer, ref count, new(TemplateOp.RawVariable, nameStart2, nameLength, -1));
         return closeIndex + TripleCloseDelim.Length;
     }
 
@@ -189,14 +186,13 @@ internal static class TemplateCompiler
     private static int EmitEscapedVariable(
         ReadOnlySpan<byte> source,
         int openIndex,
-        TemplateInstruction[] buffer,
+        ref TemplateInstruction[] buffer,
         ref int count)
     {
         var nameStart = openIndex + OpenDelim.Length;
         var closeIndex = FindCloseDelimiter(source, nameStart, CloseDelim, openIndex);
         var (nameStart2, nameLength) = TrimRange(source, nameStart, closeIndex);
-        var instructionIndex = count++;
-        buffer[instructionIndex] = new(TemplateOp.EscapedVariable, nameStart2, nameLength, -1);
+        TemplateBuffer.Append(ref buffer, ref count, new(TemplateOp.EscapedVariable, nameStart2, nameLength, -1));
         return closeIndex + CloseDelim.Length;
     }
 
@@ -209,14 +205,13 @@ internal static class TemplateCompiler
     private static int EmitRawVariable(
         ReadOnlySpan<byte> source,
         int openIndex,
-        TemplateInstruction[] buffer,
+        ref TemplateInstruction[] buffer,
         ref int count)
     {
         var nameStart = openIndex + OpenDelim.Length + 1;
         var closeIndex = FindCloseDelimiter(source, nameStart, CloseDelim, openIndex);
         var (nameStart2, nameLength) = TrimRange(source, nameStart, closeIndex);
-        var instructionIndex = count++;
-        buffer[instructionIndex] = new(TemplateOp.RawVariable, nameStart2, nameLength, -1);
+        TemplateBuffer.Append(ref buffer, ref count, new(TemplateOp.RawVariable, nameStart2, nameLength, -1));
         return closeIndex + CloseDelim.Length;
     }
 
@@ -229,14 +224,13 @@ internal static class TemplateCompiler
     private static int EmitPartial(
         ReadOnlySpan<byte> source,
         int openIndex,
-        TemplateInstruction[] buffer,
+        ref TemplateInstruction[] buffer,
         ref int count)
     {
         var nameStart = openIndex + OpenDelim.Length + 1;
         var closeIndex = FindCloseDelimiter(source, nameStart, CloseDelim, openIndex);
         var (nameStart2, nameLength) = TrimRange(source, nameStart, closeIndex);
-        var instructionIndex = count++;
-        buffer[instructionIndex] = new(TemplateOp.Partial, nameStart2, nameLength, -1);
+        TemplateBuffer.Append(ref buffer, ref count, new(TemplateOp.Partial, nameStart2, nameLength, -1));
         return closeIndex + CloseDelim.Length;
     }
 
@@ -263,19 +257,17 @@ internal static class TemplateCompiler
         ReadOnlySpan<byte> source,
         int openIndex,
         byte sigil,
-        TemplateInstruction[] buffer,
+        ref TemplateInstruction[] buffer,
         ref int count,
-        int[] openStack,
+        ref int[] openStack,
         ref int openCount)
     {
         var nameStart = openIndex + OpenDelim.Length + 1;
         var closeIndex = FindCloseDelimiter(source, nameStart, CloseDelim, openIndex);
         var (nameStart2, nameLength) = TrimRange(source, nameStart, closeIndex);
         var op = sigil == (byte)'#' ? TemplateOp.SectionOpen : TemplateOp.InvertedSectionOpen;
-        var sectionIndex = openCount++;
-        openStack[sectionIndex] = count;
-        var instructionIndex = count++;
-        buffer[instructionIndex] = new(op, nameStart2, nameLength, -1);
+        TemplateBuffer.Append(ref openStack, ref openCount, count);
+        TemplateBuffer.Append(ref buffer, ref count, new(op, nameStart2, nameLength, -1));
         return closeIndex + CloseDelim.Length;
     }
 
@@ -291,7 +283,7 @@ internal static class TemplateCompiler
     private static int EmitSectionClose(
         ReadOnlySpan<byte> source,
         int openIndex,
-        TemplateInstruction[] buffer,
+        ref TemplateInstruction[] buffer,
         ref int count,
         int[] openStack,
         ref int openCount)
@@ -314,10 +306,9 @@ internal static class TemplateCompiler
             throw new TemplateSyntaxException("Mismatched section close.", openIndex);
         }
 
-        buffer[count] = new(TemplateOp.SectionClose, nameStart2, nameLength, openInstruction);
         var openExisting = buffer[openInstruction];
         buffer[openInstruction] = openExisting with { JumpTarget = count };
-        count++;
+        TemplateBuffer.Append(ref buffer, ref count, new(TemplateOp.SectionClose, nameStart2, nameLength, openInstruction));
         return closeIndex + CloseDelim.Length;
     }
 
@@ -360,17 +351,15 @@ internal static class TemplateCompiler
 
     /// <summary>Throws when any sections are still open at end-of-source.</summary>
     /// <param name="sourceLength">Source length, for the error offset.</param>
-    /// <param name="openStack">Open-section stack.</param>
     /// <param name="openCount">Open-section count.</param>
     /// <exception cref="TemplateSyntaxException">A section is unterminated.</exception>
-    private static void ValidateNoOpenSections(int sourceLength, int[] openStack, int openCount)
+    private static void ValidateNoOpenSections(int sourceLength, int openCount)
     {
         if (openCount <= 0)
         {
             return;
         }
 
-        _ = openStack;
         throw new TemplateSyntaxException("Unterminated section.", sourceLength);
     }
 }

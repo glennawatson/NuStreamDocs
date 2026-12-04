@@ -11,6 +11,12 @@ namespace NuStreamDocs.Config.MkDocs.Tests;
 /// <summary>Branch-coverage tests for YamlToJson.</summary>
 public class YamlToJsonBranchTests
 {
+    /// <summary>Depth greater than the decoder's initial container capacity.</summary>
+    private const int NestedContainerCount = 24;
+
+    /// <summary>Number of spaces per nested mapping.</summary>
+    private const int IndentStep = 2;
+
     /// <summary>Empty input produces an empty JSON object.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -62,6 +68,87 @@ public class YamlToJsonBranchTests
     {
         var json = Convert("a:\n  b:\n    c: 1\n"u8);
         await Assert.That(json).Contains("\"a\":{\"b\":{");
+    }
+
+    /// <summary>A deeper sequence under an empty item becomes a nested array.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task NestedSequenceAndCommentOnlyItem() =>
+        await Assert.That(Convert("nav:\n  -\n    -\tintro.md\n    - # no path\n"u8))
+            .IsEqualTo("""{"nav":[["intro.md",null]]}""");
+
+    /// <summary>Only documents that start with a mapping can be used as site config.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task RootSequenceIsNotASiteConfig() =>
+        await Assert.That(static () => Convert("- intro.md"u8)).Throws<InvalidOperationException>();
+
+    /// <summary>Blank lines, indented comments and unsupported lines leave ordinary properties intact.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task NonMappingLinesDoNotAlterProperties() =>
+        await Assert.That(Convert("\t \n\t# comment\nignored line\nsite_name: retained"u8))
+            .IsEqualTo("""{"site_name":"retained"}""");
+
+    /// <summary>Separators inside both kinds of quoted keys remain part of the names.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task QuotedKeysKeepColonsAndOtherQuoteCharacters()
+    {
+        var input = """
+            "first: 'quoted'": true
+            'second: "quoted"': false
+            -unrelated: value
+            """u8;
+        using var output = JsonDocument.Parse(Convert(input));
+        var root = output.RootElement;
+
+        await Assert.That(root.GetProperty("first: 'quoted'").GetBoolean()).IsTrue();
+        await Assert.That(root.GetProperty("second: \"quoted\"").GetBoolean()).IsFalse();
+        await Assert.That(root.GetProperty("-unrelated").GetString()).IsEqualTo("value");
+    }
+
+    /// <summary>Nested mappings can grow beyond the decoder's first rented stack.</summary>
+    /// <param name="streaming">Whether to use the streaming reader.</param>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task DeepMappingsPreserveEveryContainer(bool streaming, CancellationToken cancellationToken)
+    {
+        const string Key = "nested";
+        const string Value = "retained";
+        var text = new StringBuilder();
+        for (var index = 0; index < NestedContainerCount; index++)
+        {
+            _ = text.Append(' ', index * IndentStep).Append(Key).AppendLine(":");
+        }
+
+        _ = text.Append(' ', NestedContainerCount * IndentStep).Append("leaf: ").Append(Value);
+        var input = Encoding.UTF8.GetBytes(text.ToString());
+        var output = new ArrayBufferWriter<byte>();
+        await using (var writer = new Utf8JsonWriter(output))
+        {
+            if (streaming)
+            {
+                await using var stream = new MemoryStream(input);
+                await YamlToJson.ConvertAsync(stream, writer, cancellationToken);
+            }
+            else
+            {
+                YamlToJson.Convert(input, writer);
+            }
+        }
+
+        using var document = JsonDocument.Parse(output.WrittenMemory);
+        var element = document.RootElement;
+        for (var index = 0; index < NestedContainerCount; index++)
+        {
+            element = element.GetProperty(Key);
+        }
+
+        await Assert.That(element.GetProperty("leaf").GetString()).IsEqualTo(Value);
     }
 
     /// <summary>Helper that runs the synchronous Convert and decodes the JSON.</summary>

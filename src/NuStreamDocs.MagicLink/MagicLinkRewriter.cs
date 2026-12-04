@@ -16,6 +16,9 @@ internal static class MagicLinkRewriter
     /// <summary>Maximum length of a GitHub username (matches the platform's documented 39-character cap).</summary>
     private const int MaxGitHubUsernameLength = 39;
 
+    /// <summary>Bytes that can open a protected span, URL, or GitHub reference.</summary>
+    private static readonly SearchValues<byte> ScanBytes = CodeAwareRewriter.CreateScanBytes("<[hfm@#"u8);
+
     /// <summary>Sentence-terminator bytes peeled off a permissive URL match.</summary>
     private static readonly SearchValues<byte> TrailingPunctuation = SearchValues.Create(".,;:!?)]}'*_"u8);
 
@@ -31,86 +34,101 @@ internal static class MagicLinkRewriter
     /// <param name="writer">UTF-8 sink.</param>
     /// <param name="defaultRepo"><c>org/repo</c> bytes used to expand bare <c>#NNN</c> issue refs; empty disables that pass.</param>
     /// <param name="expandMentions">When true, <c>@user</c> mentions at word boundaries become <c>[@user](https://github.com/user)</c> Markdown links.</param>
-    internal static void Rewrite(
-        ReadOnlySpan<byte> source,
-        IBufferWriter<byte> writer,
-        ReadOnlySpan<byte> defaultRepo,
-        bool expandMentions)
+    internal static void Rewrite(ReadOnlySpan<byte> source, IBufferWriter<byte> writer, ReadOnlySpan<byte> defaultRepo, bool expandMentions)
     {
         var i = 0;
+        var pending = 0;
         while (i < source.Length)
         {
-            if (AtLineStart(source, i) && TryConsumeFence(source, i, out var fenceEnd))
+            var relative = source[i..].IndexOfAny(ScanBytes);
+            if (relative < 0)
             {
-                writer.Write(source[i..fenceEnd]);
-                i = fenceEnd;
+                break;
+            }
+
+            i += relative;
+            var end = SkipProtected(source, i);
+            if (end != i)
+            {
+                i = end;
                 continue;
             }
 
-            switch (source[i])
-            {
-                case (byte)'`':
-                    {
-                        var inlineEnd = ConsumeInlineCode(source, i);
-                        writer.Write(source[i..inlineEnd]);
-                        i = inlineEnd;
-                        continue;
-                    }
-
-                case (byte)'<':
-                    {
-                        // Already an autolink or HTML — skip to its closing '>' verbatim so
-                        // we don't double-wrap or wander into a tag's attributes.
-                        var skipEnd = ConsumeAngleSpan(source, i);
-                        writer.Write(source[i..skipEnd]);
-                        i = skipEnd;
-                        continue;
-                    }
-
-                case (byte)'[':
-                    {
-                        // A markdown link's label may legally contain a URL; preserve the
-                        // [...](...) span verbatim instead of rewriting inside it.
-                        var skipEnd = ConsumeBracketSpan(source, i);
-                        writer.Write(source[i..skipEnd]);
-                        i = skipEnd;
-                        continue;
-                    }
-
-                case (byte)'@' when expandMentions && TryRewriteUserMention(source, i, writer, out var mentionConsumed):
-                    {
-                        i += mentionConsumed;
-                        continue;
-                    }
-
-                case (byte)'#' when !defaultRepo.IsEmpty
-                                    && TryRewriteIssueRef(source, i, defaultRepo, writer, out var issueConsumed):
-                    {
-                        i += issueConsumed;
-                        continue;
-                    }
-            }
-
-            if (TryRewriteUrl(source, i, writer, out var consumed))
+            if (TryRewriteCandidate(source, i, pending, writer, defaultRepo, expandMentions, out var consumed))
             {
                 i += consumed;
+                pending = i;
                 continue;
             }
 
-            Utf8StringWriter.WriteByte(writer, source[i]);
             i++;
         }
+
+        Utf8StringWriter.Write(writer, source[pending..], hasContinuation: false);
+    }
+
+    /// <summary>Skips code, angle brackets, and Markdown links before trying a replacement.</summary>
+    /// <param name="source">UTF-8 Markdown bytes.</param>
+    /// <param name="offset">Candidate offset.</param>
+    /// <returns>The exclusive end of a protected span or the original offset.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int SkipProtected(ReadOnlySpan<byte> source, int offset)
+    {
+        if (AtLineStart(source, offset) && TryConsumeFence(source, offset, out var fenceEnd))
+        {
+            return fenceEnd;
+        }
+
+        var candidate = source[offset];
+        if (candidate is (byte)'`')
+        {
+            return ConsumeInlineCode(source, offset);
+        }
+
+        if (candidate is (byte)'<')
+        {
+            return ConsumeAngleSpan(source, offset);
+        }
+
+        return candidate is (byte)'[' ? ConsumeBracketSpan(source, offset) : offset;
+    }
+
+    /// <summary>Rewrites a candidate URL or a configured GitHub reference.</summary>
+    /// <param name="source">UTF-8 Markdown bytes.</param>
+    /// <param name="offset">Candidate offset.</param>
+    /// <param name="pending">Start of the unchanged run before this candidate.</param>
+    /// <param name="writer">UTF-8 sink.</param>
+    /// <param name="defaultRepo">Repository path for issue references; empty to skip them.</param>
+    /// <param name="expandMentions">Whether to expand GitHub mentions.</param>
+    /// <param name="consumed">Number of input bytes covered by the match.</param>
+    /// <returns>True when a replacement was written.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryRewriteCandidate(
+        ReadOnlySpan<byte> source,
+        int offset,
+        int pending,
+        IBufferWriter<byte> writer,
+        ReadOnlySpan<byte> defaultRepo,
+        bool expandMentions,
+        out int consumed)
+    {
+        var candidate = source[offset];
+        return (candidate is (byte)'@' && expandMentions && TryRewriteUserMention(source, offset, pending, writer, out consumed))
+            || (candidate is (byte)'#' && !defaultRepo.IsEmpty && TryRewriteIssueRef(source, offset, pending, defaultRepo, writer, out consumed))
+            || TryRewriteUrl(source, offset, pending, writer, out consumed);
     }
 
     /// <summary>Tries to expand <c>@user</c> at <paramref name="offset"/> into a Markdown link.</summary>
     /// <param name="source">UTF-8 source.</param>
     /// <param name="offset">Position of the <c>@</c> byte.</param>
+    /// <param name="pending">Start of the unchanged run before this candidate.</param>
     /// <param name="writer">Sink for the rewritten span.</param>
     /// <param name="consumed">Number of input bytes covered.</param>
     /// <returns>True when a mention was rewritten.</returns>
     private static bool TryRewriteUserMention(
         ReadOnlySpan<byte> source,
         int offset,
+        int pending,
         IBufferWriter<byte> writer,
         out int consumed)
     {
@@ -135,14 +153,9 @@ internal static class MagicLinkRewriter
         }
 
         var trimmed = nameEnd;
-        while (trimmed > nameStart && source[trimmed - 1] is (byte)'-')
+        while (source[trimmed - 1] is (byte)'-')
         {
             trimmed--;
-        }
-
-        if (trimmed == nameStart)
-        {
-            return false;
         }
 
         // Suppress mention rewriting when the name is followed by ':' — that shape (@autoref:T:Foo,
@@ -152,6 +165,7 @@ internal static class MagicLinkRewriter
             return false;
         }
 
+        Utf8StringWriter.Write(writer, source[pending..offset], hasContinuation: true);
         writer.Write("[@"u8);
         writer.Write(source[nameStart..trimmed]);
         writer.Write("](https://github.com/"u8);
@@ -164,6 +178,7 @@ internal static class MagicLinkRewriter
     /// <summary>Tries to expand <c>#NNN</c> at <paramref name="offset"/> into a Markdown issue link against <paramref name="defaultRepo"/>.</summary>
     /// <param name="source">UTF-8 source.</param>
     /// <param name="offset">Position of the <c>#</c> byte.</param>
+    /// <param name="pending">Start of the unchanged run before this candidate.</param>
     /// <param name="defaultRepo"><c>org/repo</c> path bytes (no leading or trailing slash).</param>
     /// <param name="writer">Sink for the rewritten span.</param>
     /// <param name="consumed">Number of input bytes covered.</param>
@@ -171,6 +186,7 @@ internal static class MagicLinkRewriter
     private static bool TryRewriteIssueRef(
         ReadOnlySpan<byte> source,
         int offset,
+        int pending,
         ReadOnlySpan<byte> defaultRepo,
         IBufferWriter<byte> writer,
         out int consumed)
@@ -194,6 +210,7 @@ internal static class MagicLinkRewriter
             return false;
         }
 
+        Utf8StringWriter.Write(writer, source[pending..offset], hasContinuation: true);
         writer.Write("[#"u8);
         writer.Write(source[numberStart..numberEnd]);
         writer.Write("](https://github.com/"u8);
@@ -240,20 +257,19 @@ internal static class MagicLinkRewriter
     /// <param name="b">UTF-8 byte.</param>
     /// <returns>True for username constituents.</returns>
     private static bool IsUserNameByte(byte b) =>
-        b is >= (byte)'A' and <= (byte)'Z'
-            or >= (byte)'a' and <= (byte)'z'
-            or >= (byte)'0' and <= (byte)'9'
-            or (byte)'-';
+        AsciiByteHelpers.IsAsciiLetter(b) || AsciiByteHelpers.IsAsciiDigit(b) || b is (byte)'-';
 
     /// <summary>Tries to wrap a bare URL starting at <paramref name="offset"/>.</summary>
     /// <param name="source">UTF-8 source.</param>
     /// <param name="offset">Cursor position.</param>
+    /// <param name="pending">Start of the unchanged run before this candidate.</param>
     /// <param name="writer">Sink for the autolink-wrapped URL.</param>
     /// <param name="consumed">Number of input bytes the match covered.</param>
     /// <returns>True when a URL was rewritten.</returns>
     private static bool TryRewriteUrl(
         ReadOnlySpan<byte> source,
         int offset,
+        int pending,
         IBufferWriter<byte> writer,
         out int consumed)
     {
@@ -282,8 +298,9 @@ internal static class MagicLinkRewriter
             return false;
         }
 
+        Utf8StringWriter.Write(writer, source[pending..offset], hasContinuation: true);
         writer.Write("<"u8);
-        writer.Write(source[offset..trimmed]);
+        Utf8StringWriter.Write(writer, source[offset..trimmed], hasContinuation: true);
         writer.Write(">"u8);
         consumed = trimmed - offset;
         return true;
@@ -323,10 +340,8 @@ internal static class MagicLinkRewriter
     /// <param name="b">Byte just after the scheme.</param>
     /// <returns>True for a host/userinfo opener.</returns>
     private static bool IsUrlBodyStart(byte b) =>
-        b is >= (byte)'A' and <= (byte)'Z'
-            or >= (byte)'a' and <= (byte)'z'
-            or >= (byte)'0' and <= (byte)'9'
-            or (byte)'-' or (byte)'_' or (byte)'+' or (byte)'%';
+        AsciiByteHelpers.IsAsciiLetter(b) || AsciiByteHelpers.IsAsciiDigit(b)
+            || b is (byte)'-' or (byte)'_' or (byte)'+' or (byte)'%';
 
     /// <summary>Scans forward over URL body bytes, returning the exclusive end.</summary>
     /// <param name="source">UTF-8 source.</param>

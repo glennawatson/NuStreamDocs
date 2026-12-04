@@ -202,6 +202,112 @@ public class SyntheticNavGrafterTests
         await Assert.That(result.Children[2].RelativePath.Value).IsEqualTo("vs");
     }
 
+    /// <summary>Malformed or hidden entries contribute nothing, even when their paths create intermediate sections.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task InvalidAndHiddenEntriesLeaveExistingTreeUnchanged()
+    {
+        var root = Root();
+        SyntheticNavEntry[] entries =
+        [
+            new(default, null, null, false),
+            new("/", null, null, false),
+            new("hidden-pages/item.md", null, null, true)
+        ];
+
+        await Assert.That(SyntheticNavGrafter.Graft(root, entries, false)).IsSameReferenceAs(root);
+    }
+
+    /// <summary>Hidden nested sections and their now-empty parents drop out, while visible top-level links and filenames remain.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task HiddenNestedSectionsDoNotLeaveEmptyParents()
+    {
+        const int expectedChildren = 2;
+        SyntheticNavEntry[] entries =
+        [
+            new("notes/deep/index.md", null, null, true),
+            new("notes/deep/skipped.md", null, null, false),
+            new("index.md", null, null, false),
+            new("changelog", [], null, false)
+        ];
+
+        var root = SyntheticNavGrafter.Graft(Root(), entries, true);
+        await Assert.That(root.Children.Length).IsEqualTo(expectedChildren);
+        await Assert.That(Encoding.UTF8.GetString(root.Children[0].Title)).IsEqualTo("changelog");
+        await Assert.That(root.Children[0].IsSection).IsFalse();
+        await Assert.That(Encoding.UTF8.GetString(root.Children[1].Title)).IsEqualTo("index");
+        await Assert.That(root.Children[1].IsSection).IsFalse();
+    }
+
+    /// <summary>Existing disk pages take precedence over synthetic root pages and sections with the same stem.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task ExistingRootPageWinsNameCollisions()
+    {
+        NavNode docs = new("Disk docs", "Docs.md", false, []);
+        var root = Root(docs);
+        SyntheticNavEntry[] entries =
+        [
+            new("docs/index.md", null, null, false),
+            new("DOCS.md", null, null, false)
+        ];
+
+        await Assert.That(SyntheticNavGrafter.Graft(root, entries, false)).IsSameReferenceAs(root);
+    }
+
+    /// <summary>Section grafts reuse unchanged disk nodes, transfer page titles and add only new visible entries.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task MergeAddsVisiblePagesAndKeepsDiskSubsections()
+    {
+        const int order = 3;
+        const string keptPage = "api/keep.md";
+        const string replacedPage = "api/retitle.md";
+        var existingSection = Section("api/same", "api/same/index.md");
+        NavNode kept = new("Disk", keptPage, false, []);
+        NavNode replaced = new("Old title", replacedPage, false, []);
+        NavNode disk = new("API", "api", true, [existingSection, kept, replaced]) { Order = order };
+        SyntheticNavEntry[] entries =
+        [
+            new(ApiIndexPath, [], 0, false),
+            new(keptPage, [], null, false),
+            new(replacedPage, "New title"u8.ToArray(), null, false),
+            new("api/new.md", null, null, false),
+            new("api/hidden/index.md", null, null, true),
+            new("api/same/index.md", null, null, false),
+            new("api/added/index.md", null, null, false)
+        ];
+
+        var root = SyntheticNavGrafter.Graft(Root(disk), entries, true);
+        var api = root.Children[0];
+        const int expectedChildren = 5;
+        await Assert.That(api.Children.Length).IsEqualTo(expectedChildren);
+        await Assert.That(api.IndexPath.Value).IsEqualTo(ApiIndexPath);
+        await Assert.That(api.Order).IsEqualTo(order);
+        await Assert.That(FindChild(api, keptPage)).IsSameReferenceAs(kept);
+        await Assert.That(FindChild(api, existingSection.RelativePath.Value)).IsSameReferenceAs(existingSection);
+        await Assert.That(Encoding.UTF8.GetString(FindChild(api, replacedPage)!.Title)).IsEqualTo("New title");
+        await Assert.That(FindChild(api, "api/hidden")).IsNull();
+    }
+
+    /// <summary>Generated children without an index preserve the disk section label and unspecified order.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task GeneratedChildWithoutLandingPageKeepsDiskMetadata()
+    {
+        const string title = "Disk API";
+        const string page = "api/member.md";
+        NavNode disk = new(title, "api", true, []);
+        SyntheticNavEntry entry = new(page, null, null, false);
+        var subtree = SyntheticNavGrafter.Graft(Root(disk), [entry], false).Children[0];
+
+        await Assert.That(subtree.IndexPath.IsEmpty).IsTrue();
+        await Assert.That(subtree.Order).IsEqualTo(int.MaxValue);
+        await Assert.That(Encoding.UTF8.GetString(subtree.Title)).IsEqualTo(title);
+        await Assert.That(subtree.Children[0].RelativePath.Value).IsEqualTo(page);
+    }
+
     /// <summary>Builds a root section node with the supplied children.</summary>
     /// <param name="children">Child nodes.</param>
     /// <returns>The root node.</returns>

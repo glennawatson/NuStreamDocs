@@ -74,6 +74,7 @@ public class ExternalAssetRegistryTests
     [Arguments("https://x.test/a/b.css", ".css")]
     [Arguments("https://x.test/a.WOFF2", ".WOFF2")]
     [Arguments("https://x.test/a.svg?v=1", ".svg")]
+    [Arguments("https://x.test/a.png#fragment.fake", ".png")]
     public async Task RecognizedExtensionPreserved(string url, string expectedExt)
     {
         ExternalAssetRegistry registry = new(AssetDir);
@@ -90,6 +91,8 @@ public class ExternalAssetRegistryTests
     [Arguments("https://x.test/path.with/slashes")]
     [Arguments("https://x.test/.")]
     [Arguments("https://x.test/file.veryverylong")]
+    [Arguments("https://x.test/file.a_b")]
+    [Arguments("https://x.test")]
     [Arguments("not-a-uri")]
     public async Task UnusableExtensionStripped(string url)
     {
@@ -131,6 +134,18 @@ public class ExternalAssetRegistryTests
         var local = Encoding.UTF8.GetString(registry.GetOrAdd(ImageUrl));
         await Assert.That(local).StartsWith(AssetDirPrefix);
         await Assert.That(local.StartsWith("assets/external//", StringComparison.Ordinal)).IsFalse();
+    }
+
+    /// <summary>Verifies an all-slash prefix does not create a duplicated slash in the path.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task GetOrAdd_OnlySlashesInDirectory_ProducesSingleLeadingSlash()
+    {
+        ExternalAssetRegistry registry = new([.. "///"u8]);
+        var path = Encoding.UTF8.GetString(registry.GetOrAdd(ImageUrl));
+
+        await Assert.That(path).StartsWith("/");
+        await Assert.That(path.StartsWith("//", StringComparison.Ordinal)).IsFalse();
     }
 
     /// <summary>EntriesSnapshot exposes the registered (url, localPath) pairs.</summary>

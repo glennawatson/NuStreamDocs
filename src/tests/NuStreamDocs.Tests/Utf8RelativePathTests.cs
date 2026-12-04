@@ -79,6 +79,12 @@ public class Utf8RelativePathTests
     public async Task RootTargetFromDeepFrom() =>
         await Assert.That(Compute(PostsDirectory, "index.md")).IsEqualTo("../../index.md");
 
+    /// <summary>A root directory target has no suffix after the parent hops.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task RootDirectoryTargetHasOnlyParentHops() =>
+        await Assert.That(Compute(PostsDirectory, string.Empty)).IsEqualTo("../../");
+
     /// <summary>Convenience wrapper that runs WriteRelative against UTF-8 string inputs.</summary>
     /// <param name="from">Forward-slashed source-directory text.</param>
     /// <param name="target">Forward-slashed target-path text.</param>

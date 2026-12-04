@@ -46,6 +46,26 @@ public class KeysRewriterTests
         await Assert.That(Rewrite("++foo++"))
             .IsEqualTo("<span class=\"keys\"><kbd class=\"key-foo\">foo</kbd></span>");
 
+    /// <summary>Only ASCII letters, digits, and hyphens survive lowercasing and sanitizing a custom key class.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task UnknownToken_SanitizesOnlyItsClass() =>
+        await Assert.That(Rewrite("++Az09-/;`{é++"))
+            .IsEqualTo("<span class=\"keys\"><kbd class=\"key-az09-------\">Az09-/;`{é</kbd></span>");
+
+    /// <summary>A key longer than the stack buffer renders as a single custom key with its label intact.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task UnknownToken_WhenLong_StillRendersWholeLabel()
+    {
+        const int LabelLength = 200;
+        var label = new string('Q', LabelLength);
+        var className = new string('q', LabelLength);
+
+        await Assert.That(Rewrite($"++{label}++"))
+            .IsEqualTo($"<span class=\"keys\"><kbd class=\"key-{className}\">{label}</kbd></span>");
+    }
+
     /// <summary>Arrows render with their Unicode glyph labels.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -79,14 +99,23 @@ public class KeysRewriterTests
     public async Task WhitespaceAfterOpenIsNotAShortcut() =>
         await Assert.That(Rewrite("a++ b ++c")).IsEqualTo("a++ b ++c");
 
-    /// <summary>Plain text round-trips.</summary>
+    /// <summary>Empty and multiline shortcuts do not produce key markup.</summary>
+    /// <param name="input">Markdown with an incomplete or misplaced marker.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task PlainTextRoundTrips()
-    {
-        const string Source = "No shortcuts here.";
-        await Assert.That(Rewrite(Source)).IsEqualTo(Source);
-    }
+    [Arguments("++++")]
+    [Arguments("++\nctrl++")]
+    [Arguments("++ctrl\nenter++")]
+    public async Task InvalidShortcut_RoundTripsUnchanged(string input) =>
+        await Assert.That(Rewrite(input)).IsEqualTo(input);
+
+    /// <summary>Plain text round-trips.</summary>
+    /// <param name="source">Text without shortcuts, including a stray fence character.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("No shortcuts here.")]
+    [Arguments("Approximately ~5 minutes.")]
+    public async Task PlainTextRoundTrips(string source) => await Assert.That(Rewrite(source)).IsEqualTo(source);
 
     /// <summary>Empty input yields empty output.</summary>
     /// <returns>Async test.</returns>

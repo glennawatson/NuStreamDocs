@@ -29,6 +29,12 @@ public class MermaidPluginTests
     [Test]
     public async Task NameIsStable() => await Assert.That(new MermaidPlugin().Name.SequenceEqual(MermaidLanguage)).IsTrue();
 
+    /// <summary>Mermaid uses the normal phase for rewriting rendered code blocks.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task PostRenderPriority_IsNormal() =>
+        await Assert.That(new MermaidPlugin().PostRenderPriority).IsEqualTo(PluginPriority.Normal);
+
     /// <summary>PostRender rewrites <c>language-mermaid</c> code blocks.</summary>
     /// <returns>Async test.</returns>
     [Test]

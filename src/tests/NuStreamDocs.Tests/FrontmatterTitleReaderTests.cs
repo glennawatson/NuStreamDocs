@@ -23,6 +23,32 @@ public class FrontmatterTitleReaderTests
         await Assert.That(bytes is not null && bytes.AsSpan().SequenceEqual("Hello"u8)).IsTrue();
     }
 
+    /// <summary>A UTF-8 byte-order mark before the opening delimiter does not hide the metadata.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task ReadsBothFieldsFromUtf8WithBom()
+    {
+        using var fixture = await TempFile.WriteAsync("\uFEFF---\r\ntitle: Visible\r\norder: 2\r\n---\r\n");
+
+        await Assert.That(ReadString(fixture.Path)).IsEqualTo("Visible");
+        await Assert.That(FrontmatterOrderReader.TryRead(fixture.Path, out _)).IsTrue();
+    }
+
+    /// <summary>Nested values do not take precedence over the page's top-level metadata.</summary>
+    /// <param name="yaml">Frontmatter mapping containing both nested and root values.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("---\nmenu:\n  title: Nested\n  order: -1\ntitle: Visible\norder: 1\n---\n")]
+    [Arguments("---\n# layout\n  menu:\n    title: Nested\n    order: -1\n  title: Visible\n  order: 1\n---\n")]
+    public async Task ReadsRootValuesInsteadOfNestedValues(string yaml)
+    {
+        using var fixture = await TempFile.WriteAsync(yaml);
+
+        await Assert.That(ReadString(fixture.Path)).IsEqualTo("Visible");
+        await Assert.That(FrontmatterOrderReader.TryRead(fixture.Path, out var order)).IsTrue();
+        await Assert.That(order).IsEqualTo(1);
+    }
+
     /// <summary>Capitalised <c>Title:</c> (Wyam convention) is honoured when no lower-case key is present.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -74,6 +100,22 @@ public class FrontmatterTitleReaderTests
             $"smkd-nofile-{Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture)}");
         await Assert.That(ReadString(missing)).IsNull();
         await Assert.That(FrontmatterTitleReader.ReadBytes((FilePath)missing)).IsNull();
+    }
+
+    /// <summary>Disk-backed title and order lookups tolerate a path that is a directory or no longer exists.</summary>
+    /// <param name="useDirectory">Whether the unreadable path names a directory.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task NoPageMetadataWhenThePathCannotBeRead(bool useDirectory)
+    {
+        using var fixture = TempBuildFixture.Create();
+        FilePath path = useDirectory ? fixture.Input : Path.Join(fixture.Input, "removed", "page.md");
+
+        await Assert.That(FrontmatterTitleReader.ReadBytes(path)).IsNull();
+        await Assert.That(FrontmatterOrderReader.TryRead(path, out var order)).IsFalse();
+        await Assert.That(order).IsEqualTo(0);
     }
 
     /// <summary><see cref="FrontmatterTitleReader.ReadBytes"/> rejects empty paths.</summary>

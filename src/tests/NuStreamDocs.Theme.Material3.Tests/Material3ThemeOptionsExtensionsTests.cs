@@ -50,8 +50,57 @@ public class Material3ThemeOptionsExtensionsTests
     public async Task ByteOverloadsStoreVerbatim()
     {
         byte[] siteName = [.. "Verbatim"u8];
-        var updated = Material3ThemeOptions.Default.WithSiteName(siteName);
+        byte[] logo = [.. "logo.svg"u8];
+        byte[] favicon = [.. "icon.svg"u8];
+        byte[] siteUrl = [.. SiteUrlBytes];
+        byte[] language = [.. "de"u8];
+        byte[] copyright = [.. "Example Copyright"u8];
+        byte[] copyrightHtml = [.. "<small>Example</small>"u8];
+        byte[] footer = [.. "partials/footer.html"u8];
+        byte[] repoUrl = [.. "https://example.test/repo"u8];
+        byte[] editUri = [.. EditPrefixBytes];
+        byte[] assetRoot = [.. AssetRootBytes];
+        byte[] cdnRoot = [.. CdnRootBytes];
+
+        var updated = Material3ThemeOptions.Default
+            .WithSiteName(siteName)
+            .WithLogo(logo)
+            .WithFavicon(favicon)
+            .WithSiteUrl(siteUrl)
+            .WithLanguage(language)
+            .WithCopyright(copyright)
+            .WithCopyrightHtml(copyrightHtml)
+            .WithFooterPartial(footer)
+            .WithRepoUrl(repoUrl)
+            .WithEditUri(editUri)
+            .WithEmbeddedAssetRoot(assetRoot)
+            .WithCdnRoot(cdnRoot);
+
         await Assert.That(updated.SiteName).IsSameReferenceAs(siteName);
+        await Assert.That(updated.Logo).IsSameReferenceAs(logo);
+        await Assert.That(updated.Favicon).IsSameReferenceAs(favicon);
+        await Assert.That(updated.SiteUrl).IsSameReferenceAs(siteUrl);
+        await Assert.That(updated.Language).IsSameReferenceAs(language);
+        await Assert.That(updated.Copyright).IsSameReferenceAs(copyright);
+        await Assert.That(updated.CopyrightHtml).IsSameReferenceAs(copyrightHtml);
+        await Assert.That(updated.FooterPartialPath).IsSameReferenceAs(footer);
+        await Assert.That(updated.RepoUrl).IsSameReferenceAs(repoUrl);
+        await Assert.That(updated.EditUri).IsSameReferenceAs(editUri);
+        await Assert.That(updated.EmbeddedAssetRoot).IsSameReferenceAs(assetRoot);
+        await Assert.That(updated.CdnRoot).IsSameReferenceAs(cdnRoot);
+    }
+
+    /// <summary>Footer settings copy borrowed path bytes and preserve the requested navigation scope.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task FooterSettings_CopyPartialPathAndSelectSectionScope()
+    {
+        var scope = Material3ThemeOptions.Default
+            .WithFooterPartial("footer.md"u8)
+            .WithSectionScopedFooter(true);
+
+        await Assert.That(scope.FooterPartialPath.AsSpan().SequenceEqual("footer.md"u8)).IsTrue();
+        await Assert.That(scope.SectionScopedFooter).IsTrue();
     }
 
     /// <summary>Defaults are byte-shaped.</summary>

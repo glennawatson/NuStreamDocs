@@ -18,8 +18,7 @@ public static class PageAuditor
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        // Meta-refresh redirect stubs are bouncers, not real content — auditing them is noise.
-        if (html.IndexOf("http-equiv=\"refresh\""u8) >= 0)
+        if (html.IndexOf("http-equiv=\"refresh\""u8) >= 0 && HasRefreshMetadata(html))
         {
             return [];
         }
@@ -30,5 +29,23 @@ public static class PageAuditor
         InteractiveAudit.Check(html, page, options, findings);
         ScriptAudit.Check(html, page, options, findings);
         return [.. findings];
+    }
+
+    /// <summary>Distinguishes actual refresh metadata from examples and ordinary text in the page.</summary>
+    /// <param name="html">The rendered page HTML.</param>
+    /// <returns>True when a meta element declares a refresh.</returns>
+    private static bool HasRefreshMetadata(ReadOnlySpan<byte> html)
+    {
+        HtmlTagCursor cursor = new(html);
+        while (cursor.MoveNext())
+        {
+            if (!cursor.IsEndTag && AsciiByteHelpers.EqualsIgnoreAsciiCase(cursor.Name, "meta"u8)
+                && cursor.TryGetAttribute("http-equiv"u8, out var value) && AsciiByteHelpers.EqualsIgnoreAsciiCase(value, "refresh"u8))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

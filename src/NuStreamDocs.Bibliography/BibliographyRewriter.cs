@@ -80,6 +80,35 @@ internal static class BibliographyRewriter
         }
     }
 
+    /// <summary>Splits a locator into its kind and source-absolute value offsets.</summary>
+    /// <param name="bytes">Locator bytes, optionally surrounded by whitespace.</param>
+    /// <param name="bytesSourceOffset">Source offset of the first locator byte.</param>
+    /// <returns>The parsed locator.</returns>
+    internal static CitationLocator ParseLocator(ReadOnlySpan<byte> bytes, int bytesSourceOffset)
+    {
+        TrimAsciiBounds(bytes, out var trimStart, out var trimEnd);
+        if (trimStart == trimEnd)
+        {
+            return CitationLocator.None;
+        }
+
+        var trimmed = bytes[trimStart..trimEnd];
+        var spaceIdx = trimmed.IndexOf((byte)' ');
+        if (spaceIdx < 0)
+        {
+            return new(LocatorKind.None, bytesSourceOffset + trimStart, trimEnd - trimStart);
+        }
+
+        var labelSpan = trimmed[..spaceIdx];
+        var afterLabel = SkipSpaces(trimmed, spaceIdx + 1);
+        var kind = LocatorLabel.Classify(labelSpan);
+
+        // Unrecognized labels need the whole locator so the style can write them verbatim.
+        return kind is LocatorKind.Other
+            ? new(kind, bytesSourceOffset + trimStart, trimEnd - trimStart)
+            : new(kind, bytesSourceOffset + trimStart + afterLabel, trimEnd - trimStart - afterLabel);
+    }
+
     /// <summary>Walks <paramref name="source"/> body bytes, replacing every recognized <c>[@key]</c> marker with the style's in-text references.</summary>
     /// <param name="source">UTF-8 source.</param>
     /// <param name="body">Pooled body writer.</param>
@@ -140,18 +169,12 @@ internal static class BibliographyRewriter
             return true;
         }
 
-        if (cursor >= source.Length || source[cursor] is not (byte)'`')
+        if (source[cursor] is not (byte)'`')
         {
             return false;
         }
 
-        var inlineEnd = MarkdownCodeScanner.ConsumeInlineCode(source, cursor);
-        if (inlineEnd <= cursor)
-        {
-            return false;
-        }
-
-        afterCode = inlineEnd;
+        afterCode = MarkdownCodeScanner.ConsumeInlineCode(source, cursor);
         return true;
     }
 
@@ -363,7 +386,7 @@ internal static class BibliographyRewriter
         out int num,
         [MaybeNullWhen(false)] out CitationEntry entry)
     {
-        if (!state.Database.TryGet(keySpan, out var resolved) || resolved is null)
+        if (!state.Database.TryGet(keySpan, out var resolved))
         {
             state.Missing?.Invoke(Encoding.UTF8.GetString(keySpan));
             num = 0;
@@ -385,37 +408,6 @@ internal static class BibliographyRewriter
         num = state.AssignedCount;
         entry = resolved;
         return true;
-    }
-
-    /// <summary>Splits a locator span into kind plus source-absolute value offsets.</summary>
-    /// <param name="bytes">Raw locator bytes (may have leading/trailing whitespace).</param>
-    /// <param name="bytesSourceOffset">Absolute offset of <paramref name="bytes"/>'s first byte within the rewriter's source span.</param>
-    /// <returns>The parsed locator.</returns>
-    private static CitationLocator ParseLocator(ReadOnlySpan<byte> bytes, int bytesSourceOffset)
-    {
-        TrimAsciiBounds(bytes, out var trimStart, out var trimEnd);
-        if (trimStart == trimEnd)
-        {
-            return CitationLocator.None;
-        }
-
-        var trimmed = bytes[trimStart..trimEnd];
-        var spaceIdx = trimmed.IndexOf((byte)' ');
-        if (spaceIdx < 0)
-        {
-            return new(LocatorKind.None, bytesSourceOffset + trimStart, trimEnd - trimStart);
-        }
-
-        var labelSpan = trimmed[..spaceIdx];
-        var afterLabel = SkipSpaces(trimmed, spaceIdx + 1);
-        var kind = LocatorLabel.Classify(labelSpan);
-
-        // Unrecognized labels (Other) keep the entire trimmed slice — including the original label + space —
-        // so the style writes "label value" verbatim. Recognized kinds emit their own canonical prefix and
-        // only need the value bytes.
-        return kind is LocatorKind.Other
-            ? new(kind, bytesSourceOffset + trimStart, trimEnd - trimStart)
-            : new(kind, bytesSourceOffset + trimStart + afterLabel, trimEnd - trimStart - afterLabel);
     }
 
     /// <summary>Computes the trimmed inner bounds of <paramref name="bytes"/> by stepping past leading and trailing ASCII spaces / tabs.</summary>
@@ -487,11 +479,6 @@ internal static class BibliographyRewriter
         ICitationStyle style,
         IBufferWriter<byte> writer)
     {
-        if (state.AssignedCount is 0)
-        {
-            return;
-        }
-
         Write(writer, SectionBreak);
         for (var n = 1; n <= state.AssignedCount; n++)
         {
@@ -511,11 +498,6 @@ internal static class BibliographyRewriter
     /// <param name="writer">UTF-8 sink.</param>
     private static void EmitBibliography(ResolveState state, ICitationStyle style, IBufferWriter<byte> writer)
     {
-        if (state.UniqueCount is 0)
-        {
-            return;
-        }
-
         Write(writer, SectionBreak);
         Write(writer, BibliographyHeading);
         for (var i = 0; i < state.UniqueCount; i++)
@@ -533,11 +515,7 @@ internal static class BibliographyRewriter
     private static void WriteInt(int value, IBufferWriter<byte> writer)
     {
         Span<byte> buffer = stackalloc byte[16];
-        if (!Utf8Formatter.TryFormat(value, buffer, out var written))
-        {
-            return;
-        }
-
+        _ = Utf8Formatter.TryFormat(value, buffer, out var written);
         Write(writer, buffer[..written]);
     }
 
@@ -615,27 +593,11 @@ internal static class BibliographyRewriter
         }
 
         /// <summary>Returns rented buffers to the array pool.</summary>
-        public void ReturnToPool()
+        public readonly void ReturnToPool()
         {
-            if (EntryByNum is not null)
-            {
-                ArrayPool<CitationEntry>.Shared.Return(EntryByNum, true);
-                EntryByNum = null!;
-            }
-
-            if (LocatorByNum is not null)
-            {
-                ArrayPool<CitationLocator>.Shared.Return(LocatorByNum, true);
-                LocatorByNum = null!;
-            }
-
-            if (Unique is null)
-            {
-                return;
-            }
-
+            ArrayPool<CitationEntry>.Shared.Return(EntryByNum, true);
+            ArrayPool<CitationLocator>.Shared.Return(LocatorByNum, true);
             ArrayPool<CitationEntry>.Shared.Return(Unique, true);
-            Unique = null!;
         }
 
         /// <summary>Captures the current counts for a roll-back point.</summary>

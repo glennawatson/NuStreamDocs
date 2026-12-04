@@ -16,6 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="NuStreamDocs.Benchmarks"/>
     <InternalsVisibleTo Include="NuStreamDocs.Search.Tests"/>
     <InternalsVisibleTo Include="NuStreamDocs.Search.Pagefind.Tests"/>
     <InternalsVisibleTo Include="NuStreamDocs.Search.Lunr.Tests"/>

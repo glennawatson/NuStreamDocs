@@ -73,15 +73,30 @@ public class MaterialThemeOptionsExtensionsTests
         byte[] siteName = [.. "Bytes"u8];
         byte[] siteUrl = [.. "https://b.example"u8];
         byte[] cdnRoot = [.. "https://cdn.b"u8];
+        byte[] language = [.. LanguageBytes];
+        byte[] copyright = [.. CopyrightTextBytes];
+        byte[] repoUrl = [.. RepositoryUrlBytes];
+        byte[] editUri = [.. EditPrefixBytes];
+        byte[] assetRoot = [.. AssetRootBytes];
 
         var updated = MaterialThemeOptions.Default
             .WithSiteName(siteName)
             .WithSiteUrl(siteUrl)
-            .WithCdnRoot(cdnRoot);
+            .WithCdnRoot(cdnRoot)
+            .WithLanguage(language)
+            .WithCopyright(copyright)
+            .WithRepoUrl(repoUrl)
+            .WithEditUri(editUri)
+            .WithEmbeddedAssetRoot(assetRoot);
 
         await Assert.That(updated.SiteName).IsSameReferenceAs(siteName);
         await Assert.That(updated.SiteUrl).IsSameReferenceAs(siteUrl);
         await Assert.That(updated.CdnRoot).IsSameReferenceAs(cdnRoot);
+        await Assert.That(updated.Language).IsSameReferenceAs(language);
+        await Assert.That(updated.Copyright).IsSameReferenceAs(copyright);
+        await Assert.That(updated.RepoUrl).IsSameReferenceAs(repoUrl);
+        await Assert.That(updated.EditUri).IsSameReferenceAs(editUri);
+        await Assert.That(updated.EmbeddedAssetRoot).IsSameReferenceAs(assetRoot);
     }
 
     /// <summary>Defaults preserve sane shapes for the byte fields.</summary>

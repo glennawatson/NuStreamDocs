@@ -4,6 +4,8 @@
 
 using System.Net;
 using System.Text;
+using System.Text.Json;
+using CsCheck;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Common;
 
@@ -23,6 +25,77 @@ public class LoaderTests
 
     /// <summary>Gets the configured request header name as UTF-8 bytes.</summary>
     private static ReadOnlySpan<byte> LoaderHeaderBytes => "X-Loader"u8;
+
+    /// <summary>Decoded JSON string and scalar fields produce the same routes, regardless of escape representation.</summary>
+    /// <param name="cancellationToken">Cancellation for temporary files and content loading.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task FileLoader_GeneratedJsonScalarsAndBody_UseDecodedValues(CancellationToken cancellationToken)
+    {
+        const int Samples = 64;
+        const string Fixture = "catalog.json";
+        var words = Gen.String[Gen.Char['a', 'z'], 1, 16];
+        var root = new DirectoryPath(Path.Combine(Path.GetTempPath(), $"nd-content-model-{Guid.NewGuid():N}")).Create();
+        try
+        {
+            await Gen.Select(words, Gen.Int[1, 1000], Gen.Bool, Gen.Bool).SampleAsync(
+                async (word, index, active, nested) =>
+                {
+                    var slug = $"café-{word}";
+                    var body = $"# {word}\n\nCrème brûlée \"{word}\".";
+                    var literal = active ? "true" : "false";
+                    var escapedSlug = JsonEncodedText.Encode(slug);
+                    var escapedBody = JsonEncodedText.Encode(body);
+                    var entries = FormattableString.Invariant($$"""[{"slug":"{{escapedSlug}}","index":{{index}},"active":{{literal}},"body":"{{escapedBody}}"},{"body":"skip"},0]""");
+                    var json = nested ? $$$"""{"data":{"entries":{{{entries}}}}}""" : entries;
+                    await root.File(Fixture).WriteAllBytesAsync(Encoding.UTF8.GetBytes(json), cancellationToken);
+
+                    var mapping = ContentMapping.ForRoute("p/{slug}-{index}-{active}/{slug}.md"u8)
+                        .WithBodyKey("body"u8).WithFrontmatterKeys([[.. "active"u8]]);
+                    mapping = nested ? mapping.WithCollectionPointer("data.entries"u8) : mapping;
+                    var pages = await new FileContentLoader(new(Fixture), mapping).LoadAsync(new(root), cancellationToken);
+                    await Assert.That(pages).HasSingleItem();
+                    await Assert.That(pages[0].RelativePath.Value).IsEqualTo($"p/{slug}-{index}-{literal}/{slug}.md");
+                    await Assert.That(Encoding.UTF8.GetString(pages[0].MarkdownBytes)).IsEqualTo($"---\nactive: {literal}\n---\n\n{body}\n");
+                },
+                iter: Samples,
+                threads: 1);
+        }
+        finally
+        {
+            root.DeleteRecursive(true);
+        }
+    }
+
+    /// <summary>Raw document loading retains input order, assigned routes, and exact remote Markdown bytes.</summary>
+    /// <param name="cancellationToken">Cancellation for the in-process HTTP transport.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task RawDocumentLoader_GeneratedRemotePages_PreservesRoutesAndOrder(CancellationToken cancellationToken)
+    {
+        const int Samples = 48;
+        var words = Gen.String[Gen.Char['a', 'z'], 1, 16];
+        await Gen.Select(words, Gen.Bool).SampleAsync(
+            async (word, reversed) =>
+            {
+                var first = new RawDocumentEntry((UrlPath)$"https://content.example.test/{word}/a.md", new($"a/{word}.md"));
+                var second = new RawDocumentEntry((UrlPath)$"https://content.example.test/{word}/z.md", new($"z/{word}.md"));
+                RawDocumentEntry[] entries = reversed ? [second, first] : [first, second];
+                static string Markdown(Uri url) => $"# Café {url.AbsolutePath}\n\nA source line.\r\n";
+                using var fixture = new HttpClientFixture(static request => (HttpStatusCode.OK, Markdown(request.RequestUri!)));
+                var loader = new RawDocumentContentLoader(entries, [], () => fixture.Client, NullLogger.Instance);
+
+                var pages = await loader.LoadAsync(new(default), cancellationToken);
+
+                await Assert.That(pages.Length).IsEqualTo(entries.Length);
+                for (var i = 0; i < entries.Length; i++)
+                {
+                    await Assert.That(pages[i].RelativePath).IsEqualTo(entries[i].RoutePath);
+                    await Assert.That(Encoding.UTF8.GetString(pages[i].MarkdownBytes)).IsEqualTo(Markdown(new(entries[i].Url.Value)));
+                }
+            },
+            iter: Samples);
+    }
 
     /// <summary>The file loader reads a JSON array and produces pages.</summary>
     /// <returns>Async test.</returns>
@@ -49,21 +122,26 @@ public class LoaderTests
         }
     }
 
-    /// <summary>The file loader reads a YAML array and produces pages.</summary>
-    /// <returns>Async test.</returns>
+    /// <summary>The file loader reads both YAML extensions from rooted or root-relative paths.</summary>
+    /// <param name="relative">Whether the filename is relative to the build input.</param>
+    /// <param name="cancellationToken">Token that cancels the file write and load.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task FileLoaderReadsYaml()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task FileLoaderReadsYaml(bool relative, CancellationToken cancellationToken)
     {
         var dir = Directory.CreateTempSubdirectory("nstd-cl-");
         try
         {
-            var path = Path.Combine(dir.FullName, "data.yaml");
-            await File.WriteAllTextAsync(path, "posts:\n  - slug: b\n    title: B\n");
+            var fileName = relative ? "data.YmL" : "data.yaml";
+            var path = Path.Combine(dir.FullName, fileName);
+            await File.WriteAllTextAsync(path, "posts:\n  - slug: b\n    title: B\n", cancellationToken);
             var loader = new FileContentLoader(
-                new(path),
+                new(relative ? fileName : path),
                 ContentMapping.ForRoute(SlugRoute).WithCollectionPointer("posts"u8));
 
-            var pages = await loader.LoadAsync(new(default), CancellationToken.None);
+            var pages = await loader.LoadAsync(new(dir.FullName), cancellationToken);
 
             await Assert.That(pages.Length).IsEqualTo(1);
             await Assert.That(pages[0].RelativePath.Value).IsEqualTo("p/b.md");
@@ -74,18 +152,27 @@ public class LoaderTests
         }
     }
 
-    /// <summary>The file loader throws when the source file is missing.</summary>
-    /// <returns>Async test.</returns>
+    /// <summary>The file loader throws for a missing source with or without a rooted path.</summary>
+    /// <param name="rooted">Whether the missing path is absolute.</param>
+    /// <param name="cancellationToken">Token that cancels the load.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task FileLoaderThrowsWhenMissing()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task FileLoaderThrowsWhenMissing(bool rooted, CancellationToken cancellationToken)
     {
-        var loader =
-            new FileContentLoader(
-                new(Path.Combine(Path.GetTempPath(), $"nstd-missing-{Guid.NewGuid():N}.json")),
-                ContentMapping.ForRoute(SlugRoute));
-        await Assert.That(async () => _ = await loader.LoadAsync(new(default), CancellationToken.None))
+        var fileName = $"nstd-missing-{Guid.NewGuid():N}.json";
+        var path = rooted ? Path.Combine(Path.GetTempPath(), fileName) : fileName;
+        var loader = new FileContentLoader(new(path), ContentMapping.ForRoute(SlugRoute));
+        await Assert.That(async () => _ = await loader.LoadAsync(new(default), cancellationToken))
             .Throws<ContentLoaderException>();
     }
+
+    /// <summary>A default error has no underlying exception when no cause is supplied.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ContentLoaderException_DefaultConstructor_HasNoInnerException() =>
+        await Assert.That(new ContentLoaderException().InnerException).IsNull();
 
     /// <summary>The HTTP loader GETs a JSON endpoint and maps the response.</summary>
     /// <returns>Async test.</returns>
@@ -162,6 +249,19 @@ public class LoaderTests
         await Assert.That(pages.Length).IsEqualTo(1);
         await Assert.That(pages[0].RelativePath.Value).IsEqualTo("guide/remote.md");
         await Assert.That(Encoding.UTF8.GetString(pages[0].MarkdownBytes)).IsEqualTo(Markdown);
+    }
+
+    /// <summary>A raw-document loader with no entries does not need any HTTP requests.</summary>
+    /// <param name="cancellationToken">Token that cancels the load.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task RawDocumentLoader_EmptyEntries_ReturnsNoPages(CancellationToken cancellationToken)
+    {
+        var loader = new RawDocumentContentLoader([]);
+        var pages = await loader.LoadAsync(new(default), cancellationToken);
+
+        await Assert.That(loader.Name.SequenceEqual("raw-document"u8)).IsTrue();
+        await Assert.That(pages).IsEmpty();
     }
 
     /// <summary>Default transports remain usable across repeated loads.</summary>
@@ -267,8 +367,24 @@ public class LoaderTests
         bool rawDocument,
         UrlPath endpoint,
         (byte[] Name, byte[] Value)[] headers,
-        Func<HttpClient>? clientFactory) =>
-        rawDocument
-            ? new RawDocumentContentLoader([new(endpoint, new("remote.md"))], headers, clientFactory, NullLogger.Instance)
-            : new HttpContentLoader(endpoint, [], headers, ContentMapping.ForRoute("{slug}.md"u8).WithBodyKey("body"u8), clientFactory, NullLogger.Instance);
+        Func<HttpClient>? clientFactory)
+    {
+        if (rawDocument)
+        {
+            RawDocumentEntry[] entries = [new(endpoint, new("remote.md"))];
+            return clientFactory is null
+                ? new RawDocumentContentLoader(entries, headers, NullLogger.Instance)
+                : new RawDocumentContentLoader(entries, headers, clientFactory, NullLogger.Instance);
+        }
+
+        var mapping = ContentMapping.ForRoute("{slug}.md"u8).WithBodyKey("body"u8);
+        if (clientFactory is not null)
+        {
+            return new HttpContentLoader(endpoint, [], headers, mapping, clientFactory, NullLogger.Instance);
+        }
+
+        return headers.Length is 0
+            ? new HttpContentLoader(endpoint, mapping)
+            : new HttpContentLoader(endpoint, [], headers, mapping, NullLogger.Instance);
+    }
 }

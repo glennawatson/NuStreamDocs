@@ -125,6 +125,17 @@ public class Phase2BatchLexerTests
             .IsTrue();
     }
 
+    /// <summary>Lua long comments ignore mismatched close delimiters.</summary>
+    /// <param name="source">Comment at the start of the source.</param>
+    /// <param name="tokenClass">Expected first-token classification.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("--[==[body ]=] and ]] ]==]", TokenClass.CommentMulti)]
+    [Arguments("--[=[body ]=", TokenClass.CommentSingle)]
+    [Arguments("--[=not a long opener", TokenClass.CommentSingle)]
+    public async Task LuaLongCommentsRequireMatchingDelimiters(string source, TokenClass tokenClass) =>
+        await Assert.That(LuaLexer.Instance.FirstToken(source)).IsEqualTo((source, tokenClass));
+
     /// <summary>Registry resolves the new aliases to their lexers.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

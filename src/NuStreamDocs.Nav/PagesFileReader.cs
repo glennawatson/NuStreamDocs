@@ -82,7 +82,7 @@ internal static class PagesFileReader
         {
             var lineEnd = Utf8LineSpan.LfLineEnd(source, cursor);
             var line = source[cursor..lineEnd];
-            var trimmed = YamlByteScanner.TrimLeading(line);
+            var trimmed = YamlByteScanner.TrimWhitespace(line);
             if (trimmed.IsEmpty)
             {
                 cursor = lineEnd;
@@ -94,7 +94,7 @@ internal static class PagesFileReader
                 break;
             }
 
-            var entry = ReadScalar(YamlByteScanner.TrimLeading(trimmed[1..]));
+            var entry = ReadScalar(trimmed[1..]);
             if (entry.Length > 0)
             {
                 entries.Add(SplitTitleAndPath(entry));

@@ -33,7 +33,7 @@ internal sealed class UrlPatternMatcher
     }
 
     /// <summary>Gets a value indicating whether any patterns are configured.</summary>
-    public bool HasPatterns => _patterns is [_, ..];
+    public bool HasPatterns => _patterns.Length is not 0;
 
     /// <summary>Returns true when at least one configured pattern matches <paramref name="url"/>.</summary>
     /// <param name="url">Candidate UTF-8 URL bytes.</param>

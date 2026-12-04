@@ -75,14 +75,13 @@ public sealed class CspPlugin : IPagePostRenderPlugin
             }
         }
 
-        var csp = CspBuilder.BuildForMetaElement(scriptHashes, styleHashes, _options);
         context.Output.Write(html[..insertAt]);
         context.Output.Write("<meta http-equiv=\""u8);
         context.Output.Write(_options.Mode == CspMode.ReportOnly
             ? "Content-Security-Policy-Report-Only"u8
             : "Content-Security-Policy"u8);
         context.Output.Write("\" content=\""u8);
-        WriteAttributeEscaped(context.Output, csp);
+        CspBuilder.WriteMetaAttribute(scriptHashes, styleHashes, _options, context.Output);
         context.Output.Write("\">\n"u8);
         context.Output.Write(html[insertAt..]);
     }
@@ -99,7 +98,7 @@ public sealed class CspPlugin : IPagePostRenderPlugin
             return headClose;
         }
 
-        var tagEnd = html[headOpen..headClose].IndexOf((byte)'>');
+        var tagEnd = Utf8HtmlScanner.FindClosingAngle(html[headOpen..headClose]);
         if (tagEnd < 0)
         {
             return headClose;
@@ -112,7 +111,7 @@ public sealed class CspPlugin : IPagePostRenderPlugin
             return afterHead;
         }
 
-        var charsetEnd = html[next..headClose].IndexOf((byte)'>');
+        var charsetEnd = Utf8HtmlScanner.FindClosingAngle(html[next..headClose]);
         return charsetEnd < 0 ? afterHead : next + charsetEnd + 1;
     }
 
@@ -141,26 +140,5 @@ public sealed class CspPlugin : IPagePostRenderPlugin
         }
 
         return -1;
-    }
-
-    /// <summary>Writes <paramref name="value"/> into an HTML double-quoted attribute, escaping <c>&amp;</c> and <c>"</c>.</summary>
-    /// <param name="sink">Destination.</param>
-    /// <param name="value">UTF-8 bytes to write.</param>
-    private static void WriteAttributeEscaped(IBufferWriter<byte> sink, byte[] value)
-    {
-        var start = 0;
-        for (var i = 0; i < value.Length; i++)
-        {
-            if (value[i] is not ((byte)'&' or (byte)'"'))
-            {
-                continue;
-            }
-
-            sink.Write(value.AsSpan(start, i - start));
-            sink.Write(value[i] == (byte)'&' ? "&amp;"u8 : "&quot;"u8);
-            start = i + 1;
-        }
-
-        sink.Write(value.AsSpan(start));
     }
 }

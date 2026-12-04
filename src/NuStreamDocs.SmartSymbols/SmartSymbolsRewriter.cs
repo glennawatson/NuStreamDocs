@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Runtime.CompilerServices;
+using NuStreamDocs.Common;
 using NuStreamDocs.Markdown.Common;
 
 namespace NuStreamDocs.SmartSymbols;
@@ -26,6 +27,9 @@ internal static class SmartSymbolsRewriter
 
     /// <summary>Offset of the third character in a three-byte suffix (e.g. the trailing <c>&gt;</c> in <c>&lt;--&gt;</c>).</summary>
     private const int SuffixThirdByteOffset = 3;
+
+    /// <summary>Bytes that can start symbol substitutions or code.</summary>
+    private static readonly SearchValues<byte> ScanBytes = CodeAwareRewriter.CreateScanBytes("(+=-<cC13"u8);
 
     /// <summary>Gets the UTF-8 encoding of <c>©</c>.</summary>
     private static ReadOnlySpan<byte> Copyright => "©"u8;
@@ -77,7 +81,7 @@ internal static class SmartSymbolsRewriter
     /// <param name="writer">UTF-8 sink.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void Rewrite(ReadOnlySpan<byte> source, IBufferWriter<byte> writer) =>
-        CodeAwareRewriter.Run(source, writer, TrySubstitute);
+        CodeAwareRewriter.Run(source, writer, TrySubstitute, ScanBytes);
 
     /// <summary>Tries every smart-symbol pattern at <paramref name="offset"/>; emits the replacement and reports the consumed byte count on success.</summary>
     /// <param name="source">UTF-8 source.</param>
@@ -85,7 +89,7 @@ internal static class SmartSymbolsRewriter
     /// <param name="writer">Sink.</param>
     /// <param name="consumed">Number of input bytes the match covered.</param>
     /// <returns>True when a substitution fired.</returns>
-    private static bool TrySubstitute(
+    internal static bool TrySubstitute(
         ReadOnlySpan<byte> source,
         int offset,
         IBufferWriter<byte> writer,
@@ -198,10 +202,10 @@ internal static class SmartSymbolsRewriter
         offset + SuffixSecondByteOffset >= source.Length
         || source[offset + SuffixSecondByteOffset] is not (byte)')'
             ? default
-            : source[offset + 1] switch
+            : AsciiByteHelpers.ToAsciiLowerByte(source[offset + 1]) switch
             {
-                (byte)'c' or (byte)'C' => Copyright,
-                (byte)'r' or (byte)'R' => Registered,
+                (byte)'c' => Copyright,
+                (byte)'r' => Registered,
                 _ => default
             };
 
@@ -336,14 +340,15 @@ internal static class SmartSymbolsRewriter
     /// <param name="stroke">Either <c>-</c> or <c>=</c>.</param>
     /// <param name="bidirectional">True when the suffix is <c>&gt;</c>.</param>
     /// <returns>UTF-8 bytes of the chosen glyph.</returns>
-    private static ReadOnlySpan<byte> ArrowForLt(byte stroke, bool bidirectional) =>
-        (stroke, bidirectional) switch
+    private static ReadOnlySpan<byte> ArrowForLt(byte stroke, bool bidirectional)
+    {
+        if (stroke is (byte)'-')
         {
-            ((byte)'-', true) => ArrowBoth,
-            ((byte)'-', false) => ArrowLeft,
-            ((byte)'=', true) => DoubleArrowBoth,
-            _ => DoubleArrowLeft
-        };
+            return bidirectional ? ArrowBoth : ArrowLeft;
+        }
+
+        return bidirectional ? DoubleArrowBoth : DoubleArrowLeft;
+    }
 
     /// <summary><c>c/o</c> → <c>℅</c>; word-boundary on both sides.</summary>
     /// <param name="source">UTF-8 source.</param>

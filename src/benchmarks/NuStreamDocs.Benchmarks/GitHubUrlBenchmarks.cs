@@ -2,6 +2,8 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using BenchmarkDotNet.Attributes;
 using NuStreamDocs.ContentLoader.GitHub;
@@ -15,10 +17,14 @@ namespace NuStreamDocs.Benchmarks;
 /// </summary>
 [ShortRunJob]
 [MemoryDiagnoser]
+[DebuggerDisplay("GitHubUrlBenchmarks: RawUrlBytes={_rawUrlWriter.WrittenCount}")]
 public class GitHubUrlBenchmarks
 {
     /// <summary>A representative repository reference.</summary>
     private static readonly GitHubRepoRef Repo = new([.. "acme"u8], [.. "widgets"u8], [.. "main"u8]);
+
+    /// <summary>Reusable URL scratch buffer, as used by the tree reader.</summary>
+    private readonly ArrayBufferWriter<byte> _rawUrlWriter = new();
 
     /// <summary>Gets a representative deep blob path.</summary>
     private static ReadOnlySpan<byte> BlobPath => "docs/guide/getting-started/installation.md"u8;
@@ -33,5 +39,5 @@ public class GitHubUrlBenchmarks
     /// <returns>The URL length.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     [Benchmark]
-    public int RawFileUrl() => GitHubUrls.RawFileUrl(in Repo, BlobPath).Value.Length;
+    public int RawFileUrl() => GitHubUrls.RawFileUrl(in Repo, BlobPath, _rawUrlWriter).Value.Length;
 }

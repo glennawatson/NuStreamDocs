@@ -40,6 +40,11 @@ public sealed class SitemapPlugin : IBuildConfigurePlugin, IPageScanPlugin, IBui
     /// <inheritdoc/>
     public ValueTask ConfigureAsync(BuildConfigureContext context, CancellationToken cancellationToken)
     {
+        if (!_entries.IsEmpty)
+        {
+            _entries.Clear();
+        }
+
         _baseUrlBytes = NormalizeBaseUrl(context.SiteUrl);
         _useDirectoryUrls = context.UseDirectoryUrls;
         _ = cancellationToken;
@@ -80,7 +85,7 @@ public sealed class SitemapPlugin : IBuildConfigurePlugin, IPageScanPlugin, IBui
     /// <returns>Normalized base-URL bytes or <c>null</c>.</returns>
     private static byte[]? NormalizeBaseUrl(ReadOnlySpan<byte> raw)
     {
-        var trimmed = raw.Trim((byte)' ').Trim((byte)'\t');
+        var trimmed = raw.Trim(" \t"u8);
         if (trimmed.IsEmpty)
         {
             return null;

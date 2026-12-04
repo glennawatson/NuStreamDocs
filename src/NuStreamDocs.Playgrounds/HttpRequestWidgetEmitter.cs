@@ -16,11 +16,13 @@ internal static class HttpRequestWidgetEmitter
 
     /// <summary>Template tokens for cURL command snippets.</summary>
     private static readonly SnippetSyntax CurlSyntax = new(
+        true,
         new([.. "curl -X "u8], [.. " \""u8], [.. "\""u8], [.. " \\\n  -H \""u8], [.. ": "u8], [.. "\""u8]),
         new([.. " \\\n  -d '"u8], [.. "'"u8], []));
 
     /// <summary>Template tokens for C# <c>HttpClient</c> snippets.</summary>
     private static readonly SnippetSyntax CSharpSyntax = new(
+        false,
         new(
             [.. "using var request = new HttpRequestMessage(new HttpMethod(\""u8],
             [.. "\"), \""u8],
@@ -118,20 +120,21 @@ internal static class HttpRequestWidgetEmitter
         writer.Write(head.LeadPrefix);
         XmlEntityEscaper.WriteEscaped(writer, spec.Method, XmlEntityEscaper.Mode.HtmlAttribute);
         writer.Write(head.LeadMiddle);
-        XmlEntityEscaper.WriteEscaped(writer, spec.Url, XmlEntityEscaper.Mode.HtmlAttribute);
+        WriteQuotedValue(writer, spec.Url, syntax.ShellQuotes);
         writer.Write(head.LeadSuffix);
 
-        for (var i = 0; i < spec.Headers.Length; i++)
+        var cursor = 0;
+        while (HttpRequestParser.TryReadHeader(spec.HeaderLines, ref cursor, out var name, out var value))
         {
             writer.Write(head.HeaderPrefix);
-            XmlEntityEscaper.WriteEscaped(writer, spec.Headers[i].Name, XmlEntityEscaper.Mode.HtmlAttribute);
+            WriteQuotedValue(writer, name, syntax.ShellQuotes);
             writer.Write(head.HeaderSeparator);
-            XmlEntityEscaper.WriteEscaped(writer, spec.Headers[i].Value, XmlEntityEscaper.Mode.HtmlAttribute);
+            WriteQuotedValue(writer, value, syntax.ShellQuotes);
             writer.Write(head.HeaderSuffix);
         }
 
         var tail = syntax.BodyAndTrailer;
-        if (spec.Body.Length > 0)
+        if (!spec.Body.IsEmpty)
         {
             writer.Write(tail.BodyPrefix);
             XmlEntityEscaper.WriteEscaped(writer, spec.Body, XmlEntityEscaper.Mode.HtmlAttribute);
@@ -148,31 +151,34 @@ internal static class HttpRequestWidgetEmitter
     private static void WriteFetchPanel(IBufferWriter<byte> writer, in HttpRequestSpec spec)
     {
         writer.Write("const response = await fetch(\""u8);
-        XmlEntityEscaper.WriteEscaped(writer, spec.Url, XmlEntityEscaper.Mode.HtmlAttribute);
+        WriteQuotedValue(writer, spec.Url, false);
         writer.Write("\", {\n  method: \""u8);
-        XmlEntityEscaper.WriteEscaped(writer, spec.Method, XmlEntityEscaper.Mode.HtmlAttribute);
+        WriteQuotedValue(writer, spec.Method, false);
         writer.Write("\""u8);
-        if (spec.Headers.Length > 0)
+        var cursor = 0;
+        if (HttpRequestParser.TryReadHeader(spec.HeaderLines, ref cursor, out var name, out var value))
         {
             writer.Write(",\n  headers: { "u8);
-            for (var i = 0; i < spec.Headers.Length; i++)
+            while (true)
             {
-                if (i > 0)
+                writer.Write("\""u8);
+                WriteQuotedValue(writer, name, false);
+                writer.Write("\": \""u8);
+                WriteQuotedValue(writer, value, false);
+                writer.Write("\""u8);
+
+                if (!HttpRequestParser.TryReadHeader(spec.HeaderLines, ref cursor, out name, out value))
                 {
-                    writer.Write(", "u8);
+                    break;
                 }
 
-                writer.Write("\""u8);
-                XmlEntityEscaper.WriteEscaped(writer, spec.Headers[i].Name, XmlEntityEscaper.Mode.HtmlAttribute);
-                writer.Write("\": \""u8);
-                XmlEntityEscaper.WriteEscaped(writer, spec.Headers[i].Value, XmlEntityEscaper.Mode.HtmlAttribute);
-                writer.Write("\""u8);
+                writer.Write(", "u8);
             }
 
             writer.Write(" }"u8);
         }
 
-        if (spec.Body.Length > 0)
+        if (!spec.Body.IsEmpty)
         {
             writer.Write(",\n  body: "u8);
             XmlEntityEscaper.WriteEscaped(writer, spec.Body, XmlEntityEscaper.Mode.HtmlAttribute);
@@ -182,13 +188,36 @@ internal static class HttpRequestWidgetEmitter
         writer.Write(PanelClose);
     }
 
+    /// <summary>Writes literal data inside a generated double-quoted snippet value and escapes its HTML representation.</summary>
+    /// <param name="writer">Destination buffer.</param>
+    /// <param name="value">Original UTF-8 data.</param>
+    /// <param name="shellQuotes">Whether the surrounding quotes are shell quotes.</param>
+    private static void WriteQuotedValue(IBufferWriter<byte> writer, ReadOnlySpan<byte> value, bool shellQuotes)
+    {
+        var start = 0;
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (value[i] is not ((byte)'\\' or (byte)'"') && !(shellQuotes && value[i] is ((byte)'$' or (byte)'\u0060')))
+            {
+                continue;
+            }
+
+            XmlEntityEscaper.WriteEscaped(writer, value[start..i], XmlEntityEscaper.Mode.HtmlAttribute);
+            writer.Write("\\"u8);
+            XmlEntityEscaper.WriteEscaped(writer, value.Slice(i, 1), XmlEntityEscaper.Mode.HtmlAttribute);
+            start = i + 1;
+        }
+
+        XmlEntityEscaper.WriteEscaped(writer, value[start..], XmlEntityEscaper.Mode.HtmlAttribute);
+    }
+
     /// <summary>Writes the collapsible interactive Try-It drawer.</summary>
     /// <param name="writer">Destination buffer.</param>
     /// <param name="spec">Parsed HTTP spec.</param>
     private static void WriteTryItDrawer(IBufferWriter<byte> writer, in HttpRequestSpec spec)
     {
         writer.Write("<details class=\"nd-http-tryit\"><summary>Try Request</summary><div class=\"nd-http-tryit-body\">"u8);
-        if (spec.Body.Length > 0)
+        if (!spec.Body.IsEmpty)
         {
             writer.Write("<textarea class=\"nd-http-body-input\" rows=\"4\" aria-label=\"Request body\">"u8);
             XmlEntityEscaper.WriteEscaped(writer, spec.Body, XmlEntityEscaper.Mode.HtmlAttribute);
@@ -199,9 +228,10 @@ internal static class HttpRequestWidgetEmitter
     }
 
     /// <summary>Combined request-line, header, and body syntax tokens.</summary>
+    /// <param name="ShellQuotes">Whether quoted values use shell syntax.</param>
     /// <param name="LeadAndHeaders">Request-line and header delimiters.</param>
     /// <param name="BodyAndTrailer">Body and trailing statement delimiters.</param>
-    private readonly record struct SnippetSyntax(LeadHeaderSyntax LeadAndHeaders, BodyTrailerSyntax BodyAndTrailer);
+    private readonly record struct SnippetSyntax(bool ShellQuotes, LeadHeaderSyntax LeadAndHeaders, BodyTrailerSyntax BodyAndTrailer);
 
     /// <summary>Delimiters for the request line and per-header lines.</summary>
     /// <param name="LeadPrefix">Bytes before HTTP method.</param>

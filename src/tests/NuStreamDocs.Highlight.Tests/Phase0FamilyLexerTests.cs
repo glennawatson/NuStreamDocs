@@ -24,6 +24,15 @@ public class Phase0FamilyLexerTests
         await Assert.That(html.Contains("<span class=\"mf\">1.5em</span>", StringComparison.Ordinal)).IsTrue();
     }
 
+    /// <summary>A bare dot or a dot followed by a digit is not a class selector.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task CssDoesNotClassifyIncompleteSelectors()
+    {
+        await Assert.That(CssLexer.Instance.Render("."u8)).IsEqualTo(".");
+        await Assert.That(CssLexer.Instance.Render(".5em"u8)).DoesNotContain("class=\"nc\"");
+    }
+
     /// <summary>SCSS classifies <c>$variable</c>, <c>//</c> line comments, and the <c>&amp;</c> parent selector.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -113,6 +122,23 @@ public class Phase0FamilyLexerTests
         await Assert.That(html.Contains("<span class=\"o\">&#39;</span>", StringComparison.Ordinal)
                           || html.Contains("<span class=\"o\">'</span>", StringComparison.Ordinal)).IsTrue();
     }
+
+    /// <summary>Scheme keeps hash-dispatch forms and unquote-splicing prefixes together.</summary>
+    /// <param name="source">Scheme snippet beginning with the form under test.</param>
+    /// <param name="token">Expected first token text.</param>
+    /// <param name="tokenClass">Expected classification.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("#| comment |#next", "#| comment |#", TokenClass.Text)]
+    [Arguments("#| incomplete", "#", TokenClass.Text)]
+    [Arguments("#\\newline", "#\\newline", TokenClass.Text)]
+    [Arguments("#\\space next", "#\\space", TokenClass.Text)]
+    [Arguments("#\\!", "#\\!", TokenClass.Text)]
+    [Arguments("#\\", "#", TokenClass.Text)]
+    [Arguments("#;(datum)", "#;", TokenClass.Text)]
+    [Arguments(",@items", ",@", TokenClass.Operator)]
+    public async Task SchemeKeepsHashDispatchAndQuotePrefixesIntact(string source, string token, TokenClass tokenClass) =>
+        await Assert.That(SchemeLexer.Instance.FirstToken(source)).IsEqualTo((token, tokenClass));
 
     /// <summary>Registry resolves the new family aliases to their lexers.</summary>
     /// <returns>A task representing the asynchronous test.</returns>

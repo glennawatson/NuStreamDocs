@@ -17,9 +17,6 @@ public ref struct Utf8InlineBlockEnumerator(
         ReadOnlySpan<byte> openTagPrefix,
         ReadOnlySpan<byte> closeTag)
 {
-    /// <summary>ASCII byte for the closing angle bracket of the opening tag.</summary>
-    private const byte CloseAngle = (byte)'>';
-
     /// <summary>Page HTML being scanned.</summary>
     private readonly ReadOnlySpan<byte> _html = html;
 
@@ -58,7 +55,7 @@ public ref struct Utf8InlineBlockEnumerator(
         // Skip past the opening-tag attributes to its closing '>'.
         var tagOpenStart = _cursor + rel;
         var afterOpen = _html[(tagOpenStart + _open.Length)..];
-        var tagCloseRel = afterOpen.IndexOf(CloseAngle);
+        var tagCloseRel = Utf8HtmlScanner.FindClosingAngle(afterOpen);
         if (tagCloseRel < 0)
         {
             _cursor = _html.Length;

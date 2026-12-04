@@ -2,8 +2,6 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Buffers;
-
 namespace NuStreamDocs.Playgrounds;
 
 /// <summary>Parses UTF-8 <c>http-request</c> fence payloads and decodes HTML entities when invoked from post-render HTML.</summary>
@@ -15,7 +13,7 @@ internal static class HttpRequestParser
     /// <summary>Length of <c>&amp;amp;</c> HTML entity.</summary>
     private const int AmpEntityLength = 5;
 
-    /// <summary>Length of <c>&amp;quot;</c> and <c>&amp;#x27;</c> HTML entities.</summary>
+    /// <summary>Length of the <c>&amp;quot;</c> HTML entity.</summary>
     private const int QuoteEntityLength = 6;
 
     /// <summary>ASCII lowercase-to-uppercase offset.</summary>
@@ -29,67 +27,84 @@ internal static class HttpRequestParser
         var trimmed = source.Trim(" \t\r\n"u8);
         if (trimmed.IsEmpty)
         {
-            return new([.. "GET"u8], [.. "/"u8], [], []);
+            return new("GET"u8, "/"u8, [], []);
         }
 
         var cursor = 0;
         var firstLine = ReadLine(trimmed, ref cursor);
-        ParseRequestLine(firstLine, out var method, out var url);
+        var methodEnd = firstLine.IndexOfAny((byte)' ', (byte)'\t');
+        var method = methodEnd < 0 ? "GET"u8 : NormalizeMethod(firstLine[..methodEnd]);
+        var url = methodEnd < 0 ? firstLine : firstLine[(methodEnd + 1)..].Trim(" \t"u8);
 
-        List<(byte[] Name, byte[] Value)> headers = [];
+        var headerStart = cursor;
+        var headerLength = 0;
         while (cursor < trimmed.Length)
         {
-            var line = ReadLine(trimmed, ref cursor);
-            if (line.IsEmpty)
+            if (ReadLine(trimmed, ref cursor).IsEmpty)
             {
                 break;
             }
 
+            headerLength = cursor - headerStart;
+        }
+
+        var body = trimmed[cursor..].Trim(" \t\r\n"u8);
+        return new(method, url, trimmed.Slice(headerStart, headerLength), body);
+    }
+
+    /// <summary>Reads the next valid header, skipping lines without a name and colon.</summary>
+    /// <param name="headers">UTF-8 header lines.</param>
+    /// <param name="cursor">Read offset, advanced past the consumed lines.</param>
+    /// <param name="name">Trimmed header name on success.</param>
+    /// <param name="value">Trimmed header value on success.</param>
+    /// <returns><c>true</c> when a header was found.</returns>
+    internal static bool TryReadHeader(ReadOnlySpan<byte> headers, scoped ref int cursor, out ReadOnlySpan<byte> name, out ReadOnlySpan<byte> value)
+    {
+        while (cursor < headers.Length)
+        {
+            var line = ReadLine(headers, ref cursor);
             var colon = line.IndexOf((byte)':');
             if (colon <= 0)
             {
                 continue;
             }
 
-            var headerName = line[..colon].Trim(" \t"u8).ToArray();
-            var headerVal = line[(colon + 1)..].Trim(" \t"u8).ToArray();
-            headers.Add((headerName, headerVal));
+            name = line[..colon].Trim(" \t"u8);
+            value = line[(colon + 1)..].Trim(" \t"u8);
+            return true;
         }
 
-        var body = cursor < trimmed.Length ? trimmed[cursor..].Trim(" \t\r\n"u8).ToArray() : [];
-        return new(method, url, [.. headers], body);
+        name = default;
+        value = default;
+        return false;
     }
 
     /// <summary>Decodes basic HTML entities (<c>&amp;lt;</c>, <c>&amp;gt;</c>, <c>&amp;quot;</c>, <c>&amp;#39;</c>, <c>&amp;amp;</c>) emitted inside <c>&lt;code&gt;</c> blocks.</summary>
     /// <param name="encoded">HTML-escaped UTF-8 bytes.</param>
-    /// <returns>Decoded UTF-8 bytes.</returns>
-    internal static byte[] DecodeHtmlEntities(ReadOnlySpan<byte> encoded)
+    /// <param name="decoded">Destination with room for at least <paramref name="encoded"/>'s byte length.</param>
+    /// <returns>Number of decoded UTF-8 bytes written.</returns>
+    internal static int DecodeHtmlEntities(ReadOnlySpan<byte> encoded, Span<byte> decoded)
     {
-        if (encoded.IndexOf((byte)'&') < 0)
-        {
-            return encoded.ToArray();
-        }
-
-        ArrayBufferWriter<byte> writer = new(encoded.Length);
         var idx = 0;
+        var written = 0;
         while (idx < encoded.Length)
         {
-            if (encoded[idx] == (byte)'&' && TryMatchEntity(encoded[idx..], out var replacement, out var consumed))
+            var value = encoded[idx];
+            if (value is (byte)'&' && TryMatchEntity(encoded[idx..], out var replacement, out var consumed))
             {
-                var dst = writer.GetSpan(1);
-                dst[0] = replacement;
-                writer.Advance(1);
+                value = replacement;
                 idx += consumed;
-                continue;
+            }
+            else
+            {
+                idx++;
             }
 
-            var plain = writer.GetSpan(1);
-            plain[0] = encoded[idx];
-            writer.Advance(1);
-            idx++;
+            decoded[written] = value;
+            written++;
         }
 
-        return writer.WrittenSpan.ToArray();
+        return written;
     }
 
     /// <summary>Matches one standard HTML character entity at the start of <paramref name="slice"/>.</summary>
@@ -139,36 +154,31 @@ internal static class HttpRequestParser
         return false;
     }
 
-    /// <summary>Splits <c>METHOD URL</c> (defaulting method to <c>GET</c> when only a URL is given).</summary>
-    /// <param name="line">First trimmed line.</param>
-    /// <param name="method">Uppercase method bytes.</param>
-    /// <param name="url">Target URL bytes.</param>
-    private static void ParseRequestLine(ReadOnlySpan<byte> line, out byte[] method, out byte[] url)
+    /// <summary>Returns the method with its ASCII letters uppercased.</summary>
+    /// <param name="rawMethod">Method bytes from the request line.</param>
+    /// <returns>Normalized method bytes.</returns>
+    private static ReadOnlySpan<byte> NormalizeMethod(ReadOnlySpan<byte> rawMethod)
     {
-        var space = line.IndexOfAny((byte)' ', (byte)'\t');
-        if (space < 0)
+        if (rawMethod.IndexOfAnyInRange((byte)'a', (byte)'z') < 0)
         {
-            method = [.. "GET"u8];
-            url = line.ToArray();
-            return;
+            return rawMethod;
         }
 
-        var rawMethod = line[..space];
-        method = new byte[rawMethod.Length];
+        var uppercase = new byte[rawMethod.Length];
         for (var i = 0; i < rawMethod.Length; i++)
         {
             var b = rawMethod[i];
-            method[i] = b is >= (byte)'a' and <= (byte)'z' ? (byte)(b - AsciiUpperOffset) : b;
+            uppercase[i] = b is >= (byte)'a' and <= (byte)'z' ? (byte)(b - AsciiUpperOffset) : b;
         }
 
-        url = line[(space + 1)..].Trim(" \t"u8).ToArray();
+        return uppercase;
     }
 
     /// <summary>Reads one LF/CRLF line from <paramref name="source"/> and trims trailing CR/whitespace.</summary>
     /// <param name="source">UTF-8 source.</param>
     /// <param name="cursor">Current offset.</param>
     /// <returns>Trimmed line slice.</returns>
-    private static ReadOnlySpan<byte> ReadLine(ReadOnlySpan<byte> source, ref int cursor)
+    private static ReadOnlySpan<byte> ReadLine(ReadOnlySpan<byte> source, scoped ref int cursor)
     {
         var nl = source[cursor..].IndexOf((byte)'\n');
         if (nl < 0)

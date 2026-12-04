@@ -23,13 +23,25 @@ public class SuperFencesDispatcherTests
         await Assert.That(Dispatch(Source, new MermaidStubHandler())).IsEqualTo(Expected);
     }
 
-    /// <summary>A fence whose language has no handler passes through verbatim.</summary>
+    /// <summary>An unregistered or incomplete fence passes through verbatim.</summary>
+    /// <param name="source">HTML input.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task UnregisteredLanguagePassesThrough()
+    [Arguments("<pre><code class=\"language-csharp\">var x = 1;</code></pre>")]
+    [Arguments("<pre><code class=\"language-mermaid")]
+    [Arguments("<pre><code class=\"language-mermaid\">unfinished")]
+    public async Task UnhandledFenceMarkupPassesThrough(string source) =>
+        await Assert.That(Dispatch(source, new MermaidStubHandler())).IsEqualTo(source);
+
+    /// <summary>An unregistered fence after a rewritten fence keeps its original markup.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task UnregisteredFenceAfterRecognizedFencePassesThrough()
     {
-        const string Source = "<pre><code class=\"language-csharp\">var x = 1;</code></pre>";
-        await Assert.That(Dispatch(Source, new MermaidStubHandler())).IsEqualTo(Source);
+        const string Unregistered = "<pre><code class=\"language-csharp\">Call();</code></pre>";
+        const string Source = $"<pre><code class=\"language-mermaid\">graph</code></pre> then {Unregistered}";
+        const string Expected = $"<div class=\"mermaid\">graph</div> then {Unregistered}";
+        await Assert.That(Dispatch(Source, new MermaidStubHandler())).IsEqualTo(Expected);
     }
 
     /// <summary>HTML lacking any candidate fence shape passes through and short-circuits the scan.</summary>

@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Text;
 
 namespace NuStreamDocs.Social.Tests;
@@ -26,14 +27,16 @@ public sealed class SocialSvgGeneratorTests
     [Test]
     public async Task RenderCard_FullInputs_EmitsValidEscapedSvg()
     {
-        var svgBytes = SocialSvgGenerator.RenderCard(
+        ArrayBufferWriter<byte> writer = new();
+        SocialSvgGenerator.WriteCard(
+            writer,
             "Streaming <UTF-8> & Fast \"Docs\" Builder For Modern .NET Libraries"u8,
             "Zero-allocation parsers, deterministic social preview cards, OpenGraph metadata, and Schema.org structured data out of the box for static sites."u8,
             "NuStreamDocs"u8,
             "https://docs.example.com/"u8,
             SocialOptions.Default);
 
-        var svg = Encoding.UTF8.GetString(svgBytes);
+        var svg = Encoding.UTF8.GetString(writer.WrittenSpan);
         await Assert.That(svg).Contains("width=\"1200\" height=\"630\"");
         await Assert.That(svg).Contains("Streaming &lt;UTF-8&gt; &amp; Fast");
         await Assert.That(svg).Contains("NuStreamDocs");
@@ -47,14 +50,16 @@ public sealed class SocialSvgGeneratorTests
     public async Task RenderCard_EmptyOptionalFieldsAndColorFallbacks_UsesDefaultColors()
     {
         var options = new SocialOptions { BackgroundColor = [], AccentColor = [] };
-        var svgBytes = SocialSvgGenerator.RenderCard(
+        ArrayBufferWriter<byte> writer = new();
+        SocialSvgGenerator.WriteCard(
+            writer,
             "Short"u8,
             default,
             default,
             "https://docs.example.com"u8,
             options);
 
-        var svg = Encoding.UTF8.GetString(svgBytes);
+        var svg = Encoding.UTF8.GetString(writer.WrittenSpan);
         await Assert.That(svg).Contains("fill=\"#0f172a\"");
         await Assert.That(svg).Contains("fill=\"#2563eb\"");
         await Assert.That(svg).Contains(">Short</text>");

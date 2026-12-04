@@ -18,6 +18,15 @@ public class PageStylesheetPrunerTests
     /// <summary>Gets the markup a tab group writes.</summary>
     private static ReadOnlySpan<byte> TabsMarker => "tabbed-set"u8;
 
+    /// <summary>Stylesheet pruning runs after the theme creates the link.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task PruningRunsAfterTheTheme()
+    {
+        PluginPriority themePriority = new(PluginBand.Latest);
+        await Assert.That(PageStylesheetPruner.PostRenderPriority > themePriority).IsTrue();
+    }
+
     /// <summary>A link is unused when the body has no marker, whatever the href prefix.</summary>
     /// <param name="link">Link element as the theme writes it.</param>
     /// <returns>Async test.</returns>
@@ -67,6 +76,80 @@ public class PageStylesheetPrunerTests
 
         await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan))
             .IsEqualTo("<html><head><link rel=\"stylesheet\" href=\"a.css\">\n<title>T</title></head><body><p>x</p></body></html>");
+    }
+
+    /// <summary>Matching asset text in a non-href attribute cannot remove an unrelated link.</summary>
+    /// <param name="attribute">Non-href attribute holding the target path.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("data-href")]
+    [Arguments("data-source")]
+    [Arguments("type")]
+    [Arguments("x")]
+    public async Task AssetPathInAnotherAttributeIsNotAnUnusedStylesheet(string attribute)
+    {
+        var html = $"<head><link href=\"/base.css\" {attribute}=\"/assets/extensions/tabs.css\"></head><body></body>";
+        var output = new ArrayBufferWriter<byte>();
+        PageStylesheetPruner.WriteWithoutLink(Encoding.UTF8.GetBytes(html), TabsPath, output);
+
+        await Assert.That(IsUnused(html)).IsFalse();
+        await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).IsEqualTo(html);
+    }
+
+    /// <summary>An empty asset path cannot choose a link to remove.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task EmptyAssetPathLeavesThePageUntouched()
+    {
+        var source = "<link href=\"base.css\"><body>text</body>"u8;
+        ArrayBufferWriter<byte> output = new();
+        var unused = PageStylesheetPruner.IsUnused(source, [], TabsMarker);
+        PageStylesheetPruner.WriteWithoutLink(source, [], output);
+        var unchanged = output.WrittenSpan.SequenceEqual(source);
+
+        await Assert.That(unused).IsFalse();
+        await Assert.That(unchanged).IsTrue();
+    }
+
+    /// <summary>Only a complete link at a tag boundary qualifies for pruning.</summary>
+    /// <param name="head">Head fragment before the body opener.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("")]
+    [Arguments("assets/extensions/tabs.css\"")]
+    [Arguments("<link href=\"assets/extensions/tabs.css")]
+    [Arguments("<link href=\"assets/extensions/tabs.css\"")]
+    [Arguments("<link href=\"assets/extensions/tabs.css\" title='unterminated")]
+    [Arguments("<link href=\"assets/extensions/tabs.css\" but not closed")]
+    [Arguments("<link href \"assets/extensions/tabs.css\">")]
+    [Arguments("<link-like href=\"assets/extensions/tabs.css\">")]
+    [Arguments("<link href=\"base.css\" title='example href=\"assets/extensions/tabs.css\"'>")]
+    public async Task MalformedAndUnrelatedLinksDoNotMatch(string head) =>
+        await Assert.That(IsUnused($"{head}<body>body</body>")).IsFalse();
+
+    /// <summary>The complete link is removed, including quoted greater-than signs before its closing angle.</summary>
+    /// <param name="title">Quote-delimited title containing a greater-than sign.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("title=\"a > b\"")]
+    [Arguments("title='a > b'")]
+    public async Task RemovesWholeLinkBeforeTheBody(string title)
+    {
+        const string Body = "<body>text</body>";
+        var html = $"<LINK HREF = '/assets/extensions/tabs.css' {title}>{Body}";
+        ArrayBufferWriter<byte> output = new();
+        PageStylesheetPruner.WriteWithoutLink(Encoding.UTF8.GetBytes(html), TabsPath, output);
+        await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).IsEqualTo(Body);
+    }
+
+    /// <summary>A caller can remove a link from a head-only fragment without changing other markup.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task RemovesLinkFromHeadFragmentWithoutBody()
+    {
+        ArrayBufferWriter<byte> output = new();
+        PageStylesheetPruner.WriteWithoutLink("<link href=\"/assets/extensions/tabs.css\"><title>Keep</title>"u8, TabsPath, output);
+        await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).IsEqualTo("<title>Keep</title>");
     }
 
     /// <summary>Checks <paramref name="html"/> against the tab plugin's path and marker.</summary>

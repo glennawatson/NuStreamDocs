@@ -29,12 +29,27 @@ public class MagicLinkPluginTests
     public async Task NameIsStable() =>
         await Assert.That(new MagicLinkPlugin().Name.SequenceEqual("magiclink"u8)).IsTrue();
 
+    /// <summary>The plugin participates in the normal pre-render band for every source page.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task PreRenderUsesTheNormalUnconditionalHook()
+    {
+        var plugin = new MagicLinkPlugin();
+
+        await Assert.That(plugin.PreRenderPriority).IsEqualTo(PluginPriority.Normal);
+        await Assert.That(plugin.NeedsRewrite("ordinary prose"u8)).IsTrue();
+    }
+
     /// <summary>UseMagicLink registers the plugin.</summary>
+    /// <param name="configured">Whether the caller supplies options.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task UseMagicLinkRegisters()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task UseMagicLinkRegisters(bool configured)
     {
         DocBuilder builder = new();
-        await Assert.That(builder.UseMagicLink()).IsSameReferenceAs(builder);
+        var registered = configured ? builder.UseMagicLink(new() { ExpandUserMentions = true }) : builder.UseMagicLink();
+        await Assert.That(registered).IsSameReferenceAs(builder);
     }
 }

@@ -3,7 +3,9 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Buffers.Text;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using NuStreamDocs.Common;
@@ -20,6 +22,15 @@ namespace NuStreamDocs.ContentLoader.OpenApi;
 /// </summary>
 internal static class OpenApiPageBuilder
 {
+    /// <summary>Starting capacity for a page that can contain multiple operations.</summary>
+    private const int InitialPageCapacity = 256;
+
+    /// <summary>Largest route set searched directly in the result array.</summary>
+    private const int LinearRouteLimit = 16;
+
+    /// <summary>Maximum decimal digits of a positive page suffix.</summary>
+    private const int MaximumSuffixDigits = 10;
+
     /// <summary>HTTP method property names that introduce an operation under a path item.</summary>
     private static readonly byte[][] HttpMethods =
     [
@@ -43,31 +54,22 @@ internal static class OpenApiPageBuilder
         ArgumentNullException.ThrowIfNull(specJson);
         var routeBase = NormalizeRouteBase(routePrefix);
 
-        RenderState state = new();
+        using var state = new RenderState();
         try
         {
             Utf8JsonReader reader = new(specJson);
             if (!AdvanceToObjectProperty(ref reader, "paths"u8))
             {
+                ValidateRemainder(ref reader);
                 return [];
             }
 
-            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+            while (ReadNextToken(ref reader) == JsonTokenType.PropertyName)
             {
-                var pathBytes = reader.ValueSpan;
-                if (!reader.Read())
-                {
-                    break;
-                }
-
-                if (reader.TokenType != JsonTokenType.StartObject)
-                {
-                    reader.Skip();
-                    continue;
-                }
-
-                ReadPathItem(ref reader, pathBytes, state);
+                ReadPathProperty(ref reader, state);
             }
+
+            ValidateRemainder(ref reader);
         }
         catch (JsonException ex)
         {
@@ -83,18 +85,15 @@ internal static class OpenApiPageBuilder
     /// <returns><see langword="true"/> when found and the value is a JSON object.</returns>
     private static bool AdvanceToObjectProperty(ref Utf8JsonReader reader, ReadOnlySpan<byte> name)
     {
-        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+        if (ReadNextToken(ref reader) != JsonTokenType.StartObject)
         {
             return false;
         }
 
-        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        while (ReadNextToken(ref reader) == JsonTokenType.PropertyName)
         {
             var match = reader.ValueTextEquals(name);
-            if (!reader.Read())
-            {
-                return false;
-            }
+            AdvanceToValue(ref reader);
 
             if (match)
             {
@@ -107,22 +106,50 @@ internal static class OpenApiPageBuilder
         return false;
     }
 
+    /// <summary>Checks the rest of the specification for invalid JSON.</summary>
+    /// <param name="reader">Reader positioned after the content used to generate pages.</param>
+    private static void ValidateRemainder(ref Utf8JsonReader reader)
+    {
+        while (reader.Read())
+        {
+            reader.Skip();
+        }
+    }
+
+    /// <summary>Reads a path item using the decoded path template.</summary>
+    /// <param name="reader">Reader at the path item's property name.</param>
+    /// <param name="state">Current render state.</param>
+    private static void ReadPathProperty(ref Utf8JsonReader reader, RenderState state)
+    {
+        if (!reader.ValueIsEscaped)
+        {
+            ReadPathItem(ref reader, reader.ValueSpan, state);
+            return;
+        }
+
+        using var path = PageBuilderPool.Rent(reader.ValueSpan.Length);
+        CopyToken(ref reader, path.Writer);
+        ReadPathItem(ref reader, path.Writer.WrittenSpan, state);
+    }
+
     /// <summary>Reads a path-item object, dispatching each HTTP-method property to <see cref="ReadOperation"/>.</summary>
-    /// <param name="reader">Reader at the path-item's <c>{</c>.</param>
-    /// <param name="path">The path template bytes (a slice of the spec).</param>
+    /// <param name="reader">Reader at the path item's property name.</param>
+    /// <param name="path">The decoded path template bytes.</param>
     /// <param name="state">Reused render state.</param>
     private static void ReadPathItem(ref Utf8JsonReader reader, scoped ReadOnlySpan<byte> path, RenderState state)
     {
-        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        AdvanceToValue(ref reader);
+        if (reader.TokenType != JsonTokenType.StartObject)
         {
-            var isMethod = IsHttpMethod(ref reader);
-            var method = reader.ValueSpan;
-            if (!reader.Read())
-            {
-                break;
-            }
+            reader.Skip();
+            return;
+        }
 
-            if (!isMethod || reader.TokenType != JsonTokenType.StartObject)
+        while (ReadNextToken(ref reader) == JsonTokenType.PropertyName)
+        {
+            var method = ReadHttpMethod(ref reader);
+            AdvanceToValue(ref reader);
+            if (method.IsEmpty || reader.TokenType != JsonTokenType.StartObject)
             {
                 reader.Skip();
                 continue;
@@ -144,7 +171,7 @@ internal static class OpenApiPageBuilder
         RenderState state)
     {
         state.ResetOperation();
-        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        while (ReadNextToken(ref reader) == JsonTokenType.PropertyName)
         {
             if (reader.ValueTextEquals("tags"u8))
             {
@@ -198,7 +225,7 @@ internal static class OpenApiPageBuilder
         var operation = state.Operation;
         operation.ResetWrittenCount();
         operation.Write("## "u8);
-        WriteUpperAscii(method, operation);
+        WriteUppercaseMethod(method, operation);
         operation.Write(" "u8);
         operation.Write(path);
         operation.Write("\n\n"u8);
@@ -210,38 +237,44 @@ internal static class OpenApiPageBuilder
 
         var tag = state.Tag.WrittenCount > 0 ? state.Tag.WrittenSpan : "default"u8;
         var lookup = state.TagPages.GetAlternateLookup<ReadOnlySpan<byte>>();
-        if (!lookup.TryGetValue(tag, out var page))
+        ref var page = ref CollectionsMarshal.GetValueRefOrAddDefault(lookup, tag, out var exists);
+        if (!exists)
         {
-            page = new();
-            state.TagPages[tag.ToArray()] = page;
+            page = PageBuilderPool.Rent(Math.Max(InitialPageCapacity, operation.WrittenCount));
         }
 
-        page.Write(operation.WrittenSpan);
+        page.Writer.Write(operation.WrittenSpan);
     }
 
     /// <summary>Emits one page per tag.</summary>
     /// <param name="state">Render state holding the per-tag pages.</param>
     /// <param name="routeBase">Route prefix bytes without a trailing slash, or empty.</param>
     /// <returns>The pages.</returns>
-    private static SyntheticPage[] EmitPages(RenderState state, byte[] routeBase)
+    private static SyntheticPage[] EmitPages(RenderState state, ReadOnlySpan<byte> routeBase)
     {
-        const int pageEnvelopeCapacity = 64;
+        if (state.TagPages.Count is 0)
+        {
+            return [];
+        }
+
         var pages = new SyntheticPage[state.TagPages.Count];
+        var scratch = state.Scratch;
+        HashSet<FilePath>? routes = pages.Length > LinearRouteLimit ? [with(pages.Length)] : null;
+        Dictionary<FilePath, int>? nextSuffix = null;
         var index = 0;
 
-        // foreach over Dictionary<byte[], ArrayBufferWriter<byte>> — a struct enumerator with no indexed alternative.
+        // Emit the accumulated tags without sorting or materializing another collection.
         foreach (var (tagBytes, body) in state.TagPages)
         {
-            ArrayBufferWriter<byte> markdown = new(body.WrittenCount + tagBytes.Length + pageEnvelopeCapacity);
-            markdown.Write("---\ntitle: \""u8);
-            WriteEscapedYaml(tagBytes, markdown);
-            markdown.Write("\"\n---\n\n# "u8);
-            markdown.Write(tagBytes);
-            markdown.Write("\n\n"u8);
-            markdown.Write(body.WrittenSpan);
+            var route = ReserveUniqueRoute(routeBase, tagBytes, scratch, routes, pages.AsSpan(0, index), ref nextSuffix);
+            scratch.ResetWrittenCount();
+            scratch.Write("---\ntitle: \""u8);
+            WriteEscapedYaml(tagBytes, scratch);
+            scratch.Write("\"\n---\n\n# "u8);
+            scratch.Write(tagBytes);
+            scratch.Write("\n\n"u8);
 
-            var route = ComposeRoute(routeBase, Slugify(tagBytes));
-            pages[index] = new(new(Encoding.UTF8.GetString(route)), markdown.WrittenSpan.ToArray());
+            pages[index] = new(route, Utf8Concat.Concat(scratch.WrittenSpan, body.Writer.WrittenSpan));
             index++;
         }
 
@@ -259,7 +292,7 @@ internal static class OpenApiPageBuilder
             return;
         }
 
-        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        while (ReadNextToken(ref reader) != JsonTokenType.EndArray)
         {
             if (reader.TokenType != JsonTokenType.StartObject)
             {
@@ -291,7 +324,7 @@ internal static class OpenApiPageBuilder
     {
         state.ResetParameterCells();
         var required = false;
-        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        while (ReadNextToken(ref reader) == JsonTokenType.PropertyName)
         {
             if (reader.ValueTextEquals("name"u8))
             {
@@ -348,7 +381,7 @@ internal static class OpenApiPageBuilder
             return;
         }
 
-        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        while (ReadNextToken(ref reader) == JsonTokenType.PropertyName)
         {
             if (reader.ValueTextEquals("type"u8))
             {
@@ -374,7 +407,7 @@ internal static class OpenApiPageBuilder
             return;
         }
 
-        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        while (ReadNextToken(ref reader) == JsonTokenType.PropertyName)
         {
             if (reader.ValueTextEquals("content"u8))
             {
@@ -402,7 +435,7 @@ internal static class OpenApiPageBuilder
 
         state.Scratch.ResetWrittenCount();
         var first = true;
-        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        while (ReadNextToken(ref reader) == JsonTokenType.PropertyName)
         {
             if (!first)
             {
@@ -439,7 +472,7 @@ internal static class OpenApiPageBuilder
         }
 
         state.Responses.Write("**Responses:**\n\n"u8);
-        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        while (ReadNextToken(ref reader) == JsonTokenType.PropertyName)
         {
             state.Responses.Write("- `"u8);
             CopyToken(ref reader, state.Responses);
@@ -464,7 +497,7 @@ internal static class OpenApiPageBuilder
         }
 
         state.Scratch.ResetWrittenCount();
-        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        while (ReadNextToken(ref reader) == JsonTokenType.PropertyName)
         {
             if (reader.ValueTextEquals(DescriptionProperty))
             {
@@ -492,7 +525,7 @@ internal static class OpenApiPageBuilder
             return;
         }
 
-        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        while (ReadNextToken(ref reader) != JsonTokenType.EndArray)
         {
             if (tagBuffer.WrittenCount == 0 && reader.TokenType == JsonTokenType.String)
             {
@@ -505,25 +538,36 @@ internal static class OpenApiPageBuilder
         }
     }
 
+    /// <summary>Returns the next token from the spec.</summary>
+    /// <param name="reader">Reader over the complete document.</param>
+    /// <returns>The token type.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static JsonTokenType ReadNextToken(ref Utf8JsonReader reader)
+    {
+        // A final-block reader throws for an unfinished object or array rather than returning false.
+        _ = reader.Read();
+        return reader.TokenType;
+    }
+
     /// <summary>Advances the reader to a property's value; the caller is positioned on the property name.</summary>
     /// <param name="reader">Reader on a property name.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void AdvanceToValue(ref Utf8JsonReader reader) => reader.Read();
 
-    /// <summary>True when the property the reader is on is an HTTP method that introduces an operation.</summary>
+    /// <summary>Returns the canonical bytes of a recognized HTTP method property.</summary>
     /// <param name="reader">Reader on a property name.</param>
-    /// <returns><see langword="true"/> for a known method.</returns>
-    private static bool IsHttpMethod(scoped ref Utf8JsonReader reader)
+    /// <returns>The lowercase method name, or an empty span for non-method properties.</returns>
+    private static ReadOnlySpan<byte> ReadHttpMethod(scoped ref Utf8JsonReader reader)
     {
         for (var i = 0; i < HttpMethods.Length; i++)
         {
             if (reader.ValueTextEquals(HttpMethods[i]))
             {
-                return true;
+                return HttpMethods[i];
             }
         }
 
-        return false;
+        return default;
     }
 
     /// <summary>Copies the unescaped UTF-8 bytes of the current string token into <paramref name="destination"/>; no-op for a non-string value.</summary>
@@ -619,16 +663,15 @@ internal static class OpenApiPageBuilder
         _ => " "u8
     };
 
-    /// <summary>Writes <paramref name="source"/> to <paramref name="destination"/> with ASCII letters uppercased.</summary>
-    /// <param name="source">Source bytes.</param>
+    /// <summary>Writes a canonical lowercase HTTP method in uppercase.</summary>
+    /// <param name="source">Recognized lowercase HTTP method bytes.</param>
     /// <param name="destination">Destination.</param>
-    private static void WriteUpperAscii(scoped ReadOnlySpan<byte> source, ArrayBufferWriter<byte> destination)
+    private static void WriteUppercaseMethod(scoped ReadOnlySpan<byte> source, ArrayBufferWriter<byte> destination)
     {
         var span = destination.GetSpan(source.Length);
         for (var i = 0; i < source.Length; i++)
         {
-            var b = source[i];
-            span[i] = b is >= (byte)'a' and <= (byte)'z' ? (byte)(b - AsciiByteHelpers.AsciiCaseBit) : b;
+            span[i] = (byte)(source[i] - AsciiByteHelpers.AsciiCaseBit);
         }
 
         destination.Advance(source.Length);
@@ -637,29 +680,102 @@ internal static class OpenApiPageBuilder
     /// <summary>Normalizes the route prefix to bytes without a trailing slash (empty stays empty).</summary>
     /// <param name="routePrefix">Configured route prefix.</param>
     /// <returns>The prefix bytes.</returns>
-    private static byte[] NormalizeRouteBase(ReadOnlySpan<byte> routePrefix)
+    private static ReadOnlySpan<byte> NormalizeRouteBase(ReadOnlySpan<byte> routePrefix) =>
+        routePrefix.EndsWith("/"u8) ? routePrefix[..^1] : routePrefix;
+
+    /// <summary>Chooses an unused path for the tag, numbering collisions in encounter order.</summary>
+    /// <param name="routeBase">Route prefix bytes.</param>
+    /// <param name="tag">Tag name.</param>
+    /// <param name="scratch">Temporary route buffer.</param>
+    /// <param name="routes">Reserved routes for a large group, or null for a small group.</param>
+    /// <param name="pages">Pages emitted so far.</param>
+    /// <param name="nextSuffix">Optional numbering state, created on the first collision.</param>
+    /// <returns>The unused Markdown path.</returns>
+    private static FilePath ReserveUniqueRoute(
+        ReadOnlySpan<byte> routeBase,
+        ReadOnlySpan<byte> tag,
+        ArrayBufferWriter<byte> scratch,
+        HashSet<FilePath>? routes,
+        ReadOnlySpan<SyntheticPage> pages,
+        ref Dictionary<FilePath, int>? nextSuffix)
     {
-        if (routePrefix.IsEmpty)
+        const int FirstCollisionSuffix = 2;
+        var original = ComposeRoute(routeBase, tag, scratch, 0);
+        if (TryReserveRoute(original, routes, pages))
         {
-            return [];
+            return original;
         }
 
-        return (routePrefix[^1] == (byte)'/' ? routePrefix[..^1] : routePrefix).ToArray();
+        nextSuffix ??= [];
+        var suffix = nextSuffix.GetValueOrDefault(original, FirstCollisionSuffix);
+        var candidate = ComposeRoute(routeBase, tag, scratch, suffix);
+        while (!TryReserveRoute(candidate, routes, pages))
+        {
+            suffix++;
+            candidate = ComposeRoute(routeBase, tag, scratch, suffix);
+        }
+
+        nextSuffix[original] = suffix + 1;
+        return candidate;
     }
 
-    /// <summary>Composes <c>{prefix}/{slug}.md</c> bytes (or <c>{slug}.md</c> when the prefix is empty).</summary>
+    /// <summary>Reserves a route only if it has not been used for another tag.</summary>
+    /// <param name="route">Candidate Markdown path.</param>
+    /// <param name="routes">Reserved routes for a large group, or null for a small group.</param>
+    /// <param name="pages">Pages emitted so far.</param>
+    /// <returns>True when the route is available.</returns>
+    private static bool TryReserveRoute(in FilePath route, HashSet<FilePath>? routes, ReadOnlySpan<SyntheticPage> pages)
+    {
+        if (routes is not null)
+        {
+            return routes.Add(route);
+        }
+
+        for (var i = 0; i < pages.Length; i++)
+        {
+            if (pages[i].RelativePath == route)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Builds the Markdown path for a tag under the configured route prefix.</summary>
     /// <param name="routeBase">Route prefix bytes without a trailing slash, or empty.</param>
-    /// <param name="slug">The slugified tag bytes.</param>
-    /// <returns>The route bytes.</returns>
-    private static byte[] ComposeRoute(ReadOnlySpan<byte> routeBase, ReadOnlySpan<byte> slug) =>
-        !routeBase.IsEmpty ? [.. routeBase, (byte)'/', .. slug, .. ".md"u8] : [.. slug, .. ".md"u8];
+    /// <param name="tag">Tag name.</param>
+    /// <param name="scratch">Temporary route buffer.</param>
+    /// <param name="suffix">Positive ordinal for collisions, or zero for the unnumbered name.</param>
+    /// <returns>The page's Markdown path.</returns>
+    private static FilePath ComposeRoute(ReadOnlySpan<byte> routeBase, ReadOnlySpan<byte> tag, ArrayBufferWriter<byte> scratch, int suffix)
+    {
+        scratch.ResetWrittenCount();
+        if (!routeBase.IsEmpty)
+        {
+            scratch.Write(routeBase);
+            scratch.Write("/"u8);
+        }
+
+        WriteSlug(tag, scratch);
+        if (suffix is not 0)
+        {
+            scratch.Write("-"u8);
+            var digits = scratch.GetSpan(MaximumSuffixDigits);
+            _ = Utf8Formatter.TryFormat(suffix, digits, out var written);
+            scratch.Advance(written);
+        }
+
+        scratch.Write(".md"u8);
+        return new(Encoding.UTF8.GetString(scratch.WrittenSpan));
+    }
 
     /// <summary>Lowercases ASCII letters/digits and collapses every other run into a single hyphen.</summary>
     /// <param name="source">Source text bytes.</param>
-    /// <returns>A non-empty slug.</returns>
-    private static byte[] Slugify(ReadOnlySpan<byte> source)
+    /// <param name="destination">Destination for the non-empty slug.</param>
+    private static void WriteSlug(ReadOnlySpan<byte> source, ArrayBufferWriter<byte> destination)
     {
-        var buffer = new byte[source.Length + 1];
+        var buffer = destination.GetSpan(source.Length);
         var length = 0;
         var lastWasHyphen = true;
         for (var i = 0; i < source.Length; i++)
@@ -684,17 +800,23 @@ internal static class OpenApiPageBuilder
             length--;
         }
 
-        return length == 0 ? [.. "default"u8] : buffer[..length];
+        if (length is 0)
+        {
+            destination.Write("default"u8);
+            return;
+        }
+
+        destination.Advance(length);
     }
 
     /// <summary>Reused buffers and per-tag pages for a single <see cref="Build"/> call.</summary>
-    private sealed class RenderState
+    private sealed class RenderState : IDisposable
     {
         /// <summary>Initial byte capacity for a per-operation buffer.</summary>
         private const int OperationCapacity = 512;
 
         /// <summary>Gets the accumulated Markdown body per tag, byte-keyed.</summary>
-        public Dictionary<byte[], ArrayBufferWriter<byte>> TagPages { get; } = [with(ByteArrayComparer.Instance)];
+        public Dictionary<byte[], PageBuilderRental> TagPages { get; } = [with(ByteArrayComparer.Instance)];
 
         /// <summary>Gets the buffer the current operation is assembled into before being routed to its tag.</summary>
         public ArrayBufferWriter<byte> Operation { get; } = new(OperationCapacity);
@@ -729,11 +851,20 @@ internal static class OpenApiPageBuilder
         /// <summary>Gets the current parameter row's description cell bytes.</summary>
         public ArrayBufferWriter<byte> CellDescription { get; } = new();
 
-        /// <summary>Gets a scratch buffer for transient byte assembly (media-type lists, response descriptions).</summary>
+        /// <summary>Gets the scratch buffer for transient rendering.</summary>
         public ArrayBufferWriter<byte> Scratch { get; } = new();
 
         /// <summary>Gets or sets a value indicating whether the parameters-table header has been written for the current operation.</summary>
         public bool ParameterHeaderWritten { get; set; }
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            foreach (var (_, page) in TagPages)
+            {
+                page.Dispose();
+            }
+        }
 
         /// <summary>Clears the per-operation buffers and flags.</summary>
         public void ResetOperation()

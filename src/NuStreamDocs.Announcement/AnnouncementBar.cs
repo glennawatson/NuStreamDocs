@@ -23,9 +23,6 @@ internal static class AnnouncementBar
     /// <summary>Gets the lowercase hex digits.</summary>
     private static ReadOnlySpan<byte> HexDigits => "0123456789abcdef"u8;
 
-    /// <summary>Gets the bytes that open the page body.</summary>
-    private static ReadOnlySpan<byte> BodyOpen => "<body"u8;
-
     /// <summary>Gets the script that hides a previously dismissed bar and wires the close button, up to the dismissal id.</summary>
     private static ReadOnlySpan<byte> ScriptStart =>
         "<script>(function(){var b=document.getElementById(\"nd-announce\"),k=\"nd-announce:"u8;
@@ -39,28 +36,8 @@ internal static class AnnouncementBar
     /// <summary>Finds the offset just past the opening <c>&lt;body&gt;</c> tag.</summary>
     /// <param name="html">Themed page HTML.</param>
     /// <returns>The offset where the bar goes, or -1 when the page has no body.</returns>
-    internal static int FindBodyContentStart(ReadOnlySpan<byte> html)
-    {
-        var from = 0;
-        while (from < html.Length)
-        {
-            var rel = html[from..].IndexOf(BodyOpen);
-            if (rel < 0)
-            {
-                return -1;
-            }
-
-            var after = from + rel + BodyOpen.Length;
-            if (after < html.Length && (html[after] is (byte)'>' || AsciiByteHelpers.IsAsciiWhitespace(html[after])))
-            {
-                return FindTagEnd(html, after);
-            }
-
-            from = after;
-        }
-
-        return -1;
-    }
+    internal static int FindBodyContentStart(ReadOnlySpan<byte> html) =>
+        Utf8HtmlScanner.TryFindBodyTag(html, out _, out var closingAngle) ? closingAngle + 1 : -1;
 
     /// <summary>Writes the bar, rendering <paramref name="markdown"/> as inline Markdown.</summary>
     /// <param name="output">Destination.</param>
@@ -84,33 +61,6 @@ internal static class AnnouncementBar
         output.Write(ScriptStart);
         WriteJsStringContent(output, id);
         output.Write(ScriptEnd);
-    }
-
-    /// <summary>Finds the end of an opening tag, skipping any <c>&gt;</c> inside quoted attribute values.</summary>
-    /// <param name="html">Page HTML.</param>
-    /// <param name="start">Offset inside the tag, after its name.</param>
-    /// <returns>The offset just past the closing <c>&gt;</c>, or -1 when the tag never closes.</returns>
-    private static int FindTagEnd(ReadOnlySpan<byte> html, int start)
-    {
-        byte quote = 0;
-        for (var i = start; i < html.Length; i++)
-        {
-            var b = html[i];
-            if (quote is not 0)
-            {
-                quote = b == quote ? (byte)0 : quote;
-                continue;
-            }
-
-            if (b is (byte)'>')
-            {
-                return i + 1;
-            }
-
-            quote = b is (byte)'"' or (byte)'\'' ? b : (byte)0;
-        }
-
-        return -1;
     }
 
     /// <summary>Returns true when <paramref name="b"/> must be written as a <c>\uXXXX</c> escape inside an inline script string.</summary>

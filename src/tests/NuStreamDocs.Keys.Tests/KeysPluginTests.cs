@@ -29,6 +29,22 @@ public class KeysPluginTests
     public async Task NameIsStable() =>
         await Assert.That(new KeysPlugin().Name.SequenceEqual("keys"u8)).IsTrue();
 
+    /// <summary>Keyboard shortcut rewriting runs in the normal pre-render phase.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task PreRenderPriority_IsNormal() =>
+        await Assert.That(new KeysPlugin().PreRenderPriority).IsEqualTo(PluginPriority.Normal);
+
+    /// <summary>The cheap rewrite check requires a double-plus marker.</summary>
+    /// <param name="markdown">Page source.</param>
+    /// <param name="expected">Whether the plugin should inspect it.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("C++", true)]
+    [Arguments("ctrl+enter", false)]
+    public async Task NeedsRewrite_RequiresDoublePlus(string markdown, bool expected) =>
+        await Assert.That(new KeysPlugin().NeedsRewrite(Encoding.UTF8.GetBytes(markdown))).IsEqualTo(expected);
+
     /// <summary>UseKeys registers the plugin.</summary>
     /// <returns>Async test.</returns>
     [Test]

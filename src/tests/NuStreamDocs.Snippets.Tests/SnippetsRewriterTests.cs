@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Text;
 using NuStreamDocs.Common;
 
@@ -96,6 +97,41 @@ public class SnippetsRewriterTests
         await Assert.That(fixture.Rewrite(string.Empty)).IsEqualTo(string.Empty);
     }
 
+    /// <summary>Leaves ordinary text and invalid include directives exactly as written.</summary>
+    /// <param name="source">Input that is not a valid line-start directive.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("--8<--\t  ")]
+    [Arguments("--8<-- unquoted.md\n")]
+    [Arguments("--8<-- \"not-closed.md\r\n")]
+    [Arguments("--8<-- \"#only-section\"\n")]
+    [Arguments("Héllo \"there\"\r\nordinary --8<-- \"quoted.md\"\nlast")]
+    public async Task Rewrite_NonDirectives_PreservesExactText(string source)
+    {
+        using SnippetFixture fixture = new();
+        await Assert.That(fixture.Rewrite(source)).IsEqualTo(source);
+    }
+
+    /// <summary>Refuses a long acyclic include chain without substituting its final contents.</summary>
+    /// <param name="cancellationToken">Token that cancels fixture writes.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Rewrite_LongAcyclicChain_ReportsDepthLimit(CancellationToken cancellationToken)
+    {
+        using SnippetFixture fixture = new();
+        const int FileCount = 10;
+        const string BeyondLimit = "End of chain";
+        for (var i = 0; i < FileCount; i++)
+        {
+            var source = i == FileCount - 1 ? BeyondLimit : $"--8<-- \"part-{i + 1}.md\"\n";
+            await File.WriteAllTextAsync(Path.Combine(fixture.Root, $"part-{i}.md"), source, cancellationToken);
+        }
+
+        var expanded = fixture.Rewrite("--8<-- \"part-0.md\"\n");
+        await Assert.That(expanded).Contains("snippet include depth exceeded");
+        await Assert.That(expanded).DoesNotContain(BeyondLimit);
+    }
+
     /// <summary>Disposable scratch directory + helper that drives the rewriter against it.</summary>
     private sealed class SnippetFixture : IDisposable
     {
@@ -126,7 +162,7 @@ public class SnippetsRewriterTests
         {
             var bytes = Encoding.UTF8.GetBytes(source);
             ArrayBufferWriter<byte> sink = new(Math.Max(bytes.Length, 1));
-            Dictionary<byte[], byte[]> cache = [with(ByteArrayComparer.Instance)];
+            ConcurrentDictionary<byte[], byte[]> cache = new(ByteArrayComparer.Instance);
             SnippetsRewriter.Rewrite(bytes, Root, cache, sink);
             return Encoding.UTF8.GetString(sink.WrittenSpan);
         }

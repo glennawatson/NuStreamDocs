@@ -56,9 +56,10 @@ public sealed class MaterialTheme : IThemePackage
     /// <returns>A ready-to-use <see cref="MaterialTheme"/>.</returns>
     public static MaterialTheme Load()
     {
-        var page = ThemeModelLoader.LoadPage(EmbeddedAsset.ReadBytes);
-        var partials = ThemeModelLoader.LoadStandardPartials(EmbeddedAsset.ReadBytes);
-        var assets = ThemeModelLoader.LoadStaticAssets(StaticAssetPaths, EmbeddedAsset.ReadBytes);
+        PartialLoader readBytes = EmbeddedAsset.ReadBytes;
+        var page = ThemeModelLoader.LoadPage(readBytes);
+        var partials = ThemeModelLoader.LoadStandardPartials(readBytes);
+        var assets = ThemeModelLoader.LoadStaticAssets(StaticAssetPaths, readBytes);
         return new(page, partials, assets);
     }
 }

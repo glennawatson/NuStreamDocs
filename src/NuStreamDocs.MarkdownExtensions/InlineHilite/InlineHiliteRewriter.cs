@@ -125,10 +125,7 @@ internal static class InlineHiliteRewriter
     /// <param name="b">UTF-8 byte.</param>
     /// <returns>True for letters, digits, <c>-</c>, <c>+</c>, <c>.</c>, <c>_</c>.</returns>
     private static bool IsLanguageByte(byte b) =>
-        b is >= (byte)'A' and <= (byte)'Z'
-            or >= (byte)'a' and <= (byte)'z'
-            or >= (byte)'0' and <= (byte)'9'
-            or (byte)'-' or (byte)'+' or (byte)'.' or (byte)'_';
+        char.IsAsciiLetterOrDigit((char)b) || b is (byte)'-' or (byte)'+' or (byte)'.' or (byte)'_';
 
     /// <summary>Finds a backtick run of exactly <paramref name="width"/> bytes starting at or after <paramref name="from"/>.</summary>
     /// <param name="source">UTF-8 source.</param>

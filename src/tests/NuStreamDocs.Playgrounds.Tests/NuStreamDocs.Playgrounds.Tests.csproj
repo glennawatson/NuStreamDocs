@@ -6,6 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="CsCheck"/>
     <ProjectReference Include="..\..\NuStreamDocs.Playgrounds\NuStreamDocs.Playgrounds.csproj"/>
     <ProjectReference Include="..\..\NuStreamDocs.SuperFences\NuStreamDocs.SuperFences.csproj"/>
     <ProjectReference Include="..\..\NuStreamDocs.Theme.Material3\NuStreamDocs.Theme.Material3.csproj"/>

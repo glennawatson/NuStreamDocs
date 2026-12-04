@@ -22,6 +22,7 @@ namespace NuStreamDocs.Config.DocFx;
 ///   <item><description><c>- name: Section</c> + <c>items:</c> + nested list — inline section without a sub-toc file.</description></item>
 /// </list>
 /// <c>uid:</c>-resolved cross-toc xrefs, <c>topicHref</c>, and <c>tocHref</c> overrides are not supported.
+/// A reference back to a file already being read keeps its entry but does not add children.
 /// </remarks>
 public static class DocFxTocReader
 {
@@ -44,29 +45,57 @@ public static class DocFxTocReader
     {
         ArgumentException.ThrowIfNullOrEmpty(rootDirectory);
         var rootToc = Path.Combine(rootDirectory, TocFileName);
-        return !File.Exists(rootToc) ? [] : ReadOneFile(rootDirectory, rootToc, rootDirectory);
+        if (!File.Exists(rootToc))
+        {
+            return [];
+        }
+
+        DirectoryPath root = new(Path.GetFullPath(rootDirectory));
+        TocIncludeStack active = default;
+        try
+        {
+            return ReadOneFile(root, Path.GetFullPath(rootToc), root, ref active);
+        }
+        finally
+        {
+            active.Dispose();
+        }
     }
 
     /// <summary>Reads <paramref name="tocFilePath"/> and resolves any nested toc references relative to <paramref name="currentDirectory"/>.</summary>
     /// <param name="rootDirectory">Site docs root (used to compute returned entry paths in forward-slash root-relative form).</param>
     /// <param name="tocFilePath">Absolute path of the toc.yml to read.</param>
     /// <param name="currentDirectory">Directory containing the toc.yml; relative refs resolve from here.</param>
+    /// <param name="active">Files on the current include path.</param>
     /// <returns>Decoded entries.</returns>
-    private static NavEntry[] ReadOneFile(string rootDirectory, string tocFilePath, string currentDirectory)
+    private static NavEntry[] ReadOneFile(DirectoryPath rootDirectory, FilePath tocFilePath, DirectoryPath currentDirectory, ref TocIncludeStack active)
     {
-        var bytes = File.ReadAllBytes(tocFilePath);
-        return ParseEntries(rootDirectory, currentDirectory, bytes);
+        if (!active.TryEnter(tocFilePath))
+        {
+            return [];
+        }
+
+        try
+        {
+            var bytes = File.ReadAllBytes(tocFilePath);
+            return ParseEntries(rootDirectory, currentDirectory, bytes, ref active);
+        }
+        finally
+        {
+            active.Leave();
+        }
     }
 
     /// <summary>Parses one toc.yml UTF-8 byte array into entries, recursively following <c>toc.yml</c> sub-includes.</summary>
     /// <param name="rootDirectory">Site docs root.</param>
     /// <param name="currentDirectory">Directory of the toc.yml being parsed.</param>
     /// <param name="utf8">UTF-8 bytes.</param>
+    /// <param name="active">Files on the current include path.</param>
     /// <returns>Decoded entries.</returns>
-    private static NavEntry[] ParseEntries(string rootDirectory, string currentDirectory, ReadOnlySpan<byte> utf8)
+    private static NavEntry[] ParseEntries(DirectoryPath rootDirectory, DirectoryPath currentDirectory, ReadOnlySpan<byte> utf8, ref TocIncludeStack active)
     {
         TocLineParser lines = new(Utf8Bom.Strip(utf8));
-        return ParseSequenceAt(rootDirectory, currentDirectory, ref lines, -1);
+        return ParseSequenceAt(rootDirectory, currentDirectory, ref lines, -1, ref active);
     }
 
     /// <summary>Parses a YAML block-sequence whose items live at indent &gt; <paramref name="baseIndent"/>.</summary>
@@ -74,12 +103,14 @@ public static class DocFxTocReader
     /// <param name="currentDirectory">Directory of the toc.yml being parsed.</param>
     /// <param name="lines">Forward line cursor into the toc bytes.</param>
     /// <param name="baseIndent">Indent floor; sequence ends when an item is at or below this column.</param>
+    /// <param name="active">Files on the current include path.</param>
     /// <returns>Decoded entries at this depth.</returns>
     private static NavEntry[] ParseSequenceAt(
-        string rootDirectory,
-        string currentDirectory,
+        DirectoryPath rootDirectory,
+        DirectoryPath currentDirectory,
         ref TocLineParser lines,
-        int baseIndent)
+        int baseIndent,
+        ref TocIncludeStack active)
     {
         var rented = ArrayPool<NavEntry>.Shared.Rent(InitialEntryCapacity);
         var count = 0;
@@ -87,7 +118,7 @@ public static class DocFxTocReader
         {
             while (lines.Peek(out var line) && line.IsSequenceItem && line.Indent > baseIndent)
             {
-                var item = ParseOneItem(rootDirectory, currentDirectory, ref lines);
+                var item = ParseOneItem(rootDirectory, currentDirectory, ref lines, line, ref active);
                 if (count == rented.Length)
                 {
                     var grown = ArrayPool<NavEntry>.Shared.Rent(rented.Length * BufferGrowthFactor);
@@ -119,26 +150,24 @@ public static class DocFxTocReader
     /// <param name="rootDirectory">Site docs root.</param>
     /// <param name="currentDirectory">Directory of the toc.yml.</param>
     /// <param name="lines">Cursor.</param>
+    /// <param name="firstLine">First line of the sequence item at the cursor.</param>
+    /// <param name="active">Files on the current include path.</param>
     /// <returns>The decoded entry.</returns>
-    private static NavEntry ParseOneItem(string rootDirectory, string currentDirectory, ref TocLineParser lines)
+    private static NavEntry ParseOneItem(DirectoryPath rootDirectory, DirectoryPath currentDirectory, ref TocLineParser lines, TocLine firstLine, ref TocIncludeStack active)
     {
+        _ = lines.TryConsume(out _);
         ItemFields fields = default;
-        if (!lines.TryConsume(out var firstLine))
-        {
-            return default;
-        }
-
         ApplyKey(firstLine, ref fields);
         var bodyIndent = firstLine.Indent + SequenceMarkerIndent;
         while (lines.Peek(out var next) && !next.IsSequenceItem && next.Indent >= bodyIndent)
         {
-            if (next.HasItemsKey && bodyIndent <= next.Indent)
+            if (next.HasItemsKey)
             {
                 _ = lines.TryConsume(out _);
 
                 // mkdocs-style YAML lets items: children sit at the same column as the items key,
                 // so the floor here is one less than the items column rather than equal to it.
-                fields.InlineChildren = ParseSequenceAt(rootDirectory, currentDirectory, ref lines, next.Indent - 1);
+                fields.InlineChildren = ParseSequenceAt(rootDirectory, currentDirectory, ref lines, next.Indent - 1, ref active);
                 continue;
             }
 
@@ -146,36 +175,29 @@ public static class DocFxTocReader
             ApplyKey(next, ref fields);
         }
 
-        return Materialize(rootDirectory, currentDirectory, fields);
+        return Materialize(rootDirectory, currentDirectory, fields, ref active);
     }
 
     /// <summary>Stamps a key/value pair from <paramref name="line"/> into <paramref name="fields"/>.</summary>
     /// <param name="line">Parsed line.</param>
     /// <param name="fields">Accumulating fields.</param>
-    private static void ApplyKey(in TocLine line, ref ItemFields fields)
+    private static void ApplyKey(TocLine line, ref ItemFields fields)
     {
-        switch (line.KeyKind)
+        if (line.KeyKind is TocKey.Name)
         {
-            case TocKey.Name:
-                {
-                    fields.Name = line.Value.ToArray();
-                    break;
-                }
+            fields.Name = line.Value;
+            return;
+        }
 
-            case TocKey.Href:
-                {
-                    fields.Href = line.Value.ToArray();
-                    break;
-                }
+        if (line.KeyKind is TocKey.Href)
+        {
+            fields.Href = line.Value;
+            return;
+        }
 
-            case TocKey.Homepage:
-                {
-                    fields.Homepage = line.Value.ToArray();
-                    break;
-                }
-
-            case TocKey.Unknown:
-                break;
+        if (line.KeyKind is TocKey.Homepage)
+        {
+            fields.Homepage = line.Value;
         }
     }
 
@@ -183,10 +205,11 @@ public static class DocFxTocReader
     /// <param name="rootDirectory">Site docs root.</param>
     /// <param name="currentDirectory">Directory of the toc.yml.</param>
     /// <param name="fields">Accumulated fields.</param>
+    /// <param name="active">Files on the current include path.</param>
     /// <returns>The decoded entry.</returns>
-    private static NavEntry Materialize(string rootDirectory, string currentDirectory, ItemFields fields)
+    private static NavEntry Materialize(DirectoryPath rootDirectory, DirectoryPath currentDirectory, ItemFields fields, ref TocIncludeStack active)
     {
-        var name = fields.Name ?? [];
+        var name = fields.Name.ToArray();
         var inlineChildren = fields.InlineChildren ?? [];
         if (inlineChildren.Length > 0)
         {
@@ -194,10 +217,9 @@ public static class DocFxTocReader
             return new(name, [], inlineChildren);
         }
 
-        var href = fields.Href ?? [];
-        return href.Length is 0
+        return fields.Href.IsEmpty
             ? new(name, [], [])
-            : MaterializeHref(rootDirectory, currentDirectory, name, href, fields.Homepage ?? []);
+            : MaterializeHref(rootDirectory, currentDirectory, name, fields.Href, fields.Homepage, ref active);
     }
 
     /// <summary>Routes an item with a populated <c>href</c> to the right resolver.</summary>
@@ -206,54 +228,58 @@ public static class DocFxTocReader
     /// <param name="name">Title bytes.</param>
     /// <param name="href">Href bytes.</param>
     /// <param name="homepage">Homepage bytes (may be empty).</param>
+    /// <param name="active">Files on the current include path.</param>
     /// <returns>The decoded entry.</returns>
     private static NavEntry MaterializeHref(
-        string rootDirectory,
-        string currentDirectory,
+        DirectoryPath rootDirectory,
+        DirectoryPath currentDirectory,
         byte[] name,
-        byte[] href,
-        byte[] homepage)
+        ReadOnlySpan<byte> href,
+        ReadOnlySpan<byte> homepage,
+        ref TocIncludeStack active)
     {
         if (IsAbsoluteUrl(href))
         {
-            return new(name, href, []);
+            return new(name, href.ToArray(), []);
         }
 
-        var hrefString = Encoding.UTF8.GetString(href);
+        FilePath hrefPath = new(Encoding.UTF8.GetString(href));
         if (EndsWith(href, ".yml"u8) || EndsWith(href, ".yaml"u8))
         {
-            return ResolveSubToc(rootDirectory, currentDirectory, name, hrefString);
+            return ResolveSubToc(rootDirectory, currentDirectory, name, hrefPath, ref active);
         }
 
-        if (EndsWithSlash(href))
+        if (href[^1] is (byte)'/' or (byte)'\\')
         {
-            return ResolveDirectoryRef(rootDirectory, currentDirectory, name, hrefString, homepage);
+            return ResolveDirectoryRef(rootDirectory, currentDirectory, name, hrefPath, homepage, ref active);
         }
 
-        var rootRelative = ToRootRelative(rootDirectory, currentDirectory, hrefString);
+        var rootRelative = ToRootRelative(rootDirectory, currentDirectory, hrefPath);
         return new(name, Encoding.UTF8.GetBytes(rootRelative), []);
     }
 
-    /// <summary>Loads the sub-toc at <paramref name="hrefString"/> and bundles its entries under a section named <paramref name="title"/>.</summary>
+    /// <summary>Loads the sub-toc at <paramref name="hrefPath"/> and bundles its entries under a section named <paramref name="title"/>.</summary>
     /// <param name="rootDirectory">Site docs root.</param>
     /// <param name="currentDirectory">Directory of the parent toc.yml.</param>
     /// <param name="title">Section title (UTF-8).</param>
-    /// <param name="hrefString">Decoded href value.</param>
+    /// <param name="hrefPath">Path from the href.</param>
+    /// <param name="active">Files on the current include path.</param>
     /// <returns>Decoded section entry.</returns>
     private static NavEntry ResolveSubToc(
-        string rootDirectory,
-        string currentDirectory,
+        DirectoryPath rootDirectory,
+        DirectoryPath currentDirectory,
         byte[] title,
-        string hrefString)
+        FilePath hrefPath,
+        ref TocIncludeStack active)
     {
-        var subTocPath = Path.GetFullPath(Path.Combine(currentDirectory, hrefString));
+        FilePath subTocPath = new(Path.GetFullPath(Path.Combine(currentDirectory, hrefPath)));
         if (!File.Exists(subTocPath))
         {
             return new(title, [], []);
         }
 
-        var subDir = Path.GetDirectoryName(subTocPath) ?? currentDirectory;
-        var children = ReadOneFile(rootDirectory, subTocPath, subDir);
+        DirectoryPath subDir = new(Path.GetDirectoryName(subTocPath.Value.AsSpan()).ToString());
+        var children = ReadOneFile(rootDirectory, subTocPath, subDir, ref active);
         return new(title, [], children);
     }
 
@@ -261,29 +287,31 @@ public static class DocFxTocReader
     /// <param name="rootDirectory">Site docs root.</param>
     /// <param name="currentDirectory">Directory of the parent toc.yml.</param>
     /// <param name="title">Section title.</param>
-    /// <param name="hrefString">Decoded href value (trailing-slash directory ref).</param>
+    /// <param name="hrefPath">Directory path from the href.</param>
     /// <param name="homepage">Decoded homepage bytes (may be empty).</param>
+    /// <param name="active">Files on the current include path.</param>
     /// <returns>Section entry.</returns>
     private static NavEntry ResolveDirectoryRef(
-        string rootDirectory,
-        string currentDirectory,
+        DirectoryPath rootDirectory,
+        DirectoryPath currentDirectory,
         byte[] title,
-        string hrefString,
-        byte[] homepage)
+        FilePath hrefPath,
+        ReadOnlySpan<byte> homepage,
+        ref TocIncludeStack active)
     {
-        var subDir = Path.GetFullPath(Path.Combine(currentDirectory, hrefString));
-        var subToc = Path.Combine(subDir, TocFileName);
+        DirectoryPath subDir = new(Path.GetFullPath(Path.Combine(currentDirectory, hrefPath)));
+        var subToc = subDir.File(TocFileName);
         var children = File.Exists(subToc)
-            ? ReadOneFile(rootDirectory, subToc, subDir)
+            ? ReadOneFile(rootDirectory, subToc, subDir, ref active)
             : [];
 
-        if (homepage.Length is 0)
+        if (homepage.IsEmpty)
         {
             return new(title, [], children);
         }
 
-        var homepageString = Encoding.UTF8.GetString(homepage);
-        var homepageRel = ToRootRelative(rootDirectory, currentDirectory, homepageString);
+        FilePath homepagePath = new(Encoding.UTF8.GetString(homepage));
+        var homepageRel = ToRootRelative(rootDirectory, currentDirectory, homepagePath);
         return new(title, Encoding.UTF8.GetBytes(homepageRel), children);
     }
 
@@ -317,35 +345,29 @@ public static class DocFxTocReader
         return true;
     }
 
-    /// <summary>Returns true when <paramref name="path"/> ends with a forward or back slash.</summary>
-    /// <param name="path">UTF-8 path bytes.</param>
-    /// <returns>True for trailing-slash refs.</returns>
-    private static bool EndsWithSlash(ReadOnlySpan<byte> path) =>
-        !path.IsEmpty && path[^1] is (byte)'/' or (byte)'\\';
-
-    /// <summary>Resolves <paramref name="hrefString"/> against <paramref name="currentDirectory"/> and returns it as a root-relative forward-slash path.</summary>
+    /// <summary>Resolves <paramref name="hrefPath"/> against <paramref name="currentDirectory"/> and returns it as a root-relative forward-slash path.</summary>
     /// <param name="rootDirectory">Site docs root.</param>
     /// <param name="currentDirectory">Toc.yml directory.</param>
-    /// <param name="hrefString">Decoded href.</param>
+    /// <param name="hrefPath">Path from the href.</param>
     /// <returns>Root-relative path, forward slashes.</returns>
-    private static string ToRootRelative(string rootDirectory, string currentDirectory, string hrefString)
+    private static FilePath ToRootRelative(DirectoryPath rootDirectory, DirectoryPath currentDirectory, FilePath hrefPath)
     {
-        var absolute = Path.GetFullPath(Path.Combine(currentDirectory, hrefString));
-        var rel = Path.GetRelativePath(rootDirectory, absolute);
-        return rel.Replace('\\', '/');
+        FilePath absolute = new(Path.GetFullPath(Path.Combine(currentDirectory, hrefPath)));
+        FilePath relative = new(Path.GetRelativePath(rootDirectory, absolute));
+        return new(relative.Value.Replace('\\', '/'));
     }
 
     /// <summary>Field accumulator for one in-flight item.</summary>
-    private record struct ItemFields
+    private ref struct ItemFields
     {
         /// <summary>Gets or sets the UTF-8 <c>name</c> bytes (display title).</summary>
-        public byte[]? Name { get; set; }
+        public ReadOnlySpan<byte> Name { get; set; }
 
         /// <summary>Gets or sets the UTF-8 <c>href</c> bytes (page, sub-toc, or directory ref).</summary>
-        public byte[]? Href { get; set; }
+        public ReadOnlySpan<byte> Href { get; set; }
 
         /// <summary>Gets or sets the UTF-8 <c>homepage</c> bytes (explicit landing page for a directory ref).</summary>
-        public byte[]? Homepage { get; set; }
+        public ReadOnlySpan<byte> Homepage { get; set; }
 
         /// <summary>Gets or sets the inline children when an <c>items:</c> sub-list was provided.</summary>
         public NavEntry[]? InlineChildren { get; set; }

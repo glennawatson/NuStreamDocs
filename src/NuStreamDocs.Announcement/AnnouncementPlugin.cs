@@ -79,7 +79,8 @@ public sealed class AnnouncementPlugin : IPagePostRenderPlugin, IStaticAssetProv
     public void WriteHeadExtra(IBufferWriter<byte> writer) => writer.Write(LinkBytes);
 
     /// <inheritdoc/>
-    public bool NeedsRewrite(ReadOnlySpan<byte> html) => html.IndexOf("<body"u8) >= 0;
+    public bool NeedsRewrite(ReadOnlySpan<byte> html) =>
+        html.IndexOf("<body"u8) >= 0 || AnnouncementBar.FindBodyContentStart(html) >= 0;
 
     /// <inheritdoc/>
     public void PostRender(in PagePostRenderContext context)
@@ -90,7 +91,7 @@ public sealed class AnnouncementPlugin : IPagePostRenderPlugin, IStaticAssetProv
         var hidden = AsciiByteHelpers.EqualsIgnoreAsciiCase(banner, "false"u8);
         var pageText = YamlByteScanner.Unquote(banner);
         var hasPageBar = !hidden && pageText is [_, ..];
-        if (insertAt < 0 || hidden || (!hasPageBar && _siteBar is []))
+        if (insertAt < 0 || hidden || (!hasPageBar && _siteBar.Length is 0))
         {
             // No bar on this page, so its stylesheet link would only be a wasted request.
             PageStylesheetPruner.WriteWithoutLink(html, AnnouncementStylesheet.Path, context.Output);

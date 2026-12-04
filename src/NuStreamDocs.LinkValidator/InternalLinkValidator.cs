@@ -43,18 +43,19 @@ public static class InternalLinkValidator
             // `target#fragment` for missing anchors so the two miss kinds don't collide.
             // Pre-sized to the page's link count so the dedup HashSet never triggers a Resize
             // (which showed up as ~0.23% of total CPU samples in the cross-suite profile).
+            HashSet<byte[]> reported = [with(page.InternalLinks.Length, ByteArrayComparer.Instance)];
             PageContext context = new(
                 corpus,
                 page,
                 resolvedScratch,
                 combinedScratch,
                 sink,
-                [with(page.InternalLinks.Length, ByteArrayComparer.Instance)]);
+                reported.GetAlternateLookup<ReadOnlySpan<byte>>());
 
             for (var i = 0; i < page.InternalLinks.Length; i++)
             {
                 var link = page.InternalLinks[i];
-                if (link is { Length: 0 })
+                if (link.AsSpan().IsEmpty)
                 {
                     continue;
                 }
@@ -71,22 +72,25 @@ public static class InternalLinkValidator
 
     /// <summary>Per-page validation state. Bundles the values the resolve / report path
     /// would otherwise pass parameter-by-parameter so the helpers stay narrow.</summary>
-    /// <param name="Corpus">Validation corpus.</param>
-    /// <param name="Source">Source page being validated.</param>
-    /// <param name="ResolvedScratch">Scratch buffer for the resolved (canonical) target bytes.</param>
-    /// <param name="CombinedScratch">Scratch buffer for the intermediate <c>sourceDir + '/' + target</c> blob.</param>
-    /// <param name="Sink">Diagnostic accumulator.</param>
-    /// <param name="Reported">Per-page set of already-reported (target[#fragment]) keys.</param>
-    private readonly record struct PageContext(
-        ValidationCorpus Corpus,
-        PageLinks Source,
-        byte[] ResolvedScratch,
-        byte[] CombinedScratch,
-        ConcurrentBag<LinkDiagnostic> Sink,
-        HashSet<byte[]> Reported)
+    /// <param name="corpus">Validation corpus.</param>
+    /// <param name="source">Source page being validated.</param>
+    /// <param name="resolvedScratch">Scratch buffer for the resolved target bytes.</param>
+    /// <param name="combinedScratch">Scratch buffer for the combined path before normalization.</param>
+    /// <param name="sink">Diagnostic accumulator.</param>
+    /// <param name="reported">Set of already reported references.</param>
+    private ref struct PageContext(
+        ValidationCorpus corpus,
+        PageLinks source,
+        byte[] resolvedScratch,
+        byte[] combinedScratch,
+        ConcurrentBag<LinkDiagnostic> sink,
+        HashSet<byte[]>.AlternateLookup<ReadOnlySpan<byte>> reported)
     {
         /// <summary>Hash byte that separates a link target from its fragment.</summary>
         private const byte HashByte = (byte)'#';
+
+        /// <summary>Question-mark byte marking the start of a link query.</summary>
+        private const byte QueryByte = (byte)'?';
 
         /// <summary>Forward-slash byte used everywhere as the path separator.</summary>
         private const byte SlashByte = (byte)'/';
@@ -100,6 +104,9 @@ public static class InternalLinkValidator
         /// <summary>Capacity multiplier when a segment buffer fills.</summary>
         private const int BufferGrowthFactor = 2;
 
+        /// <summary>Source page URL for diagnostics.</summary>
+        private UrlPath _sourcePageUrl;
+
         /// <summary>Gets the two-byte parent-segment marker.</summary>
         private static ReadOnlySpan<byte> DotDot => ".."u8;
 
@@ -111,19 +118,20 @@ public static class InternalLinkValidator
         public void ResolveAndReport(byte[] link)
         {
             var span = link.AsSpan();
+            var separator = span.IndexOfAny(HashByte, QueryByte);
+            var target = separator < 0 ? span : span[..separator];
 
             // Shape pre-check — flag obvious path-construction bugs (e.g. `..//api/...`) with a
             // dedicated diagnostic before we try to resolve them as missing pages. The resolver
             // would still surface a "page not found" miss, but the shape diagnostic explains the
             // root cause (concatenation bug) instead of just the symptom (404).
-            if (TryReportMalformedShape(link, span))
+            if (TryReportMalformedShape(link, target))
             {
                 return;
             }
 
-            var hash = span.IndexOf(HashByte);
-            var target = hash < 0 ? span : span[..hash];
-            var fragment = hash < 0 ? default : span[(hash + 1)..];
+            var hash = separator < 0 ? -1 : span[separator..].IndexOf(HashByte);
+            var fragment = hash < 0 ? default : span[(separator + hash + 1)..];
 
             if (target.IsEmpty)
             {
@@ -131,12 +139,12 @@ public static class InternalLinkValidator
                 return;
             }
 
-            var written = TryResolveTarget(Source.PageUrl, target, ResolvedScratch, CombinedScratch);
-            ReadOnlySpan<byte> resolved = written >= 0
-                ? ResolvedScratch.AsSpan(0, written)
-                : ResolveTargetOverflow(Source.PageUrl, target);
+            var written = TryResolveTarget(source.PageUrl, target, resolvedScratch, combinedScratch);
+            var resolved = written >= 0
+                ? resolvedScratch.AsSpan(0, written)
+                : ResolveTargetOverflow(source.PageUrl, target);
 
-            if (!Corpus.TryResolvePage(resolved, out var page))
+            if (!corpus.TryResolvePage(resolved, out var page))
             {
                 ReportInternalLinkMiss(link, resolved);
                 return;
@@ -157,36 +165,6 @@ public static class InternalLinkValidator
         private static bool ContainsAnchor(HashSet<byte[]> anchors, ReadOnlySpan<byte> fragment) =>
             anchors.Count > 0 && anchors.GetAlternateLookup<ReadOnlySpan<byte>>().Contains(fragment);
 
-        /// <summary>Composes a diagnostic at the byte → ApiCompatString boundary.</summary>
-        /// <param name="sourcePageBytes">Source-page URL bytes.</param>
-        /// <param name="linkBytes">Raw link bytes.</param>
-        /// <param name="messageBytes">Composed message bytes; encoded once into the diagnostic record.</param>
-        /// <returns>The diagnostic.</returns>
-        private static LinkDiagnostic BuildDiagnostic(
-            byte[] sourcePageBytes,
-            byte[] linkBytes,
-            ReadOnlySpan<byte> messageBytes) =>
-            new(
-                Encoding.UTF8.GetString(sourcePageBytes),
-                Encoding.UTF8.GetString(linkBytes),
-                LinkSeverity.Error,
-                Encoding.UTF8.GetString(messageBytes));
-
-        /// <summary>Composes a diagnostic from a pre-built <see cref="DiagnosticMessage"/> (used for static-template messages).</summary>
-        /// <param name="sourcePageBytes">Source-page URL bytes.</param>
-        /// <param name="linkBytes">Raw link bytes.</param>
-        /// <param name="message">Pre-built message wrapper.</param>
-        /// <returns>The diagnostic.</returns>
-        private static LinkDiagnostic BuildDiagnostic(
-            byte[] sourcePageBytes,
-            byte[] linkBytes,
-            DiagnosticMessage message) =>
-            new(
-                Encoding.UTF8.GetString(sourcePageBytes),
-                Encoding.UTF8.GetString(linkBytes),
-                LinkSeverity.Error,
-                message.ToStringValue());
-
         /// <summary>Resolves <paramref name="target"/> relative to <paramref name="sourcePage"/> into <paramref name="destination"/> on the happy path with no heap allocation.</summary>
         /// <param name="sourcePage">Source page URL bytes.</param>
         /// <param name="target">Target path bytes (no fragment).</param>
@@ -199,7 +177,7 @@ public static class InternalLinkValidator
             in Span<byte> destination,
             byte[] combinedScratch)
         {
-            if (target is [SlashByte, ..])
+            if (target[0] is SlashByte)
             {
                 var trimmed = TrimLeadingSlashes(target);
                 if (trimmed.Length > destination.Length)
@@ -229,32 +207,19 @@ public static class InternalLinkValidator
             return Normalize(combinedScratch.AsSpan(0, combinedLen), destination);
         }
 
-        /// <summary>Heap-allocating fallback for the rare case where the resolved target exceeds the per-page scratch buffer.</summary>
+        /// <summary>Resolves a link when the per-page scratch buffer is too small.</summary>
         /// <param name="sourcePage">Source page URL bytes.</param>
         /// <param name="target">Target path bytes (no fragment).</param>
         /// <returns>The canonical site-relative bytes.</returns>
-        /// <exception cref="InvalidOperationException">Thrown when <c>written &lt; 0</c>.</exception>
-        private static byte[] ResolveTargetOverflow(ReadOnlySpan<byte> sourcePage, ReadOnlySpan<byte> target)
+        private static ReadOnlySpan<byte> ResolveTargetOverflow(ReadOnlySpan<byte> sourcePage, ReadOnlySpan<byte> target)
         {
+            // Joining gives the upper bound; removing separators or dot segments cannot grow the path.
             var sourceDirLen = LastSlashIndex(sourcePage);
             var combinedLen = sourceDirLen < 0 ? target.Length : sourceDirLen + 1 + target.Length;
             var heapDest = new byte[combinedLen];
             var heapCombined = new byte[combinedLen];
             var written = TryResolveTarget(sourcePage, target, heapDest, heapCombined);
-            if (written < 0)
-            {
-                // Combined length always upper-bounds the normalized output; defensive.
-                throw new InvalidOperationException("Unexpected overflow during link resolution.");
-            }
-
-            if (written == heapDest.Length)
-            {
-                return heapDest;
-            }
-
-            var trimmed = new byte[written];
-            heapDest.AsSpan(0, written).CopyTo(trimmed);
-            return trimmed;
+            return heapDest.AsSpan(0, written);
         }
 
         /// <summary>Returns the index of the last <c>/</c> in <paramref name="path"/>, or <c>-1</c> when none.</summary>
@@ -283,11 +248,6 @@ public static class InternalLinkValidator
         /// <returns>Bytes written, or <c>-1</c> when <paramref name="destination"/> is too small.</returns>
         private static int Normalize(ReadOnlySpan<byte> path, in Span<byte> destination)
         {
-            if (path.IsEmpty)
-            {
-                return 0;
-            }
-
             Span<(int Start, int Length)> segments = stackalloc (int, int)[StackSegmentLimit];
             (int Start, int Length)[]? rented = null;
             var count = 0;
@@ -396,12 +356,12 @@ public static class InternalLinkValidator
         /// <param name="fragment">Fragment bytes (no leading <c>#</c>).</param>
         private void ReportSamePageAnchor(byte[] link, ReadOnlySpan<byte> fragment)
         {
-            if (fragment.IsEmpty || ContainsAnchor(Source.AnchorIds, fragment))
+            if (fragment.IsEmpty || ContainsAnchor(source.AnchorIds, fragment))
             {
                 return;
             }
 
-            if (ContainsAnchor(Source.DeprecatedNameAnchors, fragment))
+            if (ContainsAnchor(source.DeprecatedNameAnchors, fragment))
             {
                 ReportDeprecatedNameAnchor(link, default, fragment);
                 return;
@@ -433,20 +393,20 @@ public static class InternalLinkValidator
             ReportCrossPageFragmentMiss(link, resolved, fragment);
         }
 
-        /// <summary>Reports a malformed-shape diagnostic when <paramref name="span"/> trips <see cref="MalformedLinkDetector.Inspect"/>.</summary>
+        /// <summary>Reports a malformed-shape diagnostic for an invalid link path.</summary>
         /// <param name="link">Raw link bytes (for the diagnostic record).</param>
-        /// <param name="span">The link bytes as a span.</param>
+        /// <param name="path">Link path without its query or fragment.</param>
         /// <returns>True when a diagnostic was emitted; the caller short-circuits.</returns>
-        private bool TryReportMalformedShape(byte[] link, ReadOnlySpan<byte> span)
+        private bool TryReportMalformedShape(byte[] link, ReadOnlySpan<byte> path)
         {
-            var shape = MalformedLinkDetector.Inspect(span);
+            var shape = MalformedLinkDetector.InspectPath(path);
             if (shape.IsEmpty)
             {
                 return false;
             }
 
             // Key off the raw link itself — malformed-shape detection runs before resolve.
-            ReportShapeMiss(link, span, shape);
+            ReportShapeMiss(link, shape);
             return true;
         }
 
@@ -454,23 +414,44 @@ public static class InternalLinkValidator
         /// <param name="resolved">Resolved target bytes (or empty for same-page anchors).</param>
         /// <param name="fragment">Fragment bytes (or empty when no fragment).</param>
         /// <returns>True when the key was first-seen on this page; false when this exact link was already reported.</returns>
-        /// <remarks>
-        /// Split from message construction so callers can defer the byte-pipe message build (and
-        /// the single boundary <c>GetString</c>) until after dedup — repeated misses on the same
-        /// page dominate real corpora and the deferred form drops them to zero formatting cost.
-        /// </remarks>
         private bool TryRecordKey(ReadOnlySpan<byte> resolved, ReadOnlySpan<byte> fragment)
         {
-            var keyLen = resolved.Length + (fragment.IsEmpty ? 0 : fragment.Length + 1);
-            var key = new byte[keyLen];
-            resolved.CopyTo(key);
-            if (!fragment.IsEmpty)
+            if (fragment.IsEmpty)
             {
-                key[resolved.Length] = HashByte;
-                fragment.CopyTo(key.AsSpan(resolved.Length + 1));
+                return reported.Add(resolved);
             }
 
-            return Reported.Add(key);
+            var keyLength = checked(resolved.Length + 1 + fragment.Length);
+            if (keyLength <= combinedScratch.Length)
+            {
+                // Resolution has finished. The resolved path lives outside this buffer.
+                return TryRecordFragmentKey(resolved, fragment, combinedScratch.AsSpan(0, keyLength));
+            }
+
+            var buffer = ArrayPool<byte>.Shared.Rent(keyLength);
+            try
+            {
+                return TryRecordFragmentKey(resolved, fragment, buffer.AsSpan(0, keyLength));
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+
+        /// <summary>Records a page-and-fragment key and reports whether it was new.</summary>
+        /// <param name="resolved">Canonical page path, or empty for the current page.</param>
+        /// <param name="fragment">Anchor fragment without its separator.</param>
+        /// <param name="key">Scratch space for the complete key.</param>
+        /// <returns>True when this key was first seen on the page.</returns>
+        private bool TryRecordFragmentKey(ReadOnlySpan<byte> resolved, ReadOnlySpan<byte> fragment, Span<byte> key)
+        {
+            resolved.CopyTo(key);
+            key[resolved.Length] = HashByte;
+            fragment.CopyTo(key[(resolved.Length + 1)..]);
+
+            // The comparer copies the key only when the set adds it.
+            return reported.Add(key);
         }
 
         /// <summary>Reports a missing internal page target.</summary>
@@ -488,7 +469,7 @@ public static class InternalLinkValidator
             writer.Write("Internal link target '"u8);
             writer.Write(resolved);
             writer.Write("' is not in the site."u8);
-            Sink.Add(BuildDiagnostic(Source.PageUrl, link, writer.WrittenSpan));
+            sink.Add(BuildDiagnostic(link, writer.WrittenSpan));
         }
 
         /// <summary>Reports a same-page anchor whose fragment has no matching heading id.</summary>
@@ -506,7 +487,7 @@ public static class InternalLinkValidator
             writer.Write("Same-page anchor '#"u8);
             writer.Write(fragment);
             writer.Write("' has no matching heading id."u8);
-            Sink.Add(BuildDiagnostic(Source.PageUrl, link, writer.WrittenSpan));
+            sink.Add(BuildDiagnostic(link, writer.WrittenSpan));
         }
 
         /// <summary>Reports a cross-page fragment whose anchor is missing on the destination page.</summary>
@@ -527,7 +508,7 @@ public static class InternalLinkValidator
             writer.Write("' on '"u8);
             writer.Write(resolved);
             writer.Write("' has no matching heading id."u8);
-            Sink.Add(BuildDiagnostic(Source.PageUrl, link, writer.WrittenSpan));
+            sink.Add(BuildDiagnostic(link, writer.WrittenSpan));
         }
 
         /// <summary>Reports the HTML4-anchor deprecation guidance for a fragment satisfied only by an obsolete <c>&lt;a name&gt;</c> element.</summary>
@@ -551,21 +532,32 @@ public static class InternalLinkValidator
             writer.Write(fragment);
             writer.Write(
                 " }' (or rely on the auto-generated heading id) so the fragment binds to an 'id' attribute."u8);
-            Sink.Add(BuildDiagnostic(Source.PageUrl, link, writer.WrittenSpan));
+            sink.Add(BuildDiagnostic(link, writer.WrittenSpan));
         }
 
         /// <summary>Reports a malformed-shape diagnostic; <paramref name="shape"/> is a static-template message from <see cref="MalformedLinkDetector"/>.</summary>
         /// <param name="link">Raw link bytes.</param>
-        /// <param name="span">Link bytes as a span (used as the dedup key — shape diagnostics fire pre-resolve).</param>
         /// <param name="shape">Pre-built shape message.</param>
-        private void ReportShapeMiss(byte[] link, ReadOnlySpan<byte> span, DiagnosticMessage shape)
+        private void ReportShapeMiss(byte[] link, DiagnosticMessage shape)
         {
-            if (!TryRecordKey(span, default))
+            if (!TryRecordKey(link, default))
             {
                 return;
             }
 
-            Sink.Add(BuildDiagnostic(Source.PageUrl, link, shape));
+            sink.Add(new(GetSourcePageUrl(), Encoding.UTF8.GetString(link), LinkSeverity.Error, shape.ToStringValue()));
         }
+
+        /// <summary>Creates a diagnostic for the current page.</summary>
+        /// <param name="link">Raw link bytes.</param>
+        /// <param name="message">Diagnostic message bytes.</param>
+        /// <returns>The diagnostic.</returns>
+        private LinkDiagnostic BuildDiagnostic(ReadOnlySpan<byte> link, ReadOnlySpan<byte> message) =>
+            new(GetSourcePageUrl(), Encoding.UTF8.GetString(link), LinkSeverity.Error, Encoding.UTF8.GetString(message));
+
+        /// <summary>Gets the source URL only when a diagnostic needs it.</summary>
+        /// <returns>The source page URL.</returns>
+        private UrlPath GetSourcePageUrl() =>
+            _sourcePageUrl.Value is null ? _sourcePageUrl = Encoding.UTF8.GetString(source.PageUrl) : _sourcePageUrl;
     }
 }

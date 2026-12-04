@@ -13,17 +13,8 @@ public static class HtmlTextExtractor
     /// <summary>Less-than byte (tag open).</summary>
     private const byte Lt = (byte)'<';
 
-    /// <summary>Greater-than byte (tag close).</summary>
-    private const byte Gt = (byte)'>';
-
-    /// <summary>Slash byte (tag end-marker).</summary>
-    private const byte Slash = (byte)'/';
-
-    /// <summary>Offset between ASCII upper and lower case bytes.</summary>
-    private const byte AsciiCaseShift = 32;
-
-    /// <summary>Space byte.</summary>
-    private const byte Sp = (byte)' ';
+    /// <summary>Bytes that stop a run of visible, non-whitespace text.</summary>
+    private static readonly SearchValues<byte> TextBoundaries = SearchValues.Create("< \t\r\n"u8);
 
     /// <summary>Extracts visible text and the first H1 title from rendered HTML.</summary>
     /// <param name="html">UTF-8 HTML bytes.</param>
@@ -31,207 +22,144 @@ public static class HtmlTextExtractor
     /// <returns>The first H1 contents as UTF-8 bytes, or empty when none.</returns>
     public static byte[] Extract(ReadOnlySpan<byte> html, IBufferWriter<byte> text)
     {
-        using var titleRental = PageBuilderPool.Rent();
-        var titleBuffer = titleRental.Writer;
-        ExtractState state = new(false, false, false, true, false);
-
-        for (var i = 0; i < html.Length; i++)
+        if (text is ArrayBufferWriter<byte> buffer)
         {
-            var b = html[i];
-            if (state.InsideTag)
+            // The normalized title is already a contiguous range of the emitted body.
+            var start = buffer.WrittenCount;
+            var (titleStart, titleLength) = ExtractInto(html, text, null);
+            return [.. buffer.WrittenSpan.Slice(start + titleStart, titleLength)];
+        }
+
+        using var titleRental = PageBuilderPool.Rent();
+        _ = ExtractInto(html, text, titleRental.Writer);
+        return [.. titleRental.Writer.WrittenSpan];
+    }
+
+    /// <summary>Emits normalized text and identifies the first heading's range in the new text.</summary>
+    /// <param name="html">UTF-8 HTML bytes.</param>
+    /// <param name="text">UTF-8 body sink.</param>
+    /// <param name="title">Optional title sink for a body writer that cannot be read back.</param>
+    /// <returns>Heading offset and length, relative to the first byte emitted.</returns>
+    private static (int Start, int Length) ExtractInto(ReadOnlySpan<byte> html, IBufferWriter<byte> text, IBufferWriter<byte>? title)
+    {
+        var bodyLength = 0;
+        var titleStart = -1;
+        var titleLength = 0;
+        var capturingTitle = false;
+        var emittedSpace = true;
+
+        while (!html.IsEmpty)
+        {
+            if (html[0] is Lt)
             {
-                state = AdvancePastTag(html, i, state, titleBuffer);
-                if (b == Gt)
+                if (!TryReadTag(ref html, out var name, out var isClose))
                 {
-                    state = state with { InsideTag = false };
+                    break;
                 }
 
+                capturingTitle = UpdateTitleCapture(name, isClose, bodyLength, ref titleStart, capturingTitle);
                 continue;
             }
 
-            if (b == Lt)
-            {
-                state = OpenTag(html, i, state);
-                continue;
-            }
-
-            if (state.InsideScript)
+            var run = ReadTextRun(ref html, ref emittedSpace);
+            if (run.IsEmpty)
             {
                 continue;
             }
 
-            EmitTextByte(b, state, text, titleBuffer, out state);
-        }
-
-        return [.. titleBuffer.WrittenSpan];
-    }
-
-    /// <summary>Handles a single non-tag byte.</summary>
-    /// <param name="b">Source byte.</param>
-    /// <param name="state">Current state.</param>
-    /// <param name="text">Text sink.</param>
-    /// <param name="title">Title sink.</param>
-    /// <param name="next">Updated state.</param>
-    private static void EmitTextByte(
-        byte b,
-        in ExtractState state,
-        IBufferWriter<byte> text,
-        IBufferWriter<byte> title,
-        out ExtractState next)
-    {
-        if (AsciiByteHelpers.IsAsciiWhitespace(b))
-        {
-            if (state.EmittedSpace)
+            text.Write(run);
+            bodyLength += run.Length;
+            if (!capturingTitle)
             {
-                next = state;
-                return;
+                continue;
             }
 
-            WriteByte(text, Sp);
-            if (state.CapturingTitle)
-            {
-                WriteByte(title, Sp);
-            }
-
-            next = state with { EmittedSpace = true };
-            return;
+            titleLength += run.Length;
+            title?.Write(run);
         }
 
-        WriteByte(text, b);
-        if (state.CapturingTitle)
-        {
-            WriteByte(title, b);
-        }
-
-        next = state with { EmittedSpace = false };
+        return (Math.Max(titleStart, 0), titleLength);
     }
 
-    /// <summary>Handles a tag-open byte.</summary>
-    /// <param name="html">Source bytes.</param>
-    /// <param name="tagStart">Index of the <c>&lt;</c>.</param>
-    /// <param name="state">Current state.</param>
-    /// <returns>Updated state.</returns>
-    private static ExtractState OpenTag(ReadOnlySpan<byte> html, int tagStart, in ExtractState state)
+    /// <summary>Starts or finishes capture of the first heading.</summary>
+    /// <param name="name">Current tag name.</param>
+    /// <param name="isClose">Whether the tag is a closing tag.</param>
+    /// <param name="bodyLength">Number of visible bytes emitted so far.</param>
+    /// <param name="titleStart">First heading offset, or -1 before capture.</param>
+    /// <param name="capturingTitle">Whether capture was already active.</param>
+    /// <returns>Whether the next visible bytes belong to the first heading.</returns>
+    private static bool UpdateTitleCapture(ReadOnlySpan<byte> name, bool isClose, int bodyLength, ref int titleStart, bool capturingTitle)
     {
-        var name = ReadTagName(html, tagStart + 1);
-        var isClose = tagStart + 1 < html.Length && html[tagStart + 1] == Slash;
-
-        if (TagEquals(name, "script"u8) || TagEquals(name, "style"u8))
+        if (!AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "h1"u8))
         {
-            return state with { InsideTag = true, InsideScript = !isClose };
+            return capturingTitle;
         }
 
-        if (!TagEquals(name, "h1"u8))
-        {
-            return state with { InsideTag = true };
-        }
-
-        // Only capture the FIRST h1 — TitleAlreadyCaptured latches
-        // once we've finished capturing so subsequent h1 elements
-        // never re-enter capture mode.
-        if (isClose && state.CapturingTitle)
-        {
-            return state with { InsideTag = true, CapturingTitle = false, TitleAlreadyCaptured = true };
-        }
-
-        var startCapture = !isClose && !state.CapturingTitle && !state.TitleAlreadyCaptured;
-        return state with { InsideTag = true, CapturingTitle = state.CapturingTitle || startCapture };
-    }
-
-    /// <summary>No-op while inside a tag.</summary>
-    /// <param name="html">Source bytes.</param>
-    /// <param name="i">Current index.</param>
-    /// <param name="state">Current state.</param>
-    /// <param name="title">Title sink.</param>
-    /// <returns>Unchanged state.</returns>
-    private static ExtractState AdvancePastTag(
-        ReadOnlySpan<byte> html,
-        int i,
-        in ExtractState state,
-        ArrayBufferWriter<byte> title)
-    {
-        _ = html;
-        _ = i;
-        _ = title;
-        return state;
-    }
-
-    /// <summary>Reads the tag name starting at <paramref name="from"/>.</summary>
-    /// <param name="html">Source bytes.</param>
-    /// <param name="from">Start index (just past the <c>&lt;</c>).</param>
-    /// <returns>Span over the tag name bytes.</returns>
-    private static ReadOnlySpan<byte> ReadTagName(ReadOnlySpan<byte> html, int from)
-    {
-        if (from < html.Length && html[from] == Slash)
-        {
-            from++;
-        }
-
-        var end = from;
-        while (end < html.Length && IsTagNameByte(html[end]))
-        {
-            end++;
-        }
-
-        return html[from..end];
-    }
-
-    /// <summary>True for ASCII alphanumeric tag-name bytes.</summary>
-    /// <param name="b">Candidate byte.</param>
-    /// <returns>True for letters and digits.</returns>
-    private static bool IsTagNameByte(byte b) =>
-        b is >= (byte)'a' and <= (byte)'z'
-            or >= (byte)'A' and <= (byte)'Z'
-            or >= (byte)'0' and <= (byte)'9';
-
-    /// <summary>Case-insensitive ASCII tag-name comparison.</summary>
-    /// <param name="actual">Candidate name bytes.</param>
-    /// <param name="expected">Lowercase expected bytes.</param>
-    /// <returns>True when names match ignoring ASCII case.</returns>
-    private static bool TagEquals(ReadOnlySpan<byte> actual, ReadOnlySpan<byte> expected)
-    {
-        if (actual.Length != expected.Length)
+        if (isClose)
         {
             return false;
         }
 
-        for (var i = 0; i < actual.Length; i++)
+        if (titleStart >= 0)
         {
-            var a = actual[i];
-            if (a is >= (byte)'A' and <= (byte)'Z')
-            {
-                a = (byte)(a + AsciiCaseShift);
-            }
+            return capturingTitle;
+        }
 
-            if (a != expected[i])
-            {
-                return false;
-            }
+        titleStart = bodyLength;
+        return true;
+    }
+
+    /// <summary>Consumes a tag and skips script or style contents.</summary>
+    /// <param name="html">Remaining HTML starting with a less-than byte.</param>
+    /// <param name="name">Tag name on success.</param>
+    /// <param name="isClose">Whether the tag is a closing tag.</param>
+    /// <returns>True when a complete tag was read.</returns>
+    private static bool TryReadTag(ref ReadOnlySpan<byte> html, out ReadOnlySpan<byte> name, out bool isClose)
+    {
+        var tail = html[1..];
+        var end = Utf8HtmlScanner.FindTagEnd(tail);
+        if (end < 0)
+        {
+            name = default;
+            isClose = false;
+            return false;
+        }
+
+        var tag = tail[..end];
+        isClose = tag.StartsWith("/"u8);
+        name = Utf8HtmlScanner.ReadTagName(isClose ? tag[1..] : tag);
+        html = tail[(end + 1)..];
+        if (!isClose && (AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "script"u8) || AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "style"u8)))
+        {
+            html = html[Utf8HtmlScanner.SkipRawText(html, name)..];
         }
 
         return true;
     }
 
-    /// <summary>Writes a single byte to <paramref name="writer"/>.</summary>
-    /// <param name="writer">UTF-8 sink.</param>
-    /// <param name="b">Byte to emit.</param>
-    private static void WriteByte(IBufferWriter<byte> writer, byte b)
+    /// <summary>Consumes the next visible text or whitespace run.</summary>
+    /// <param name="html">Remaining input starting with a non-tag byte.</param>
+    /// <param name="emittedSpace">Whether the preceding emitted byte was a normalized space or no byte was emitted yet.</param>
+    /// <returns>Bytes to emit, or empty for whitespace that was already emitted.</returns>
+    private static ReadOnlySpan<byte> ReadTextRun(ref ReadOnlySpan<byte> html, ref bool emittedSpace)
     {
-        var dst = writer.GetSpan(1);
-        dst[0] = b;
-        writer.Advance(1);
-    }
+        if (AsciiByteHelpers.IsAsciiWhitespace(html[0]))
+        {
+            html = html[AsciiByteHelpers.SkipWhitespace(html, 0)..];
+            if (emittedSpace)
+            {
+                return [];
+            }
 
-    /// <summary>Walker state.</summary>
-    /// <param name="InsideTag">Currently between <c>&lt;</c> and <c>&gt;</c>.</param>
-    /// <param name="InsideScript">Currently inside a <c>&lt;script&gt;</c> or <c>&lt;style&gt;</c> block.</param>
-    /// <param name="CapturingTitle">Currently inside the first <c>&lt;h1&gt;</c>.</param>
-    /// <param name="EmittedSpace">Last text byte was whitespace.</param>
-    /// <param name="TitleAlreadyCaptured">First H1 has already been captured.</param>
-    private readonly record struct ExtractState(
-        bool InsideTag,
-        bool InsideScript,
-        bool CapturingTitle,
-        bool EmittedSpace,
-        bool TitleAlreadyCaptured);
+            emittedSpace = true;
+            return " "u8;
+        }
+
+        var boundary = html.IndexOfAny(TextBoundaries);
+        var length = boundary < 0 ? html.Length : boundary;
+        var run = html[..length];
+        html = html[length..];
+        emittedSpace = false;
+        return run;
+    }
 }

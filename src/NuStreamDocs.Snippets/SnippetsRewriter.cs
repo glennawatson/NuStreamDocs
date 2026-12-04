@@ -3,10 +3,9 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
-using System.Runtime.CompilerServices;
+using System.Collections.Concurrent;
 using System.Text;
 using NuStreamDocs.Common;
-using NuStreamDocs.Markdown.Common;
 
 namespace NuStreamDocs.Snippets;
 
@@ -17,9 +16,6 @@ namespace NuStreamDocs.Snippets;
 /// </summary>
 internal static class SnippetsRewriter
 {
-    /// <summary>Maximum include nesting depth before a cycle-guard fires.</summary>
-    private const int MaxIncludeDepth = 8;
-
     /// <summary>Gets the marker bytes that introduce an include directive.</summary>
     private static ReadOnlySpan<byte> IncludeMarker => "--8<--"u8;
 
@@ -31,11 +27,12 @@ internal static class SnippetsRewriter
     internal static void Rewrite(
         ReadOnlySpan<byte> source,
         in DirectoryPath baseDirectory,
-        Dictionary<byte[], byte[]> fileCache,
+        ConcurrentDictionary<byte[], byte[]> fileCache,
         IBufferWriter<byte> writer)
     {
-        HashSet<byte[]> visited = [with(ByteArrayComparer.Instance)];
-        RewriteCore(source, baseDirectory, fileCache, writer, visited, 0);
+        // At most eight include paths can be active on a page's recursion stack.
+        Span<byte[]?> visited = [null, null, null, null, null, null, null, null];
+        RewriteCore(source, baseDirectory, fileCache.GetAlternateLookup<ReadOnlySpan<byte>>(), writer, visited, 0);
     }
 
     /// <summary>Recursive include implementation guarded by <paramref name="depth"/> and <paramref name="visited"/>.</summary>
@@ -43,43 +40,35 @@ internal static class SnippetsRewriter
     /// <param name="baseDirectory">Snippet root.</param>
     /// <param name="fileCache">Byte-keyed snippet cache.</param>
     /// <param name="writer">Sink.</param>
-    /// <param name="visited">Already-included files (cycle guard, keyed on the include path bytes).</param>
+    /// <param name="visited">Cache keys for paths active on this inclusion stack.</param>
     /// <param name="depth">Current recursion depth.</param>
     private static void RewriteCore(
         ReadOnlySpan<byte> source,
         in DirectoryPath baseDirectory,
-        Dictionary<byte[], byte[]> fileCache,
+        ConcurrentDictionary<byte[], byte[]>.AlternateLookup<ReadOnlySpan<byte>> fileCache,
         IBufferWriter<byte> writer,
-        HashSet<byte[]> visited,
+        Span<byte[]?> visited,
         int depth)
     {
         var i = 0;
         while (i < source.Length)
         {
-            var lineStart = MarkdownCodeScanner.AtLineStart(source, i) ? i : -1;
-            if (lineStart < 0)
-            {
-                CopyByte(writer, source[i]);
-                i++;
-                continue;
-            }
-
-            var lineEnd = Utf8LineSpan.LfLineEnd(source, lineStart);
+            var lineEnd = Utf8LineSpan.LfLineEnd(source, i);
             if (TryParseIncludeLine(
-                source[lineStart..lineEnd],
+                source[i..lineEnd],
                 out var pathStart,
                 out var pathLength,
                 out var sectionStart,
                 out var sectionLength))
             {
-                var pathBytes = source.Slice(lineStart + pathStart, pathLength);
-                var sectionBytes = sectionLength is 0 ? default : source.Slice(lineStart + sectionStart, sectionLength);
+                var pathBytes = source.Slice(i + pathStart, pathLength);
+                var sectionBytes = sectionLength is 0 ? default : source.Slice(i + sectionStart, sectionLength);
                 EmitInclude(pathBytes, sectionBytes, baseDirectory, fileCache, writer, visited, depth);
                 i = lineEnd;
                 continue;
             }
 
-            writer.Write(source[lineStart..lineEnd]);
+            writer.Write(source[i..lineEnd]);
             i = lineEnd;
         }
     }
@@ -155,56 +144,48 @@ internal static class SnippetsRewriter
         ReadOnlySpan<byte> pathBytes,
         ReadOnlySpan<byte> sectionBytes,
         in DirectoryPath baseDirectory,
-        Dictionary<byte[], byte[]> fileCache,
+        ConcurrentDictionary<byte[], byte[]>.AlternateLookup<ReadOnlySpan<byte>> fileCache,
         IBufferWriter<byte> writer,
-        HashSet<byte[]> visited,
+        Span<byte[]?> visited,
         int depth)
     {
-        if (depth >= MaxIncludeDepth)
+        if (depth >= visited.Length)
         {
             EmitError(writer, "snippet include depth exceeded"u8, pathBytes);
             return;
         }
 
-        if (visited.ContainsByUtf8(pathBytes))
+        if (!TryGetSnippetBytes(pathBytes, baseDirectory, fileCache, writer, out var pathKey, out var bytes))
+        {
+            return;
+        }
+
+        if (((ReadOnlySpan<byte[]?>)visited[..depth]).Contains(pathKey, ReferenceEqualityComparer.Instance))
         {
             EmitError(writer, "snippet cycle detected"u8, pathBytes);
             return;
         }
 
-        if (!TryGetSnippetBytes(pathBytes, baseDirectory, fileCache, writer, out var bytes))
+        visited[depth] = pathKey;
+        if (sectionBytes.IsEmpty)
         {
+            RewriteCore(bytes, baseDirectory, fileCache, writer, visited, depth + 1);
             return;
         }
 
-        var pathKey = pathBytes.ToArray();
-        _ = visited.Add(pathKey);
-        try
+        if (!SnippetSectionExtractor.TryFind(bytes, sectionBytes, out var sectionStart, out var sectionLength))
         {
-            if (sectionBytes.IsEmpty)
-            {
-                RewriteCore(bytes, baseDirectory, fileCache, writer, visited, depth + 1);
-                return;
-            }
-
-            if (!SnippetSectionExtractor.TryFind(bytes, sectionBytes, out var sectionStart, out var sectionLength))
-            {
-                EmitError(writer, "snippet section not found"u8, pathBytes);
-                return;
-            }
-
-            RewriteCore(
-                ((ReadOnlySpan<byte>)bytes).Slice(sectionStart, sectionLength),
-                baseDirectory,
-                fileCache,
-                writer,
-                visited,
-                depth + 1);
+            EmitError(writer, "snippet section not found"u8, pathBytes);
+            return;
         }
-        finally
-        {
-            _ = visited.Remove(pathKey);
-        }
+
+        RewriteCore(
+            ((ReadOnlySpan<byte>)bytes).Slice(sectionStart, sectionLength),
+            baseDirectory,
+            fileCache,
+            writer,
+            visited,
+            depth + 1);
     }
 
     /// <summary>Resolves <paramref name="pathBytes"/> to file bytes; emits an error stub on cycle, escape, or missing file.</summary>
@@ -212,26 +193,29 @@ internal static class SnippetsRewriter
     /// <param name="baseDirectory">Snippet root.</param>
     /// <param name="fileCache">Build-scoped byte-keyed cache.</param>
     /// <param name="writer">Sink (used to emit error stubs on miss).</param>
+    /// <param name="pathKey">Canonical key for this build's cached file.</param>
     /// <param name="bytes">Resolved file bytes on success.</param>
     /// <returns>True when the file was resolved (cache hit or successful read); false when an error stub was emitted.</returns>
     private static bool TryGetSnippetBytes(
         ReadOnlySpan<byte> pathBytes,
         in DirectoryPath baseDirectory,
-        Dictionary<byte[], byte[]> fileCache,
+        ConcurrentDictionary<byte[], byte[]>.AlternateLookup<ReadOnlySpan<byte>> fileCache,
         IBufferWriter<byte> writer,
+        out byte[] pathKey,
         out byte[] bytes)
     {
-        if (fileCache.TryGetValueByUtf8(pathBytes, out bytes!))
+        if (fileCache.TryGetValue(pathBytes, out pathKey!, out bytes!))
         {
             return true;
         }
 
         // Cache miss: validate + read once, then memoize so subsequent references skip the filesystem entirely.
-        var path = Encoding.UTF8.GetString(pathBytes);
-        var absolute = Path.GetFullPath(Path.Combine(baseDirectory, path));
+        FilePath path = Encoding.UTF8.GetString(pathBytes);
+        FilePath absolute = Path.GetFullPath(Path.Combine(baseDirectory, path));
         if (!IsInside(baseDirectory, absolute))
         {
             EmitError(writer, "snippet path escapes base directory"u8, pathBytes);
+            pathKey = [];
             bytes = [];
             return false;
         }
@@ -239,13 +223,13 @@ internal static class SnippetsRewriter
         if (!File.Exists(absolute))
         {
             EmitError(writer, "snippet not found"u8, pathBytes);
+            pathKey = [];
             bytes = [];
             return false;
         }
 
-        bytes = File.ReadAllBytes(absolute);
-        fileCache[pathBytes.ToArray()] = bytes;
-        return true;
+        _ = fileCache.Dictionary.GetOrAdd(pathBytes.ToArray(), File.ReadAllBytes(absolute));
+        return fileCache.TryGetValue(pathBytes, out pathKey!, out bytes!);
     }
 
     /// <summary>Writes a fenced-code error stub so missing snippets surface in the rendered page rather than failing silently.</summary>
@@ -265,7 +249,7 @@ internal static class SnippetsRewriter
     /// <param name="baseDirectory">Base directory.</param>
     /// <param name="absolute">Resolved absolute path.</param>
     /// <returns>True when the resolved path is inside the base.</returns>
-    private static bool IsInside(in DirectoryPath baseDirectory, string absolute)
+    private static bool IsInside(in DirectoryPath baseDirectory, in FilePath absolute)
     {
         var basePath = Path.GetFullPath(baseDirectory);
         if (!basePath.EndsWith(Path.DirectorySeparatorChar))
@@ -273,7 +257,7 @@ internal static class SnippetsRewriter
             basePath += Path.DirectorySeparatorChar;
         }
 
-        return absolute.StartsWith(basePath, StringComparison.Ordinal);
+        return absolute.AsSpan().StartsWith(basePath, StringComparison.Ordinal);
     }
 
     /// <summary>Counts leading <c> </c> / <c>\t</c> bytes in <paramref name="line"/>.</summary>
@@ -289,10 +273,4 @@ internal static class SnippetsRewriter
 
         return p;
     }
-
-    /// <summary>Writes a single byte to <paramref name="writer"/>.</summary>
-    /// <param name="writer">Sink.</param>
-    /// <param name="b">Byte to write.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void CopyByte(IBufferWriter<byte> writer, byte b) => SnippetsByteWriter.WriteOne(writer, b);
 }

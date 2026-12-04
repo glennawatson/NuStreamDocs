@@ -129,6 +129,7 @@ public class TokenMatchersTests
     [Arguments("-", 0)]
     [Arguments("- 7", 0)]
     [Arguments("abc", 0)]
+    [Arguments("", 0)]
     public async Task MatchSignedAsciiIntegerHandlesSign(string input, int expected) =>
         await Assert.That(TokenMatchers.MatchSignedAsciiInteger(UTF8.GetBytes(input))).IsEqualTo(expected);
 
@@ -145,6 +146,9 @@ public class TokenMatchersTests
     [Arguments("1.", 0)]
     [Arguments(".5", 0)]
     [Arguments("123", 0)]
+    [Arguments("1.0e", 3)]
+    [Arguments("1.0e+", 3)]
+    [Arguments("", 0)]
     public async Task MatchSignedAsciiFloatHandlesExponent(string input, int expected) =>
         await Assert.That(TokenMatchers.MatchSignedAsciiFloat(UTF8.GetBytes(input))).IsEqualTo(expected);
 
@@ -169,8 +173,20 @@ public class TokenMatchersTests
     [Arguments("'unterminated", 0)]
     [Arguments("not quoted", 0)]
     [Arguments("\"different\"", 0)]
+    [Arguments("", 0)]
     public async Task MatchSingleQuotedNoEscapeHandlesClosingQuote(string input, int expected) =>
         await Assert.That(TokenMatchers.MatchSingleQuotedNoEscape(UTF8.GetBytes(input))).IsEqualTo(expected);
+
+    /// <summary>A line comment needs the specified prefix and ends before the newline.</summary>
+    /// <param name="input">Source fragment.</param>
+    /// <param name="expected">Expected match length.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("", 0)]
+    [Arguments("# other comment", 0)]
+    [Arguments("; regular\nbody", 9)]
+    public async Task MatchSinglePrefixLineCommentConsumesOnlyItsBody(string input, int expected) =>
+        await Assert.That(TokenMatchers.MatchLineCommentToEol(UTF8.GetBytes(input), (byte)';')).IsEqualTo(expected);
 
     /// <summary>Double-quoted with backslash escape recognizes <c>\"</c> as an embedded quote.</summary>
     /// <param name="input">Input string.</param>
@@ -181,6 +197,8 @@ public class TokenMatchersTests
     [Arguments("\"a\\\"b\" tail", 6)]
     [Arguments("\"unterminated", 0)]
     [Arguments("'wrong quote'", 0)]
+    [Arguments("", 0)]
+    [Arguments("\"ends with \\", 0)]
     public async Task MatchDoubleQuotedWithBackslashEscapeTreatsBackslashQuoteAsLiteral(string input, int expected) =>
         await Assert.That(TokenMatchers.MatchDoubleQuotedWithBackslashEscape(UTF8.GetBytes(input))).IsEqualTo(expected);
 
@@ -193,6 +211,7 @@ public class TokenMatchersTests
     [Arguments("'it''s' tail", 7)]
     [Arguments("''", 2)]
     [Arguments("'unterminated", 0)]
+    [Arguments("", 0)]
     public async Task MatchSingleQuotedDoubledEscapeHandlesDoubledQuote(string input, int expected) =>
         await Assert.That(TokenMatchers.MatchSingleQuotedDoubledEscape(UTF8.GetBytes(input))).IsEqualTo(expected);
 
@@ -209,9 +228,32 @@ public class TokenMatchersTests
     [Arguments("{} tail", '{', '}', 2)]
     [Arguments("{unterminated", '{', '}', 0)]
     [Arguments("no opener", '{', '}', 0)]
+    [Arguments("", '{', '}', 0)]
     public async Task MatchBracketedBlockConsumesPairedDelimiters(string input, char open, char close, int expected) =>
         await Assert.That(TokenMatchers.MatchBracketedBlock(UTF8.GetBytes(input), (byte)open, (byte)close))
             .IsEqualTo(expected);
+
+    /// <summary>Prefixed expansions require both the prefix and a complete bracket pair.</summary>
+    /// <param name="input">Input string.</param>
+    /// <param name="expected">Expected matched length.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("${name} suffix", 7)]
+    [Arguments("${name", 0)]
+    [Arguments("@{name}", 0)]
+    [Arguments("", 0)]
+    public async Task PrefixedExpansionRequiresACompleteDelimiterPair(string input, int expected) =>
+        await Assert.That(TokenMatchers.MatchPrefixedBracketedBlock(UTF8.GetBytes(input), (byte)'$', (byte)'{', (byte)'}'))
+            .IsEqualTo(expected);
+
+    /// <summary>Paired comments require exactly two bytes for both delimiters.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task PairedCommentRejectsInvalidDelimiterLengths()
+    {
+        await Assert.That(TokenMatchers.MatchPairedBlockComment("#[text]#"u8, "#"u8, "]#"u8)).IsEqualTo(0);
+        await Assert.That(TokenMatchers.MatchPairedBlockComment("#[text]#"u8, "#["u8, "]"u8)).IsEqualTo(0);
+    }
 
     /// <summary>Newline matcher recognizes CRLF, lone CR, and lone LF.</summary>
     /// <param name="input">Input string.</param>
@@ -248,6 +290,7 @@ public class TokenMatchersTests
     [Arguments("starts<at zero", 6)]
     [Arguments("<immediate", 0)]
     [Arguments("no stops here", 13)]
+    [Arguments("", 0)]
     public async Task MatchRunUntilAnyHtmlText(string input, int expected) =>
         await Assert.That(TokenMatchers.MatchRunUntilAny(UTF8.GetBytes(input), MarkupTextStop)).IsEqualTo(expected);
 
@@ -288,6 +331,7 @@ public class TokenMatchersTests
     [Arguments("&", 0)]
     [Arguments("&!", 0)]
     [Arguments("noprefix", 0)]
+    [Arguments("", 0)]
     public async Task MatchPrefixedRunAnchorShape(string input, int expected) =>
         await Assert.That(TokenMatchers.MatchPrefixedRun(UTF8.GetBytes(input), (byte)'&', AnchorBody))
             .IsEqualTo(expected);
@@ -303,6 +347,8 @@ public class TokenMatchersTests
     [Arguments("truthy", 0)]
     [Arguments("nu", 0)]
     [Arguments("trueish", 0)]
+    [Arguments("!false", 0)]
+    [Arguments("", 0)]
     public async Task MatchKeywordWordBoundary(string input, int expected) =>
         await Assert.That(TokenMatchers.MatchKeyword(UTF8.GetBytes(input), JsonKeywords)).IsEqualTo(expected);
 
@@ -352,6 +398,8 @@ public class TokenMatchersTests
     [Arguments("\"\"\"\"five\"\"\"\"\"", 4, 13)]
     [Arguments("\"\"\"with \"\"quote inside\"\"\"", 3, 25)]
     [Arguments("\"\"\"unterminated", 3, 0)]
+    [Arguments("\"\"\"\"", 3, 0)]
+    [Arguments("\"\"\"\"\"\"", 3, 0)]
     [Arguments("\"\"only-two-quotes\"\"", 3, 0)]
     [Arguments("not raw", 3, 0)]
     public async Task MatchRawQuotedStringHandlesVariableQuoteCount(string input, int minQuotes, int expected) =>

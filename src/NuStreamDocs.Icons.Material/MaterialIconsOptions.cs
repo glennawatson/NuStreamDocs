@@ -21,19 +21,25 @@ public readonly record struct MaterialIconsOptions(
         true);
 
     /// <summary>Resolves the stylesheet URL bytes according to <see cref="Style"/> (or the override).</summary>
-    /// <returns>UTF-8 stylesheet URL bytes ready for direct emission into a <c>&lt;link href&gt;</c>.</returns>
+    /// <returns>The supplied override array, or a fresh UTF-8 array for a built-in stylesheet.</returns>
     public byte[] ResolveStylesheetUrl() =>
         StylesheetUrlOverride.Length > 0
             ? StylesheetUrlOverride
-            : Style switch
-            {
-                MaterialIconStyle.Classic => [.. "https://fonts.googleapis.com/icon?family=Material+Icons"u8],
-                MaterialIconStyle.SymbolsOutlined =>
-                    [.. "https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined"u8],
-                MaterialIconStyle.SymbolsRounded =>
-                    [.. "https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded"u8],
-                MaterialIconStyle.SymbolsSharp =>
-                    [.. "https://fonts.googleapis.com/css2?family=Material+Symbols+Sharp"u8],
-                _ => [.. "https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined"u8]
-            };
+            : GetBuiltInStylesheetUrl(Style).ToArray();
+
+    /// <summary>Borrows the stylesheet URL for immediate emission.</summary>
+    /// <returns>A read-only view of the override or the built-in stylesheet URL.</returns>
+    internal ReadOnlySpan<byte> BorrowStylesheetUrl() =>
+        StylesheetUrlOverride.Length > 0 ? StylesheetUrlOverride : GetBuiltInStylesheetUrl(Style);
+
+    /// <summary>Gets the stylesheet URL for a built-in family.</summary>
+    /// <param name="style">Requested icon family.</param>
+    /// <returns>The URL for the requested family, or the outlined family when it is unrecognized.</returns>
+    private static ReadOnlySpan<byte> GetBuiltInStylesheetUrl(MaterialIconStyle style) => style switch
+    {
+        MaterialIconStyle.Classic => "https://fonts.googleapis.com/icon?family=Material+Icons"u8,
+        MaterialIconStyle.SymbolsRounded => "https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded"u8,
+        MaterialIconStyle.SymbolsSharp => "https://fonts.googleapis.com/css2?family=Material+Symbols+Sharp"u8,
+        _ => "https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined"u8
+    };
 }

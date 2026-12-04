@@ -44,6 +44,37 @@ public class LogInvokerHelperTests
         await Assert.That(ran).IsFalse();
     }
 
+    /// <summary>The two-argument overload passes both values only when logging is enabled.</summary>
+    /// <param name="enabled">Whether the requested level is enabled.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task TwoArgsRespectLogLevel(bool enabled)
+    {
+        ILogger logger = enabled ? new EnabledLogger() : NullLogger.Instance;
+        var result = string.Empty;
+        LogInvokerHelper.Invoke(logger, LogLevel.Information, "plug", "in", (_, first, second) => result = first + second);
+        await Assert.That(result).IsEqualTo(enabled ? "plugin" : string.Empty);
+    }
+
+    /// <summary>UTF-8 plugin names match their textual log messages.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task PluginLogsDecodeUtf8OnlyWhenEnabled()
+    {
+        var logger = new EnabledLogger();
+        var name = "Éditeur"u8;
+        BuildPipelineLoggingHelper.LogPluginConfigure(logger, name);
+        BuildPipelineLoggingHelper.LogPluginFinalize(logger, name);
+        PluginTimingLoggingHelper.LogPluginTimingRow(logger, name, 1);
+        PluginTimingLoggingHelper.LogPluginTimingRow(NullLogger.Instance, name, 1);
+
+        await Assert.That(logger.Messages[0]).IsEqualTo("Configuring plugin: Éditeur");
+        await Assert.That(logger.Messages[1]).IsEqualTo("Finalizing plugin: Éditeur");
+        await Assert.That(logger.Messages[^1]).Contains("Éditeur");
+    }
+
     /// <summary>Projection overload runs the projection only when logging is enabled.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -94,9 +125,12 @@ public class LogInvokerHelperTests
         }
     }
 
-    /// <summary>Logger that always reports enabled.</summary>
+    /// <summary>Logger that always reports enabled and records the messages it receives.</summary>
     private sealed class EnabledLogger : ILogger
     {
+        /// <summary>Gets formatted log messages in arrival order.</summary>
+        public List<string> Messages { get; } = [];
+
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IDisposable? BeginScope<TState>(TState state)
@@ -108,14 +142,12 @@ public class LogInvokerHelperTests
         public bool IsEnabled(LogLevel logLevel) => true;
 
         /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Log<TState>(
             LogLevel logLevel,
             EventId eventId,
             TState state,
             Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            // Test logger swallows entries; success is measured by side effects of the gated callback.
-        }
+            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
     }
 }

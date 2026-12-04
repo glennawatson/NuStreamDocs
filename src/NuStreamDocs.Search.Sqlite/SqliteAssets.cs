@@ -2,7 +2,6 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Reflection;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Search.Sqlite;
@@ -47,28 +46,17 @@ internal static class SqliteAssets
     /// <param name="name">Embedded-resource identifier.</param>
     /// <returns>Resource bytes.</returns>
     /// <exception cref="InvalidOperationException">The requested resource is missing from the assembly.</exception>
-    private static byte[] ReadEmbeddedResource(ApiCompatString name)
+    internal static byte[] ReadEmbeddedResource(ApiCompatString name)
     {
         var asm = typeof(SqliteAssets).Assembly;
         using var stream = asm.GetManifestResourceStream(name)
-                           ?? throw new InvalidOperationException(BuildResourceNotFoundMessage(asm, name));
-        using MemoryStream sink = new();
-        stream.CopyTo(sink);
-        return sink.ToArray();
-    }
-
-    /// <summary>Composes the resource-not-found message via the project's <see cref="StringCompose"/> helper.</summary>
-    /// <param name="asm">Assembly being inspected.</param>
-    /// <param name="name">Missing resource identifier.</param>
-    /// <returns>Composed message.</returns>
-    private static string BuildResourceNotFoundMessage(Assembly asm, string name)
-    {
-        var available = string.Join(", ", asm.GetManifestResourceNames());
-        return StringCompose.Concat(
-            "Embedded resource '",
-            name,
-            "' not found in ",
-            asm.GetName().Name ?? "<null>",
-            StringCompose.Concat(". Available: ", available));
+                           ?? throw new InvalidOperationException(StringCompose.Concat(
+                               "Embedded resource '",
+                               name,
+                               "' not found. Available: ",
+                               string.Join(", ", asm.GetManifestResourceNames())));
+        var bytes = new byte[checked((int)stream.Length)];
+        stream.ReadExactly(bytes);
+        return bytes;
     }
 }

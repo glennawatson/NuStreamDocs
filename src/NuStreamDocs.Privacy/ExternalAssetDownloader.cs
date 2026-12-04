@@ -101,117 +101,23 @@ internal static class ExternalAssetDownloader
         return [.. failures];
     }
 
-    /// <summary>Snapshots the registry into a fresh pending-list of URLs not yet seen by an earlier pass.</summary>
-    /// <param name="registry">URL registry; mutated as nested CSS URLs are discovered.</param>
-    /// <param name="processed">Cross-iteration dedupe set keyed on UTF-8 URL bytes; updated in place.</param>
-    /// <returns>Pending entries to download in this pass.</returns>
-    private static (UrlPath Url, FilePath LocalPath)[] SnapshotPending(
-        ExternalAssetRegistry registry,
-        HashSet<byte[]> processed)
+    /// <summary>Reports progress when the interval has elapsed and no other worker has reported first.</summary>
+    /// <param name="logger">Destination for progress diagnostics.</param>
+    /// <param name="lastTick">Tick at which progress was last reported.</param>
+    /// <param name="clock">Current tick and the worker's observation of the last report.</param>
+    /// <param name="progress">Iteration number, completed downloads and total downloads.</param>
+    internal static void LogProgressIfDue(
+        ILogger logger,
+        ref long lastTick,
+        (long Now, long Observed) clock,
+        (int Iteration, int Completed, int Total) progress)
     {
-        var snapshot = registry.EntriesSnapshot();
-        List<(UrlPath Url, FilePath LocalPath)> pendingBuffer = [with(snapshot.Length)];
-        for (var i = 0; i < snapshot.Length; i++)
+        if (clock.Now - clock.Observed >= ProgressBeaconMillis
+            && Interlocked.CompareExchange(ref lastTick, clock.Now, clock.Observed) == clock.Observed)
         {
-            // Skip the UTF-8 decode for entries we've already processed in an earlier pass — only decode when we're actually queuing the URL.
-            if (processed.Add(snapshot[i].Url))
-            {
-                pendingBuffer.Add((new(Encoding.UTF8.GetString(snapshot[i].Url)),
-                    new(Encoding.UTF8.GetString(snapshot[i].LocalPath))));
-            }
+            PrivacyLoggingHelper.LogIterationProgress(logger, progress.Iteration, progress.Completed, progress.Total);
         }
-
-        return [.. pendingBuffer];
     }
-
-    /// <summary>Runs one fixed-point pass — parallel-downloads <paramref name="pending"/> and emits start/progress/complete diagnostics.</summary>
-    /// <param name="iterationNumber">1-based iteration counter for log messages.</param>
-    /// <param name="pending">Pending entries collected by <see cref="SnapshotPending"/>.</param>
-    /// <param name="ctx">Cross-iteration shared state.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>A task that completes when every parallel download in this pass finishes.</returns>
-    private static async Task RunIterationAsync(
-        int iterationNumber,
-        (UrlPath Url, FilePath LocalPath)[] pending,
-        IterationContext ctx,
-        CancellationToken cancellationToken)
-    {
-        PrivacyLoggingHelper.LogIterationStart(ctx.Logger, iterationNumber, pending.Length, ctx.Settings.Parallelism);
-        var iterationTimestamp = Stopwatch.GetTimestamp();
-        var iterationFailureBaseline = ctx.Failures.Count;
-        var completed = 0;
-        var lastProgressTick = Environment.TickCount64;
-
-        await Parallel.ForEachAsync(
-                pending,
-                new ParallelOptions { MaxDegreeOfParallelism = ctx.Settings.Parallelism, CancellationToken = cancellationToken, },
-                async (entry, ct) =>
-                {
-                    var localPath = entry.LocalPath.Value.Replace('/', Path.DirectorySeparatorChar);
-                    DownloadTarget target = new(
-                        entry.Url,
-                        Path.Combine(ctx.OutputRoot.Value, localPath),
-                        Path.Combine(ctx.CacheRoot.Value, localPath));
-                    if (!await DownloadOneAsync(ctx.Environment, target, ctx.Logger, ct).ConfigureAwait(false))
-                    {
-                        ctx.Failures.Add(entry.Url.Value);
-                        PrivacyLoggingHelper.LogDownloadFailure(ctx.Logger, entry.Url.Value, target.OutputPath.Value);
-                    }
-
-                    var done = Interlocked.Increment(ref completed);
-
-                    // Beacon every ~5 seconds: a single CAS guards the log so concurrent completions emit at most once per window.
-                    var now = Environment.TickCount64;
-                    var prev = Volatile.Read(ref lastProgressTick);
-                    if (now - prev >= ProgressBeaconMillis
-                        && Interlocked.CompareExchange(ref lastProgressTick, now, prev) == prev)
-                    {
-                        PrivacyLoggingHelper.LogIterationProgress(ctx.Logger, iterationNumber, done, pending.Length);
-                    }
-                })
-            .ConfigureAwait(false);
-
-        LogInvokerHelper.Invoke(
-            ctx.Logger,
-            LogLevel.Information,
-            (Iteration: iterationNumber, Processed: pending.Length, Failed: ctx.Failures.Count - iterationFailureBaseline, Timestamp: iterationTimestamp),
-            static (logger, state) =>
-            {
-                var elapsedSeconds = Stopwatch.GetElapsedTime(state.Timestamp).TotalSeconds;
-                PrivacyLoggingHelper.LogIterationComplete(logger, state.Iteration, state.Processed, state.Failed, elapsedSeconds);
-            });
-    }
-
-    /// <summary>Builds a partitioned concurrency limiter — one <see cref="ConcurrencyLimiter"/> per host with <see cref="MaxConcurrencyPerHost"/> permits.</summary>
-    /// <returns>A disposable partitioned limiter ready to plug into <see cref="RateLimiterStrategyOptions"/>.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static PartitionedRateLimiter<ResilienceContext> BuildPerHostLimiter() =>
-        PartitionedRateLimiter.Create<ResilienceContext, string>(static ctx =>
-        {
-            var host = ctx.Properties.GetValue(HostPropertyKey, string.Empty);
-            return RateLimitPartition.GetConcurrencyLimiter(
-                host,
-                static _ => new() { PermitLimit = MaxConcurrencyPerHost, QueueLimit = int.MaxValue });
-        });
-
-    /// <summary>Builds a Polly resilience pipeline with per-host concurrency limiting and exponential-backoff retry on transient HTTP errors.</summary>
-    /// <param name="maxRetries">Maximum retry attempts.</param>
-    /// <param name="perHostLimiter">Host-partitioned concurrency limiter shared across the batch.</param>
-    /// <returns>A configured <see cref="ResiliencePipeline{TResult}"/> over <see cref="HttpResponseMessage"/>.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ResiliencePipeline<HttpResponseMessage> BuildPipeline(
-        int maxRetries,
-        PartitionedRateLimiter<ResilienceContext> perHostLimiter) =>
-        new ResiliencePipelineBuilder<HttpResponseMessage>()
-            .AddRateLimiter(new RateLimiterStrategyOptions { RateLimiter = args => perHostLimiter.AcquireAsync(args.Context, 1, args.Context.CancellationToken), })
-            .AddRetry(new()
-            {
-                MaxRetryAttempts = maxRetries,
-                BackoffType = DelayBackoffType.Exponential,
-                Delay = InitialRetryDelay,
-                ShouldHandle = static args => ValueTask.FromResult(DownloadHttpClassifier.IsTransient(args.Outcome)),
-            })
-            .Build();
 
     /// <summary>Downloads <paramref name="target"/>'s URL through the retry pipeline, caches it, and copies it into the output root.</summary>
     /// <param name="environment">Shared per-batch environment.</param>
@@ -219,7 +125,7 @@ internal static class ExternalAssetDownloader
     /// <param name="logger">Logger for cache-hit / download-success diagnostics.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>True when the file landed in the output root (cache hit or fresh fetch); false on any failure.</returns>
-    private static async Task<bool> DownloadOneAsync(
+    internal static async Task<bool> DownloadOneAsync(
         DownloadEnvironment environment,
         DownloadTarget target,
         ILogger logger,
@@ -282,6 +188,113 @@ internal static class ExternalAssetDownloader
             ResilienceContextPool.Shared.Return(context);
         }
     }
+
+    /// <summary>Snapshots the registry into a fresh pending-list of URLs not yet seen by an earlier pass.</summary>
+    /// <param name="registry">URL registry; mutated as nested CSS URLs are discovered.</param>
+    /// <param name="processed">Cross-iteration dedupe set keyed on UTF-8 URL bytes; updated in place.</param>
+    /// <returns>Pending entries to download in this pass.</returns>
+    private static (UrlPath Url, FilePath LocalPath)[] SnapshotPending(
+        ExternalAssetRegistry registry,
+        HashSet<byte[]> processed)
+    {
+        var snapshot = registry.EntriesSnapshot();
+        List<(UrlPath Url, FilePath LocalPath)> pendingBuffer = [with(snapshot.Length)];
+        for (var i = 0; i < snapshot.Length; i++)
+        {
+            // Skip the UTF-8 decode for entries we've already processed in an earlier pass — only decode when we're actually queuing the URL.
+            if (processed.Add(snapshot[i].Url))
+            {
+                pendingBuffer.Add((new(Encoding.UTF8.GetString(snapshot[i].Url)),
+                    new(Encoding.UTF8.GetString(snapshot[i].LocalPath))));
+            }
+        }
+
+        return [.. pendingBuffer];
+    }
+
+    /// <summary>Runs one fixed-point pass — parallel-downloads <paramref name="pending"/> and emits start/progress/complete diagnostics.</summary>
+    /// <param name="iterationNumber">1-based iteration counter for log messages.</param>
+    /// <param name="pending">Pending entries collected by <see cref="SnapshotPending"/>.</param>
+    /// <param name="ctx">Cross-iteration shared state.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A task that completes when every parallel download in this pass finishes.</returns>
+    private static async Task RunIterationAsync(
+        int iterationNumber,
+        (UrlPath Url, FilePath LocalPath)[] pending,
+        IterationContext ctx,
+        CancellationToken cancellationToken)
+    {
+        PrivacyLoggingHelper.LogIterationStart(ctx.Logger, iterationNumber, pending.Length, ctx.Settings.Parallelism);
+        var iterationTimestamp = Stopwatch.GetTimestamp();
+        var iterationFailureBaseline = ctx.Failures.Count;
+        var completed = 0;
+        var lastProgressTick = Environment.TickCount64;
+
+        await Parallel.ForEachAsync(
+                pending,
+                new ParallelOptions { MaxDegreeOfParallelism = ctx.Settings.Parallelism, CancellationToken = cancellationToken, },
+                async (entry, ct) =>
+                {
+                    var localPath = entry.LocalPath.Value.Replace('/', Path.DirectorySeparatorChar);
+                    DownloadTarget target = new(
+                        entry.Url,
+                        Path.Combine(ctx.OutputRoot.Value, localPath),
+                        Path.Combine(ctx.CacheRoot.Value, localPath));
+                    if (!await DownloadOneAsync(ctx.Environment, target, ctx.Logger, ct).ConfigureAwait(false))
+                    {
+                        ctx.Failures.Add(entry.Url.Value);
+                        PrivacyLoggingHelper.LogDownloadFailure(ctx.Logger, entry.Url.Value, target.OutputPath.Value);
+                    }
+
+                    var done = Interlocked.Increment(ref completed);
+
+                    var now = Environment.TickCount64;
+                    var prev = Volatile.Read(ref lastProgressTick);
+                    LogProgressIfDue(ctx.Logger, ref lastProgressTick, (now, prev), (iterationNumber, done, pending.Length));
+                })
+            .ConfigureAwait(false);
+
+        LogInvokerHelper.Invoke(
+            ctx.Logger,
+            LogLevel.Information,
+            (Iteration: iterationNumber, Processed: pending.Length, Failed: ctx.Failures.Count - iterationFailureBaseline, Timestamp: iterationTimestamp),
+            static (logger, state) =>
+            {
+                var elapsedSeconds = Stopwatch.GetElapsedTime(state.Timestamp).TotalSeconds;
+                PrivacyLoggingHelper.LogIterationComplete(logger, state.Iteration, state.Processed, state.Failed, elapsedSeconds);
+            });
+    }
+
+    /// <summary>Builds a partitioned concurrency limiter — one <see cref="ConcurrencyLimiter"/> per host with <see cref="MaxConcurrencyPerHost"/> permits.</summary>
+    /// <returns>A disposable partitioned limiter ready to plug into <see cref="RateLimiterStrategyOptions"/>.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static PartitionedRateLimiter<ResilienceContext> BuildPerHostLimiter() =>
+        PartitionedRateLimiter.Create<ResilienceContext, string>(static ctx =>
+        {
+            var host = ctx.Properties.GetValue(HostPropertyKey, string.Empty);
+            return RateLimitPartition.GetConcurrencyLimiter(
+                host,
+                static _ => new() { PermitLimit = MaxConcurrencyPerHost, QueueLimit = int.MaxValue });
+        });
+
+    /// <summary>Builds a Polly resilience pipeline with per-host concurrency limiting and exponential-backoff retry on transient HTTP errors.</summary>
+    /// <param name="maxRetries">Maximum retry attempts.</param>
+    /// <param name="perHostLimiter">Host-partitioned concurrency limiter shared across the batch.</param>
+    /// <returns>A configured <see cref="ResiliencePipeline{TResult}"/> over <see cref="HttpResponseMessage"/>.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ResiliencePipeline<HttpResponseMessage> BuildPipeline(
+        int maxRetries,
+        PartitionedRateLimiter<ResilienceContext> perHostLimiter) =>
+        new ResiliencePipelineBuilder<HttpResponseMessage>()
+            .AddRateLimiter(new RateLimiterStrategyOptions { RateLimiter = args => perHostLimiter.AcquireAsync(args.Context, 1, args.Context.CancellationToken), })
+            .AddRetry(new()
+            {
+                MaxRetryAttempts = maxRetries,
+                BackoffType = DelayBackoffType.Exponential,
+                Delay = InitialRetryDelay,
+                ShouldHandle = static args => ValueTask.FromResult(DownloadHttpClassifier.IsTransient(args.Outcome)),
+            })
+            .Build();
 
     /// <summary>Publishes the cached asset at <paramref name="outputPath"/> when the cache file exists.</summary>
     /// <param name="cachePath">Absolute cache file.</param>

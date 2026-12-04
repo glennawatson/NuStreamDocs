@@ -17,12 +17,42 @@ internal static class FrontmatterReader
     /// <returns>Trimmed scalar slice into <paramref name="source"/>, or empty when the key is missing or has no inline scalar.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static ReadOnlySpan<byte> GetScalar(ReadOnlySpan<byte> source, ReadOnlySpan<byte> key) =>
-        Unquote(FrontmatterValueExtractor.GetScalar(source, key));
+        YamlByteScanner.Unquote(FrontmatterValueExtractor.GetScalar(source, key));
+
+    /// <summary>Returns the first legacy title when a page has no top-level title value.</summary>
+    /// <param name="source">UTF-8 Markdown with optional frontmatter.</param>
+    /// <returns>Title bytes, or empty when no title is present.</returns>
+    internal static ReadOnlySpan<byte> GetLegacyTitle(ReadOnlySpan<byte> source)
+    {
+        if (!YamlByteScanner.TryFindFrontmatter(source, out var closerStart, out _))
+        {
+            return [];
+        }
+
+        var frontmatter = source[..closerStart];
+        var cursor = Utf8LineSpan.LfLineEnd(frontmatter, 0);
+        var prefix = "title:"u8;
+        while (cursor < frontmatter.Length)
+        {
+            var end = Utf8LineSpan.LfLineEnd(frontmatter, cursor);
+            var line = YamlByteScanner.TrimLeading(frontmatter[cursor..end]);
+            if (line.StartsWith(prefix))
+            {
+                return YamlByteScanner.Unquote(YamlByteScanner.TrimWhitespace(line[prefix.Length..]));
+            }
+
+            cursor = end;
+        }
+
+        return [];
+    }
 
     /// <summary>Walks every top-level scalar frontmatter key and adds it to <paramref name="values"/>.</summary>
     /// <param name="source">UTF-8 markdown bytes.</param>
     /// <param name="values">Sink dictionary keyed by UTF-8 key bytes.</param>
-    internal static void AppendScalars(ReadOnlySpan<byte> source, Dictionary<byte[], byte[]> values)
+    internal static void AppendScalars(
+        ReadOnlySpan<byte> source,
+        Dictionary<byte[], byte[]>.AlternateLookup<ReadOnlySpan<byte>> values)
     {
         if (!YamlByteScanner.TryFindFrontmatter(source, out var closerStart, out _))
         {
@@ -42,7 +72,9 @@ internal static class FrontmatterReader
     /// <summary>Adds a single frontmatter <paramref name="line"/>'s key/value pair to <paramref name="values"/> when it qualifies as a simple top-level scalar.</summary>
     /// <param name="line">Single frontmatter line.</param>
     /// <param name="values">Sink dictionary.</param>
-    private static void ConsumeLine(ReadOnlySpan<byte> line, Dictionary<byte[], byte[]> values)
+    private static void ConsumeLine(
+        ReadOnlySpan<byte> line,
+        Dictionary<byte[], byte[]>.AlternateLookup<ReadOnlySpan<byte>> values)
     {
         if (!YamlByteScanner.IsTopLevelKey(line))
         {
@@ -50,28 +82,20 @@ internal static class FrontmatterReader
         }
 
         var key = YamlByteScanner.KeyOf(line);
-        if (key.IsEmpty || !IsSimpleKey(key))
+        if (!IsSimpleKey(key))
         {
             return;
         }
 
         var afterColon = line[(line.IndexOf((byte)':') + 1)..];
-        var scalar = Unquote(YamlByteScanner.TrimWhitespace(afterColon));
+        var scalar = YamlByteScanner.Unquote(YamlByteScanner.TrimWhitespace(afterColon));
         if (scalar.IsEmpty)
         {
             return;
         }
 
-        values[key.ToArray()] = scalar.ToArray();
+        values[key] = scalar.ToArray();
     }
-
-    /// <summary>Strips matching <c>"…"</c> / <c>'…'</c> quote pairs from <paramref name="span"/>.</summary>
-    /// <param name="span">Source bytes.</param>
-    /// <returns>Inner bytes when quoted; passthrough otherwise.</returns>
-    private static ReadOnlySpan<byte> Unquote(ReadOnlySpan<byte> span) =>
-        span is [(byte)'"', .., (byte)'"'] or [(byte)'\'', .., (byte)'\'']
-            ? span[1..^1]
-            : span;
 
     /// <summary>True when every byte of <paramref name="key"/> is a letter, digit, dot, underscore, or hyphen.</summary>
     /// <param name="key">UTF-8 key bytes.</param>
@@ -93,10 +117,5 @@ internal static class FrontmatterReader
     /// <param name="b">UTF-8 byte.</param>
     /// <returns>True for letters, digits, dot, underscore, or hyphen.</returns>
     private static bool IsKeyByte(byte b) =>
-        b is >= (byte)'A' and <= (byte)'Z'
-            or >= (byte)'a' and <= (byte)'z'
-            or >= (byte)'0' and <= (byte)'9'
-            or (byte)'.'
-            or (byte)'_'
-            or (byte)'-';
+        AsciiByteHelpers.IsAsciiSlugByte(b) || b is (byte)'.';
 }

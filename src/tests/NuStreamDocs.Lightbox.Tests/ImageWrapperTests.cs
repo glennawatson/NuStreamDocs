@@ -95,4 +95,31 @@ public class ImageWrapperTests
         await Assert.That(result.Contains("href=\"a.png\"", StringComparison.Ordinal)).IsTrue();
         await Assert.That(result.Contains("href=\"b.png\"", StringComparison.Ordinal)).IsTrue();
     }
+
+    /// <summary>Plain trailing text and images without a complete source attribute pass through verbatim.</summary>
+    /// <param name="html">Input without an image the plugin can wrap.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("Plain text")]
+    [Arguments("<img alt=\"no source\"> trailing text")]
+    [Arguments("<img src=\"\" alt=\"empty source\">")]
+    [Arguments("<img src=\"unfinished")]
+    [Arguments("<img src=\"whole-source.png\"")]
+    [Arguments("<img src='single-quoted.png'>")]
+    [Arguments("<")]
+    public async Task CannotWrap_LeavesOriginalHtmlUnchanged(string html)
+    {
+        ArrayBufferWriter<byte> sink = new();
+        var wrapped = ImageWrapper.Rewrite(Encoding.UTF8.GetBytes(html), LightboxClass, sink);
+
+        await Assert.That(wrapped).IsEqualTo(0);
+        await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).IsEqualTo(html);
+    }
+
+    /// <summary>Wrapping requires a nonempty class for the generated anchor.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptySelector_IsRejected() =>
+        await Assert.That(static () => ImageWrapper.Rewrite("<img src=\"a.png\">"u8, [], new ArrayBufferWriter<byte>()))
+            .Throws<ArgumentException>();
 }

@@ -14,6 +14,9 @@ public class AnnouncementPluginTests
     /// <summary>Site-wide bar text used by the override tests.</summary>
     private const string SiteText = "Site wide";
 
+    /// <summary>Page source with no banner override.</summary>
+    private const string PlainSource = "# Title";
+
     /// <summary>A themed page with a stylesheet link in the head and attributes on the body tag.</summary>
     private const string Page =
         "<html><head><link rel=\"stylesheet\" href=\"/assets/extensions/announcement.css\"></head>"
@@ -24,7 +27,7 @@ public class AnnouncementPluginTests
     [Test]
     public async Task SiteBarFollowsTheBodyOpenTag()
     {
-        var html = Run(Site("v1", "Hello [docs](/a/)", true), "# Title", Page);
+        var html = Run(Site("v1", "Hello [docs](/a/)", true), PlainSource, Page);
 
         await Assert.That(html).Contains("<body class=\"a>b\" dir=\"ltr\">\n<div class=\"nd-announce\"");
         await Assert.That(html).Contains("<a href=\"/a/\">docs</a>");
@@ -63,9 +66,9 @@ public class AnnouncementPluginTests
     [Test]
     public async Task IdIsEscapedForTheScript()
     {
-        var html = Run(Site("a\"</script>'", "Hi", true), string.Empty, Page);
+        var html = Run(Site("a\"</script>'\\&\n\u007f\u00e9", "Hi", true), string.Empty, Page);
 
-        await Assert.That(html).Contains("nd-announce:a\\u0022\\u003c/script\\u003e\\u0027\"");
+        await Assert.That(html).Contains("nd-announce:a\\u0022\\u003c/script\\u003e\\u0027\\u005c\\u0026\\u000a\\u007f\u00e9\"");
         await Assert.That(html).DoesNotContain("a\"</script>");
     }
 
@@ -109,7 +112,7 @@ public class AnnouncementPluginTests
     [Test]
     public async Task NoBarPrunesTheLink()
     {
-        var html = Run(AnnouncementOptions.PageOnly, "# Title", Page);
+        var html = Run(AnnouncementOptions.PageOnly, PlainSource, Page);
 
         await Assert.That(html).DoesNotContain("announcement.css");
         await Assert.That(html).Contains("<head></head><body");
@@ -132,6 +135,51 @@ public class AnnouncementPluginTests
     [Test]
     public async Task DismissibleBarWithoutIdThrows() =>
         await Assert.That(static () => new AnnouncementPlugin(Site(string.Empty, "Hi", true))).Throws<ArgumentException>();
+
+    /// <summary>Rejects a missing option object before reading its values.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Constructor_NullOptions_Throws() =>
+        await Assert.That(static () => new AnnouncementPlugin(null!)).Throws<ArgumentNullException>();
+
+    /// <summary>Rejects a null dismissal id from callers that do not check nullability.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Constructor_DismissibleBarWithNullId_Throws() =>
+        await Assert.That(static () => new AnnouncementPlugin(new(null!, "Notice"u8.ToArray(), true))).Throws<ArgumentException>();
+
+    /// <summary>Treats omitted content like an empty site-wide bar.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task PostRender_NullSiteContent_PrunesUnusedStylesheet()
+    {
+        var html = Run(new([], null!, true), PlainSource, Page);
+
+        await Assert.That(html).DoesNotContain("announcement.css");
+        await Assert.That(html).DoesNotContain("nd-announce");
+    }
+
+    /// <summary>Schedules the bar in the latest band after theme rendering.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task PostRenderPriority_AnnouncementPlugin_RunsInLatestBand()
+    {
+        const int AnnouncementPriority = 20;
+        var plugin = new AnnouncementPlugin();
+
+        await Assert.That(plugin.PostRenderPriority).IsEqualTo(new(PluginBand.Latest, AnnouncementPriority));
+        await Assert.That(Encoding.UTF8.GetString(plugin.Name)).IsEqualTo("announcement");
+    }
+
+    /// <summary>Routes a full themed document to the post-render pass.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task NeedsRewrite_ThemedPageWithBody_ReturnsTrue()
+    {
+        var plugin = new AnnouncementPlugin();
+        await Assert.That(plugin.NeedsRewrite("<html><body>Page</body></html>"u8)).IsTrue();
+        await Assert.That(plugin.NeedsRewrite("<HTML><BODY>Page</BODY></HTML>"u8)).IsTrue();
+    }
 
     /// <summary>The plugin contributes its stylesheet and head link.</summary>
     /// <returns>Async test.</returns>

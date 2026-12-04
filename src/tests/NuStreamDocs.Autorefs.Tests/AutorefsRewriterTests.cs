@@ -59,4 +59,16 @@ public class AutorefsRewriterTests
 
         await Assert.That(result).IsEqualTo("see <a href=\"a.html\">A</a> and <a href=\"b.html#b\">B</a>");
     }
+
+    /// <summary>A marker without an ID becomes a same-page link without consuming the following quote.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyMarker_RewritesToSamePageAnchor()
+    {
+        var sink = new ArrayBufferWriter<byte>();
+        var changed = AutorefsRewriter.RewriteSpan("<a href=\"@autoref:\">empty</a>"u8, new(), sink);
+
+        await Assert.That(changed).IsTrue();
+        await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).IsEqualTo("<a href=\"#\">empty</a>");
+    }
 }

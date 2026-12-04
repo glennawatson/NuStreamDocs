@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Runtime.CompilerServices;
+using NuStreamDocs.Html;
 
 namespace NuStreamDocs.Csp;
 
@@ -22,6 +23,19 @@ public static class CspBuilder
         [.. "sandbox"u8],
     ];
 
+    /// <summary>The location where the policy is used.</summary>
+    private enum PolicyTarget
+    {
+        /// <summary>A response header.</summary>
+        Header = 0,
+
+        /// <summary>The unescaped policy for an HTML meta element.</summary>
+        Meta = 1,
+
+        /// <summary>A quoted <c>content</c> attribute in HTML markup.</summary>
+        MetaAttribute = 2,
+    }
+
     /// <summary>Gets the self source bytes.</summary>
     private static ReadOnlySpan<byte> SelfSource => "'self'"u8;
 
@@ -35,7 +49,7 @@ public static class CspBuilder
         IReadOnlyList<byte[]> scriptHashes,
         IReadOnlyList<byte[]> styleHashes,
         in CspOptions options) =>
-        Build(scriptHashes, styleHashes, options, false);
+        Build(scriptHashes, styleHashes, options, PolicyTarget.Header);
 
     /// <summary>Builds the CSP value for one page's <c>&lt;meta http-equiv&gt;</c> element, leaving out the directives that only work as a response header.</summary>
     /// <param name="scriptHashes"><c>'sha256-…'</c> tokens for the page's inline scripts (used only when <see cref="CspOptions.HashInlineScripts"/> is true).</param>
@@ -47,36 +61,66 @@ public static class CspBuilder
         IReadOnlyList<byte[]> scriptHashes,
         IReadOnlyList<byte[]> styleHashes,
         in CspOptions options) =>
-        Build(scriptHashes, styleHashes, options, true);
+        Build(scriptHashes, styleHashes, options, PolicyTarget.Meta);
+
+    /// <summary>Writes the page's meta policy as the value of a double-quoted HTML attribute.</summary>
+    /// <param name="scriptHashes">The page's inline script source tokens.</param>
+    /// <param name="styleHashes">The page's inline style source tokens.</param>
+    /// <param name="options">Plugin options.</param>
+    /// <param name="sink">Destination for the escaped attribute value.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void WriteMetaAttribute(
+        IReadOnlyList<byte[]> scriptHashes,
+        IReadOnlyList<byte[]> styleHashes,
+        in CspOptions options,
+        IBufferWriter<byte> sink) =>
+        WritePolicy(scriptHashes, styleHashes, options, PolicyTarget.MetaAttribute, sink);
 
     /// <summary>Builds the CSP value for one page.</summary>
     /// <param name="scriptHashes">Hash tokens for the page's inline scripts.</param>
     /// <param name="styleHashes">Hash tokens for the page's inline styles.</param>
     /// <param name="options">Plugin options.</param>
-    /// <param name="metaElement">True to leave out the header-only directives.</param>
+    /// <param name="target">Controls which directives to include.</param>
     /// <returns>The CSP value bytes.</returns>
     private static byte[] Build(
         IReadOnlyList<byte[]> scriptHashes,
         IReadOnlyList<byte[]> styleHashes,
         in CspOptions options,
-        bool metaElement)
+        PolicyTarget target)
     {
-        var directives = CreateDirectives(scriptHashes, styleHashes, options, metaElement);
         ArrayBufferWriter<byte> sink = new();
+        WritePolicy(scriptHashes, styleHashes, options, target, sink);
+        return sink.WrittenSpan.ToArray();
+    }
+
+    /// <summary>Writes the configured directives and inline-block source tokens in policy order.</summary>
+    /// <param name="scriptHashes">Hash tokens for the page's inline scripts.</param>
+    /// <param name="styleHashes">Hash tokens for the page's inline styles.</param>
+    /// <param name="options">Plugin options.</param>
+    /// <param name="target">The policy destination.</param>
+    /// <param name="sink">Destination for the policy bytes.</param>
+    private static void WritePolicy(
+        IReadOnlyList<byte[]> scriptHashes,
+        IReadOnlyList<byte[]> styleHashes,
+        in CspOptions options,
+        PolicyTarget target,
+        IBufferWriter<byte> sink)
+    {
+        var directives = CreateDirectives(scriptHashes, styleHashes, options, target is not PolicyTarget.Header);
+        var escapeAttribute = target is PolicyTarget.MetaAttribute;
         var first = true;
         for (var i = 0; i < directives.Count; i++)
         {
             WriteSeparator(sink, ref first);
-            sink.Write(directives[i].Name);
+            WriteValue(sink, directives[i].Name, escapeAttribute);
             for (var s = 0; s < directives[i].Sources.Count; s++)
             {
                 sink.Write(" "u8);
-                sink.Write(directives[i].Sources[s]);
+                WriteValue(sink, directives[i].Sources[s], escapeAttribute);
             }
         }
 
-        WriteTrailingDirectives(sink, ref first, options, metaElement);
-        return sink.WrittenSpan.ToArray();
+        WriteTrailingDirectives(sink, ref first, options, target);
     }
 
     /// <summary>Creates the source-list directives, with the configured extra sources merged in.</summary>
@@ -124,9 +168,10 @@ public static class CspBuilder
     /// <param name="sink">Destination.</param>
     /// <param name="first">Tracks whether the next write is the first directive.</param>
     /// <param name="options">Plugin options.</param>
-    /// <param name="metaElement">True to leave out the header-only directives.</param>
-    private static void WriteTrailingDirectives(IBufferWriter<byte> sink, ref bool first, in CspOptions options, bool metaElement)
+    /// <param name="target">The policy destination.</param>
+    private static void WriteTrailingDirectives(IBufferWriter<byte> sink, ref bool first, in CspOptions options, PolicyTarget target)
     {
+        var metaElement = target is not PolicyTarget.Header;
         for (var i = 0; i < options.ExtraDirectives.Length; i++)
         {
             if (metaElement && IsHeaderOnly(options.ExtraDirectives[i]))
@@ -135,7 +180,7 @@ public static class CspBuilder
             }
 
             WriteSeparator(sink, ref first);
-            sink.Write(options.ExtraDirectives[i]);
+            WriteValue(sink, options.ExtraDirectives[i], target is PolicyTarget.MetaAttribute);
         }
 
         if (options.UpgradeInsecureRequests)
@@ -144,14 +189,15 @@ public static class CspBuilder
             sink.Write("upgrade-insecure-requests"u8);
         }
 
-        if (metaElement || options.ReportUri is [])
+        var reportUri = options.ReportUri.AsSpan();
+        if (metaElement || reportUri is [])
         {
             return;
         }
 
         WriteSeparator(sink, ref first);
         sink.Write("report-uri "u8);
-        sink.Write(options.ReportUri);
+        sink.Write(reportUri);
     }
 
     /// <summary>True when <paramref name="directive"/> (a name, or a full directive starting with its name) only works as a response header.</summary>
@@ -211,6 +257,21 @@ public static class CspBuilder
         Directive added = new(name, []);
         directives.Add(added);
         return added;
+    }
+
+    /// <summary>Writes one policy fragment in the destination's encoding.</summary>
+    /// <param name="sink">Destination for the fragment.</param>
+    /// <param name="value">The policy fragment.</param>
+    /// <param name="escapeAttribute">Whether the fragment is part of an HTML attribute.</param>
+    private static void WriteValue(IBufferWriter<byte> sink, ReadOnlySpan<byte> value, bool escapeAttribute)
+    {
+        if (escapeAttribute)
+        {
+            HtmlEscape.EscapeAttribute(value, sink);
+            return;
+        }
+
+        sink.Write(value);
     }
 
     /// <summary>Writes <c>"; "</c> before every directive except the first.</summary>

@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Building;
 
 namespace NuStreamDocs.Layouts.Tests;
@@ -36,6 +37,25 @@ public class DocBuilderLayoutsExtensionsTests
     {
         DocBuilder builder = new();
         var result = builder.UseLayouts(LayoutsOptions.Default);
+        await Assert.That(result).IsSameReferenceAs(builder);
+    }
+
+    /// <summary>The logger overload configures the default depth and registers the plugin.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task UseLayouts_WithConfigureAndLogger_UsesDefaultDepth()
+    {
+        DocBuilder builder = new();
+        var depth = 0;
+        var result = builder.UseLayouts(
+            options =>
+            {
+                depth = options.MaxIncludeDepth;
+                return options;
+            },
+            NullLogger.Instance);
+
+        await Assert.That(depth).IsEqualTo(LayoutsOptions.DefaultMaxIncludeDepth);
         await Assert.That(result).IsSameReferenceAs(builder);
     }
 }
