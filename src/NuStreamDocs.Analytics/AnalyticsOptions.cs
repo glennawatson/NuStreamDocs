@@ -20,5 +20,6 @@ public sealed record AnalyticsOptions(AnalyticsProvider Provider, byte[] SiteId,
     }
 
     /// <summary>Gets or sets one UTF-8 integrity hash for the explicitly configured, immutable script URL.</summary>
+    /// <remarks>Cloudflare's standard manual beacon URL does not support pinning.</remarks>
     public byte[] ScriptIntegrity { get; init; } = [];
 }

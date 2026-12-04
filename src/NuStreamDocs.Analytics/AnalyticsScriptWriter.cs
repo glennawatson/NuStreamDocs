@@ -5,6 +5,7 @@
 using System.Buffers;
 using System.Buffers.Text;
 using System.Security.Cryptography;
+using System.Text;
 using NuStreamDocs.Html;
 using NuStreamDocs.Plugins;
 
@@ -15,6 +16,12 @@ internal static class AnalyticsScriptWriter
 {
     /// <summary>Message for a provider value outside <see cref="AnalyticsProvider"/>.</summary>
     private const string UnknownProviderMessage = "Unknown analytics provider.";
+
+    /// <summary>Cloudflare's unversioned manual beacon URL.</summary>
+    private const string CloudflareBeaconUrl = "https://static.cloudflareinsights.com/beacon.min.js";
+
+    /// <summary>Canonical beacon address for comparisons that ignore queries and fragments.</summary>
+    private static readonly Uri CloudflareBeacon = new(CloudflareBeaconUrl);
 
     /// <summary>Bytes a site ID may contain: letters, digits, hyphens, underscores, dots, and commas.</summary>
     /// <remarks>
@@ -76,12 +83,7 @@ internal static class AnalyticsScriptWriter
             throw new ArgumentException("ScriptUrl must be an https:// address or a site-relative path starting with '/'.", nameof(options));
         }
 
-        if (options.ScriptIntegrity is [_, ..] && (options.ScriptUrl is [] || !IsIntegrityHash(options.ScriptIntegrity)))
-        {
-            throw new ArgumentException(
-                "ScriptIntegrity requires an explicit ScriptUrl and one Base64-encoded SHA-256, SHA-384 or SHA-512 integrity hash.",
-                nameof(options));
-        }
+        ValidateIntegrity(options);
     }
 
     /// <summary>Writes the tracking tag for <paramref name="options"/>.</summary>
@@ -139,6 +141,33 @@ internal static class AnalyticsScriptWriter
             {
                 throw new ArgumentOutOfRangeException(nameof(options), options.Provider, UnknownProviderMessage);
             }
+        }
+    }
+
+    /// <summary>Validates a configured integrity hash and checks the script address.</summary>
+    /// <param name="options">Analytics options.</param>
+    /// <exception cref="ArgumentException">The integrity hash or the associated script URL is invalid.</exception>
+    private static void ValidateIntegrity(AnalyticsOptions options)
+    {
+        if (options.ScriptIntegrity is [])
+        {
+            return;
+        }
+
+        if (options.ScriptUrl is [] || !IsIntegrityHash(options.ScriptIntegrity))
+        {
+            throw new ArgumentException(
+                "ScriptIntegrity requires an explicit ScriptUrl and one Base64-encoded SHA-256, SHA-384 or SHA-512 integrity hash.",
+                nameof(options));
+        }
+
+        if (options.Provider is AnalyticsProvider.CloudflareWebAnalytics
+            && Uri.TryCreate(Encoding.UTF8.GetString(options.ScriptUrl), UriKind.Absolute, out var script)
+            && Uri.Compare(script, CloudflareBeacon, UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.SafeUnescaped, StringComparison.Ordinal) is 0)
+        {
+            throw new ArgumentException(
+                "ScriptIntegrity cannot pin Cloudflare's mutable beacon. Omit the hash or use Cloudflare's automatic injection.",
+                nameof(options));
         }
     }
 

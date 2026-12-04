@@ -46,6 +46,17 @@ public class AnalyticsPluginTests
         await Assert.That(() => new AnalyticsPlugin(
             new(AnalyticsProvider.CloudflareWebAnalytics, [.. "abc123"u8], Encoding.UTF8.GetBytes(url)) { ScriptIntegrity = Encoding.UTF8.GetBytes(integrity) })).Throws<ArgumentException>();
 
+    /// <summary>Rejects pins on the Cloudflare-managed manual beacon, even when specified explicitly.</summary>
+    /// <param name="url">An address for the mutable beacon.</param>
+    /// <param name="integrity">An otherwise valid integrity hash.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("https://static.cloudflareinsights.com/beacon.min.js", ScriptIntegrity)]
+    [Arguments("https://STATIC.CLOUDFLAREINSIGHTS.COM:443/beacon.min.js?token=test#beacon", ScriptIntegrity)]
+    public async Task RejectsPinOnMutableCloudflareBeacon(string url, string integrity) =>
+        await Assert.That(() => new AnalyticsPlugin(
+            new(AnalyticsProvider.CloudflareWebAnalytics, [.. "mutable"u8], Encoding.UTF8.GetBytes(url)) { ScriptIntegrity = Encoding.UTF8.GetBytes(integrity) })).Throws<ArgumentException>();
+
     /// <summary>Cloudflare writes the beacon script with the token in its JSON settings.</summary>
     /// <returns>Async test.</returns>
     [Test]
