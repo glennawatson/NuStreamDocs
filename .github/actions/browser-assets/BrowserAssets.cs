@@ -2,6 +2,7 @@
 
 using System.Formats.Tar;
 using System.IO.Compression;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -172,7 +173,17 @@ async Task SyncPagefindAsync()
 
 async Task<JsonDocument> GetJsonAsync(string url)
 {
-    await using var content = await http.GetStreamAsync(new Uri(url), token);
+    var uri = new Uri(url);
+    using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+    if (uri is { Scheme: "https", Host: "api.github.com" }
+        && Environment.GetEnvironmentVariable("GITHUB_TOKEN") is { Length: > 0 } githubToken)
+    {
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", githubToken);
+    }
+
+    using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+    response.EnsureSuccessStatusCode();
+    await using var content = await response.Content.ReadAsStreamAsync(token);
     return await JsonDocument.ParseAsync(content, cancellationToken: token);
 }
 

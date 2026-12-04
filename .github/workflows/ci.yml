@@ -45,6 +45,8 @@ jobs:
         with:
           dotnet-version: 11.0.x
       - run: dotnet run --file .github/actions/browser-assets/BrowserAssets.cs -- --check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   # The branch ruleset requires only this check. It waits for every other job and fails when any of them failed or
   # was cancelled, so skipped jobs count as passing and a new job needs no ruleset change.
