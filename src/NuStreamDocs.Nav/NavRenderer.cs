@@ -418,7 +418,11 @@ internal static class NavRenderer
 
         WriteUtf8(writer, "<input class=\"md-nav__toggle md-toggle\" type=\"checkbox\" id=\"__nav_"u8);
         WriteLevel(writer, toggleId);
-        WriteUtf8(writer, active ? "\" checked>"u8 : "\">"u8);
+        WriteUtf8(writer, "\" aria-labelledby=\"__nav_"u8);
+        WriteLevel(writer, toggleId);
+        WriteUtf8(writer, "_title\" aria-controls=\"__nav_"u8);
+        WriteLevel(writer, toggleId);
+        WriteUtf8(writer, active ? "_items\" checked>"u8 : "_items\">"u8);
 
         WriteUtf8(writer, "<div class=\"md-nav__link md-nav__container\">"u8);
         WriteSectionLink(ctx.Tree, nodeIndex, active, false, writer);
@@ -429,14 +433,18 @@ internal static class NavRenderer
         WriteLevel(writer, toggleId);
         WriteUtf8(writer, "\" id=\"__nav_"u8);
         WriteLevel(writer, toggleId);
-        WriteUtf8(writer, "_label\" tabindex=\"\"><span class=\"md-nav__icon md-icon\"></span></label></div>"u8);
+        WriteUtf8(writer, "_label\"><span class=\"md-nav__icon md-icon\"></span></label></div>"u8);
 
         WriteUtf8(writer, "<nav class=\"md-nav\" data-md-level=\""u8);
         WriteLevel(writer, level + 1);
-        WriteUtf8(writer, "\" aria-labelledby=\"__nav_"u8);
+        WriteUtf8(writer, "\" id=\"__nav_"u8);
         WriteLevel(writer, toggleId);
-        WriteUtf8(writer, active ? "_label\" aria-expanded=\"true\">"u8 : "_label\">"u8);
-        WriteUtf8(writer, "<label class=\"md-nav__title\" for=\"__nav_"u8);
+        WriteUtf8(writer, "_items\" aria-labelledby=\"__nav_"u8);
+        WriteLevel(writer, toggleId);
+        WriteUtf8(writer, active ? "_title\" aria-expanded=\"true\">"u8 : "_title\">"u8);
+        WriteUtf8(writer, "<label class=\"md-nav__title\" id=\"__nav_"u8);
+        WriteLevel(writer, toggleId);
+        WriteUtf8(writer, "_title\" for=\"__nav_"u8);
         WriteLevel(writer, toggleId);
         WriteUtf8(writer, "\"><span class=\"md-nav__icon md-icon\"></span>"u8);
         WriteUtf8(writer, node.Title);

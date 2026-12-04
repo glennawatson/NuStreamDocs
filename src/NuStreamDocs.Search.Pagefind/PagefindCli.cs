@@ -23,7 +23,7 @@ public static class PagefindCli
     private const int DrainBufferSize = 4 * 1024;
 
     /// <summary>Gets the Pagefind release this package targets; matches the binary version under <c>runtimes/</c>.</summary>
-    public static string PinnedVersion => "1.5.2";
+    public static string PinnedVersion => "1.6.0";
 
     /// <summary>Discovers and invokes Pagefind against <paramref name="siteRoot"/>.</summary>
     /// <param name="siteRoot">Absolute path to the rendered site directory.</param>

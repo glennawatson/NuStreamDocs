@@ -432,6 +432,7 @@ public class PluginThemeIntegrationTests
 
         await Assert.That(html).Contains("data-md-toggle=\"search\"");
         await Assert.That(html).Contains("data-md-component=\"search\"");
+        await Assert.That(CountOccurrences(html, "id=\"__search\"")).IsEqualTo(1);
     }
 
     /// <summary>An emoji shortcode expands to an inline span on both themes.</summary>

@@ -3,10 +3,11 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Lightbox;
 
-/// <summary>Wraps every standalone <c>&lt;img&gt;</c> in a glightbox anchor. Images already inside an <c>&lt;a&gt;</c> tag are left alone.</summary>
+/// <summary>Wraps standalone, non-decorative images in glightbox anchors.</summary>
 public static class ImageWrapper
 {
     /// <summary>Rewrites <paramref name="source"/> into <paramref name="sink"/>, wrapping standalone images.</summary>
@@ -92,19 +93,29 @@ public static class ImageWrapper
         out int afterTag)
     {
         afterTag = FindTagEnd(source, tagStart);
-        if (!TryGetSrcRange(source[tagStart..afterTag], out var srcStart, out var srcLength))
+        var tag = source[tagStart..afterTag];
+        if (!TryGetSrcRange(tag, out var srcStart, out var srcLength) || HasEmptyAltText(tag))
         {
             return false;
         }
 
         Write(sink, "<a href=\""u8);
-        Write(sink, source.Slice(tagStart + srcStart, srcLength));
+        Write(sink, tag.Slice(srcStart, srcLength));
         Write(sink, "\" class=\""u8);
         Write(sink, selector);
         Write(sink, "\">"u8);
-        Write(sink, source[tagStart..afterTag]);
+        Write(sink, tag);
         Write(sink, "</a>"u8);
         return true;
+    }
+
+    /// <summary>Checks whether the image is explicitly marked decorative.</summary>
+    /// <param name="tag">Complete image tag.</param>
+    /// <returns>True for an empty or whitespace-only alt attribute.</returns>
+    private static bool HasEmptyAltText(ReadOnlySpan<byte> tag)
+    {
+        var (start, length) = Utf8HtmlScanner.FindAttributeValue(tag, "alt"u8);
+        return start >= 0 && AsciiByteHelpers.TrimAsciiWhitespace(tag.Slice(start, length)).IsEmpty;
     }
 
     /// <summary>Returns the index just past the next <c>&gt;</c> in <paramref name="source"/> from <paramref name="start"/>.</summary>

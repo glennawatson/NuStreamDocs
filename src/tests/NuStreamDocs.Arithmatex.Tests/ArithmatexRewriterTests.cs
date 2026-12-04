@@ -10,12 +10,12 @@ namespace NuStreamDocs.Arithmatex.Tests;
 /// <summary>Behavior tests for <c>ArithmatexRewriter</c>.</summary>
 public class ArithmatexRewriterTests
 {
-    /// <summary>Inline <c>$x$</c> wraps in <c>&lt;span class="arithmatex"&gt;\(x\)&lt;/span&gt;</c>.</summary>
+    /// <summary>Inline math escapes its delimiters and punctuation for the subsequent Markdown parse.</summary>
     /// <returns>Async test.</returns>
     [Test]
     public async Task InlineMathWraps() =>
         await Assert.That(Rewrite("Euler $e^{i\\pi}+1=0$ is famous"))
-            .IsEqualTo("Euler <span class=\"arithmatex\">\\(e^{i\\pi}+1=0\\)</span> is famous");
+            .IsEqualTo("""Euler <span class="arithmatex">\\(e\^\{i\\pi\}\+1\=0\\)</span> is famous""");
 
     /// <summary>Block <c>$$x$$</c> wraps in <c>&lt;div class="arithmatex"&gt;\[x\]&lt;/div&gt;</c>.</summary>
     /// <returns>Async test.</returns>
@@ -41,7 +41,7 @@ public class ArithmatexRewriterTests
     [Test]
     public async Task TwoInlineSpansOnOneLine() =>
         await Assert.That(Rewrite("$a$ and $b$"))
-            .IsEqualTo("<span class=\"arithmatex\">\\(a\\)</span> and <span class=\"arithmatex\">\\(b\\)</span>");
+            .IsEqualTo("""<span class="arithmatex">\\(a\\)</span> and <span class="arithmatex">\\(b\\)</span>""");
 
     /// <summary>Math inside fenced code blocks passes through verbatim.</summary>
     /// <returns>Async test.</returns>
@@ -51,7 +51,7 @@ public class ArithmatexRewriterTests
         const string Source = "Inline $a$.\n```\n$a$ and $$b$$\n```\nAfter $c$.";
         await Assert.That(Rewrite(Source))
             .IsEqualTo(
-                "Inline <span class=\"arithmatex\">\\(a\\)</span>.\n```\n$a$ and $$b$$\n```\nAfter <span class=\"arithmatex\">\\(c\\)</span>.");
+                "Inline <span class=\"arithmatex\">\\\\(a\\\\)</span>.\n```\n$a$ and $$b$$\n```\nAfter <span class=\"arithmatex\">\\\\(c\\\\)</span>.");
     }
 
     /// <summary>Math inside inline-code spans passes through verbatim.</summary>
@@ -59,7 +59,7 @@ public class ArithmatexRewriterTests
     [Test]
     public async Task InlineCodePassesThrough() =>
         await Assert.That(Rewrite("Use `$a$` literally and $b$ wrapped"))
-            .IsEqualTo("Use `$a$` literally and <span class=\"arithmatex\">\\(b\\)</span> wrapped");
+            .IsEqualTo("""Use `$a$` literally and <span class="arithmatex">\\(b\\)</span> wrapped""");
 
     /// <summary>Plain text round-trips byte-for-byte.</summary>
     /// <returns>Async test.</returns>

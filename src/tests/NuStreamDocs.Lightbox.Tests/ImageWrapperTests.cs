@@ -16,6 +16,22 @@ public class ImageWrapperTests
     /// <summary>Gets the lightbox class bytes.</summary>
     private static ReadOnlySpan<byte> LightboxClass => "glightbox"u8;
 
+    /// <summary>Empty alternative text leaves an image decorative rather than giving it an unnamed link.</summary>
+    /// <param name="alt">Attribute spelling used by a decorative image.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments("alt=\"\"")]
+    [Arguments("alt=' '")]
+    public async Task DecorativeImagesStayOutsideLinks(string alt)
+    {
+        var html = $"<img src=\"/logo.svg\" {alt}>";
+        var writer = new ArrayBufferWriter<byte>();
+        var count = ImageWrapper.Rewrite(Encoding.UTF8.GetBytes(html), LightboxClass, writer);
+
+        await Assert.That(count).IsEqualTo(0);
+        await Assert.That(Encoding.UTF8.GetString(writer.WrittenSpan)).IsEqualTo(html);
+    }
+
     /// <summary>Standalone images get wrapped in a glightbox anchor.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

@@ -75,7 +75,8 @@ public class MermaidPluginTests
         ArrayBufferWriter<byte> sink = new(HeadOutputCapacity);
         new MermaidPlugin().WriteHeadExtra(sink);
         var head = Encoding.UTF8.GetString(sink.WrittenSpan);
-        await Assert.That(head).Contains("import mermaid from \"https://cdn.jsdelivr.net/npm/mermaid@12.0.0/dist/mermaid.esm.min.mjs\";\n");
+        var runtimeUrl = Encoding.UTF8.GetString(MermaidOptions.DefaultRuntimeUrl);
+        await Assert.That(head).Contains($"import mermaid from \"{runtimeUrl}\";\n");
         await Assert.That(head).Contains("getComputedStyle(document.querySelector(\".md-typeset\") ?? document.body).fontFamily");
         await Assert.That(head).Contains("mermaid.initialize({ startOnLoad: true, fontFamily, themeVariables: { fontFamily } });");
         await Assert.That(head).Contains("nstd:page-load");

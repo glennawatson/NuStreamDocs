@@ -22,7 +22,7 @@ public sealed class AnalyticsPlugin : IPlugin, IHeadExtraProvider
 
     /// <summary>Initializes a new instance of the <see cref="AnalyticsPlugin"/> class.</summary>
     /// <param name="options">Plugin options.</param>
-    /// <exception cref="ArgumentException">The site ID or script URL is not valid.</exception>
+    /// <exception cref="ArgumentException">The site ID, script URL or integrity hash is not valid.</exception>
     public AnalyticsPlugin(AnalyticsOptions options)
     {
         AnalyticsScriptWriter.Validate(options);

@@ -35,7 +35,7 @@ internal static class ComponentsStylesheet
         border-radius:.6rem;background:var(--md-sys-color-secondary-container,rgba(0,0,0,.06));color:var(--md-sys-color-on-secondary-container,inherit);
         font-size:1.25em;font-weight:700}
         .nd-card__icon[data-text],.nd-timeline__logo[data-text]{font-size:.8em}
-        .nd-card__meta{margin-top:auto!important;font-size:.85em;opacity:.75}
+        .nd-card__meta{margin-top:auto!important;font-size:.85em}
         .nd-pills{display:flex;flex-wrap:wrap;gap:.5rem;list-style:none;margin:.75em 0;padding:0}
         .nd-pills>li{margin:0}
         .nd-card .nd-pills{margin:auto 0 0}

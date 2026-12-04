@@ -11,6 +11,5 @@
     - `sql-wasm.wasm` — the sql.js (Emscripten-compiled SQLite, FTS5 enabled) WebAssembly binary from
       `dist/sql-wasm.wasm`. It is not committed: the build downloads the npm package, checks its SHA-256 against
       `SqlJsHttpVfsSha256` in the project file, and embeds the file from it.
-- Refresh: re-run `npm pack sql.js-httpvfs`, copy `dist/index.js` → `sql.js-httpvfs.js` and `dist/sqlite.worker.js`
-  verbatim, set `SqlJsHttpVfsVersion` and `SqlJsHttpVfsSha256` in the project file to the new package and its SHA-256,
-  then bump `SqliteAssets.PinnedRuntimeVersion`.
+- Refresh: after changing `SqlJsHttpVfsVersion`, run the browser assets sync command in
+  [CONTRIBUTING.md](../../../CONTRIBUTING.md) to update the bundles, archive hash, and runtime version.

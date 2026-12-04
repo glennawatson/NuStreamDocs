@@ -18,26 +18,25 @@
 
   <!-- Per-RID Pagefind native binaries, packed as runtimes/[rid]/native/pagefind[.exe].
        They are not committed. Packing downloads each official release archive, checks it against the
-       SHA-256 pinned here, and extracts the binary. To move to a new release, change PagefindVersion
-       and copy each archive's hash from the .sha256 file published beside it, then bump
-       PagefindCli.PinnedVersion to match. -->
+       SHA-256 pinned here, and extracts the binary. After changing PagefindVersion, run the browser
+       assets sync command in CONTRIBUTING.md to update the hashes and CLI version. -->
   <PropertyGroup>
-    <PagefindVersion>1.5.2</PagefindVersion>
+    <PagefindVersion>1.6.0</PagefindVersion>
     <PagefindDownloadFolder>$(BaseIntermediateOutputPath)pagefind/$(PagefindVersion)/</PagefindDownloadFolder>
   </PropertyGroup>
 
   <ItemGroup>
-    <PagefindArchive Include="linux-x64" RustTarget="x86_64-unknown-linux-musl" BinaryName="pagefind" Sha256="afb824a9e7f64905a934900481cea5be679c03975e527329e0e5e6cc70f5feda"/>
-    <PagefindArchive Include="linux-arm64" RustTarget="aarch64-unknown-linux-musl" BinaryName="pagefind" Sha256="f50ec608bcbf431cebd84e0efa3a5b041ee63df2ad81f138023e0cfd2f509424"/>
-    <PagefindArchive Include="win-x64" RustTarget="x86_64-pc-windows-msvc" BinaryName="pagefind.exe" Sha256="fab125d5e8e2d3481ffe7d36dec6e101f54a6581cd51cf5e2e09220d4bc78e9c"/>
-    <PagefindArchive Include="osx-x64" RustTarget="x86_64-apple-darwin" BinaryName="pagefind" Sha256="26f51b4ba921897142338fb13b836420696e251fe197b1782ea7981de311156d"/>
-    <PagefindArchive Include="osx-arm64" RustTarget="aarch64-apple-darwin" BinaryName="pagefind" Sha256="7286f394a349bd37677d44a65a20078a02b1747da0b0814d83403bf86be17abe"/>
+    <PagefindArchive Include="linux-x64" RustTarget="x86_64-unknown-linux-musl" BinaryName="pagefind" Sha256="004d40c9a644c995dadc42b8031196c6f17e7a6dacf9a6c15c63286dd6ead5f2"/>
+    <PagefindArchive Include="linux-arm64" RustTarget="aarch64-unknown-linux-musl" BinaryName="pagefind" Sha256="ad286f25e3109a2c6c740bb46998f75e1eae93df41f64c4699f0c2bc8db101ce"/>
+    <PagefindArchive Include="win-x64" RustTarget="x86_64-pc-windows-msvc" BinaryName="pagefind.exe" Sha256="11fc76e8efec23bae11b7100fbf596438b59cc6da2097cf63f3a8ced3802f270"/>
+    <PagefindArchive Include="osx-x64" RustTarget="x86_64-apple-darwin" BinaryName="pagefind" Sha256="2459b1ab8b5d27375a4aedf856f1d6060e5508d18a769238d672c07eaca2fe96"/>
+    <PagefindArchive Include="osx-arm64" RustTarget="aarch64-apple-darwin" BinaryName="pagefind" Sha256="43f17bec7ad55947f06c8f9689a1ac2c5d1ea7c96294bceaa3cc4e7152c1cf55"/>
   </ItemGroup>
 
   <!-- Runs in the outer build that packs, once for all target frameworks, so parallel inner builds
        never download into the same folder. The library finds Pagefind on PATH when the binary is absent. -->
   <Target Name="DownloadPagefindBinaries" BeforeTargets="_GetPackageFiles">
-    <DownloadFile SourceUrl="https://github.com/CloudCannon/pagefind/releases/download/v$(PagefindVersion)/pagefind-v$(PagefindVersion)-%(PagefindArchive.RustTarget).tar.gz"
+    <DownloadFile SourceUrl="https://github.com/Pagefind/pagefind/releases/download/v$(PagefindVersion)/pagefind-v$(PagefindVersion)-%(PagefindArchive.RustTarget).tar.gz"
                   DestinationFolder="$(PagefindDownloadFolder)"
                   Retries="3"
                   Condition="!Exists('$(PagefindDownloadFolder)%(PagefindArchive.Identity)/%(PagefindArchive.BinaryName)')"/>

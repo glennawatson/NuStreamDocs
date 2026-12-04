@@ -4,7 +4,7 @@
 
 ## `NuStreamDocs.Arithmatex` & `NuStreamDocs.Arithmatex.MathJax`
 
-Wraps inline `$E = mc^2$` and display `$$\int_0^\infty e^{-x}\,dx$$` TeX expressions in `<span class="arithmatex">` / `<div class="arithmatex">` containers, and injects the client-side MathJax 3 runtime when paired with `.UseMathJax()`.
+Wraps inline `$E = mc^2$` and display `$$\int_0^\infty e^{-x}\,dx$$` TeX expressions in `<span class="arithmatex">` / `<div class="arithmatex">` containers, and injects the client-side MathJax 4 runtime when paired with `.UseMathJax()`.
 
 ```csharp
 using NuStreamDocs.Arithmatex;

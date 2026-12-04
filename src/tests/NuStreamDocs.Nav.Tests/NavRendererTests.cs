@@ -301,20 +301,20 @@ public class NavRendererTests
 
         var html = Encoding.UTF8.GetString(writer.WrittenSpan);
 
-        // Hidden checkbox toggle, pre-checked because the section is on the active branch.
-        await Assert.That(html).Contains("<input class=\"md-nav__toggle md-toggle\" type=\"checkbox\"");
-        await Assert.That(html).Contains("checked>");
+        await Assert.That(html).Contains(
+            "<input class=\"md-nav__toggle md-toggle\" type=\"checkbox\" id=\"__nav_1\" aria-labelledby=\"__nav_1_title\" aria-controls=\"__nav_1_items\" checked>");
+        await Assert.That(html).DoesNotContain("tabindex=\"\"");
 
         // Link + chevron-label container wraps the section header.
         await Assert.That(html).Contains("<div class=\"md-nav__link md-nav__container\">");
         await Assert.That(html).Contains("<label class=\"md-nav__link md-nav__link--active\" for=\"__nav_");
 
         // Nested nav wires its aria-labelledby + aria-expanded to the toggle.
-        await Assert.That(html).Contains("aria-labelledby=\"__nav_");
+        await Assert.That(html).Contains("id=\"__nav_1_items\" aria-labelledby=\"__nav_1_title\"");
         await Assert.That(html).Contains("aria-expanded=\"true\"");
 
         // Drawer title inside the nested nav (visible when the sidebar opens as a mobile drawer).
-        await Assert.That(html).Contains("<label class=\"md-nav__title\" for=\"__nav_");
+        await Assert.That(html).Contains("<label class=\"md-nav__title\" id=\"__nav_1_title\" for=\"__nav_1\">");
     }
 
     /// <summary>

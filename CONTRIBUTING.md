@@ -384,6 +384,18 @@ Test projects relax the allocation rules but keep the style rules.
   must not transitively pull in heavy deps that only one plugin
   needs.
 
+### Browser assets
+
+Renovate tracks pinned CDN scripts and stylesheets, as well as the versions used for the classic Material, Lunr, SQLite and Pagefind bundles. Stable minor and patch updates get PRs automatically. Major updates wait for approval on the Dependency Dashboard.
+
+For a bundled asset PR, run this from the repository root and commit the regenerated files to that branch:
+
+```shell
+dotnet run --file .github/actions/browser-assets/BrowserAssets.cs -- --sync
+```
+
+CI runs the same tool in read-only `--check` mode. It checks the CDN version and media type, compares vendored assets with their upstream release, and checks the archive SHA-256 values used by the build and pack targets. The regular build also tests rendered markup in both themes. Check the affected feature in a browser for major updates.
+
 ## C# style guide
 
 Baseline is "Visual Studio defaults plus the rules above". The rules in

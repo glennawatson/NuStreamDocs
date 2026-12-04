@@ -27,30 +27,7 @@
 {{/favicon}}{{#author}}
     <meta name="author" content="{{author}}">
 {{/author}}{{> head_styles}}
-</head>
-<body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
-<a href="#md-content" class="md-skip">Skip to content</a>
-<input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
-{{#search_enabled}}<input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off" aria-hidden="true" tabindex="-1">{{/search_enabled}}
-<label class="md-overlay" for="__drawer"></label>
-<div class="md-container">
-    {{> header}}
-    <main class="md-main" data-md-component="main">
-        <div class="md-main__inner md-grid">
-            {{> sidebar}}
-            <div class="md-content" data-md-component="content">
-                {{#breadcrumbs}}{{> breadcrumbs}}{{/breadcrumbs}}
-                <article class="md-content__inner md-typeset" id="md-content">
-                    {{{body}}}
-                </article>
-            </div>
-            {{> sidebar_secondary}}
-        </div>
-    </main>
-    {{> footer}}
-</div>
 {{#scroll_to_top}}
-    <button type="button" class="md-top" data-md-component="top" aria-label="Back to top" hidden>&#8593;</button>
     <style>.md-top {
         position: fixed;
         right: 1rem;
@@ -73,6 +50,31 @@
     .md-top[hidden] {
         display: none
     }</style>
+{{/scroll_to_top}}
+</head>
+<body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+<a href="#md-content" class="md-skip">Skip to content</a>
+<input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer">
+{{#search_enabled}}<input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" aria-hidden="true" tabindex="-1">{{/search_enabled}}
+<label class="md-overlay" for="__drawer"></label>
+<div class="md-container">
+    {{> header}}
+    <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+            {{> sidebar}}
+            <div class="md-content" data-md-component="content">
+                {{#breadcrumbs}}{{> breadcrumbs}}{{/breadcrumbs}}
+                <article class="md-content__inner md-typeset" id="md-content">
+                    {{{body}}}
+                </article>
+            </div>
+            {{> sidebar_secondary}}
+        </div>
+    </main>
+    {{> footer}}
+</div>
+{{#scroll_to_top}}
+    <button type="button" class="md-top" data-md-component="top" aria-label="Back to top" hidden>&#8593;</button>
     <script>(function () {
         var b = document.querySelector('[data-md-component=top]');
         if (!b) return;

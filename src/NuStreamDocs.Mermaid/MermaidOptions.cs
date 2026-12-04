@@ -13,7 +13,7 @@ public sealed record MermaidOptions(bool CloudflareRocketLoaderOptOut)
 {
     /// <summary>Gets the default mermaid ES module jsDelivr pin.</summary>
     public static byte[] DefaultRuntimeUrl { get; } =
-        [.. "https://cdn.jsdelivr.net/npm/mermaid@12.0.0/dist/mermaid.esm.min.mjs"u8];
+        [.. "https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.esm.min.mjs"u8];
 
     /// <summary>Gets the default options: Cloudflare Rocket Loader opt-out enabled, default runtime URL.</summary>
     public static MermaidOptions Default => new(true);
