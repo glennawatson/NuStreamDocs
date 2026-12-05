@@ -7,8 +7,10 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using CsCheck;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Common;
+using NuStreamDocs.ContentLoader.Tests;
 
 namespace NuStreamDocs.ContentLoader.GitHub.Tests;
 
@@ -168,6 +170,29 @@ public class GitHubContentLoaderTests
 
         _ = await loader.LoadAsync(new(default), CancellationToken.None);
         await Assert.That(handler.SeenAuthorization).IsEqualTo("Bearer ghp_secret");
+    }
+
+    /// <summary>A failed tree or release request does not leak its token onto the caller's next request.</summary>
+    /// <param name="cancellationToken">Cancels both requests.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task GeneratedAccessTokensStayOnTheirOwnFailedRequest(CancellationToken cancellationToken)
+    {
+        const int Samples = 32;
+        const int MaximumTokenLength = 48;
+        await Gen.Select(Gen.String[Gen.Char.AlphaNumeric, 1, MaximumTokenLength], Gen.Bool).SampleAsync(
+            async (secret, releases) =>
+            {
+                using var handler = new StubHandler(static _ => (HttpStatusCode.NotFound, "not found"));
+                var loader = CreateLoader(releases, Encoding.UTF8.GetBytes(secret), handler.Client);
+                await Assert.That(async () => _ = await loader.LoadAsync(new(default), cancellationToken)).Throws<ContentLoaderException>();
+                await Assert.That(handler.Requests[0].Headers.Authorization?.ToString()).IsEqualTo($"Bearer {secret}");
+                using var retry = await handler.Client.GetAsync(new Uri("https://example.test/unrelated"), cancellationToken);
+                await Assert.That(retry.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+                await Assert.That(handler.Requests[^1].Headers.Authorization).IsNull();
+            },
+            iter: Samples,
+            threads: 1);
     }
 
     /// <summary>An invalid repo reference is rejected by the constructor.</summary>
@@ -370,21 +395,23 @@ public class GitHubContentLoaderTests
     /// <summary>Transport failures leave supplied clients usable by their owner.</summary>
     /// <param name="releases">True for releases; false for repository documents.</param>
     /// <param name="rawFailure">True to fail a raw-file fetch after a successful tree request.</param>
+    /// <param name="source">Expected loader name in the error event.</param>
     /// <param name="cancellationToken">Token that cancels the test.</param>
     /// <returns>A task representing the test.</returns>
     [Test]
-    [Arguments(false, false)]
-    [Arguments(false, true)]
-    [Arguments(true, false)]
-    public async Task SuppliedClientSurvivesFailure(bool releases, bool rawFailure, CancellationToken cancellationToken)
+    [Arguments(false, false, "github")]
+    [Arguments(false, true, "raw-document")]
+    [Arguments(true, false, "http")]
+    public async Task SuppliedClientSurvivesFailure(bool releases, bool rawFailure, string source, CancellationToken cancellationToken)
     {
         using var handler = new StubHandler(uri =>
             rawFailure && uri.Host == ApiHost
                 ? (HttpStatusCode.OK, SingleFileTree)
                 : (HttpStatusCode.InternalServerError, "failure"));
-        var loader = CreateLoader(releases, [], handler.Client);
-
-        await Assert.That(async () => _ = await loader.LoadAsync(new(default), cancellationToken)).Throws<ContentLoaderException>();
+        var logger = new FetchFailureLogger();
+        var loader = CreateLoader(releases, [], handler.Client, logger);
+        var error = await Assert.That(async () => _ = await loader.LoadAsync(new(default), cancellationToken)).Throws<ContentLoaderException>();
+        await logger.AssertFailureAsync(source, handler.Requests[^1].RequestUri!.AbsoluteUri, error);
 
         using var response = await handler.Client.GetAsync(new Uri("https://raw.githubusercontent.com/"), cancellationToken);
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.InternalServerError);
@@ -394,13 +421,15 @@ public class GitHubContentLoaderTests
     /// <param name="releases">True for releases; false for repository documents.</param>
     /// <param name="token">Personal access token, or empty for unauthenticated requests.</param>
     /// <param name="client">Caller-owned client.</param>
+    /// <param name="logger">Optional logger for the failed request.</param>
     /// <returns>The configured loader.</returns>
-    private static IContentLoader CreateLoader(bool releases, byte[] token, HttpClient client)
+    private static IContentLoader CreateLoader(bool releases, byte[] token, HttpClient client, ILogger? logger = null)
     {
         var repo = SampleRepo;
+        logger ??= NullLogger.Instance;
         return releases
-            ? new GitHubReleasesContentLoader(repo.Owner, repo.Repo, "changelog", token, () => client, NullLogger.Instance)
-            : new GitHubContentLoader(repo, "docs", ProductPrefix, token, () => client, NullLogger.Instance);
+            ? new GitHubReleasesContentLoader(repo.Owner, repo.Repo, "changelog", token, () => client, logger)
+            : new GitHubContentLoader(repo, "docs", ProductPrefix, token, () => client, logger);
     }
 
     /// <summary>Returns content appropriate to the GitHub API or raw-content endpoint.</summary>

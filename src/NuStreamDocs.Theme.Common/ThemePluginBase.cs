@@ -44,8 +44,11 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
     /// <summary>Output root.</summary>
     private DirectoryPath _outputRoot;
 
-    /// <summary>Composed head-extras HTML.</summary>
-    private byte[] _headExtras = [];
+    /// <summary>Head fragments for the current build, populated after all providers configure.</summary>
+    private volatile byte[]? _headExtras = [];
+
+    /// <summary>Lazy coordination for direct post-render callers that omit discovery.</summary>
+    private object? _headExtrasLock;
 
     /// <summary>Registered plugins.</summary>
     private IPlugin[] _plugins = [];
@@ -121,8 +124,11 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ValueTask DiscoverAsync(BuildDiscoverContext context, CancellationToken cancellationToken) =>
-        EnsureDefault404SourceAsync(context.InputRoot, TryReadThemeAsset, cancellationToken);
+    public ValueTask DiscoverAsync(BuildDiscoverContext context, CancellationToken cancellationToken)
+    {
+        _headExtras = HeadExtraComposer.Compose(_plugins);
+        return EnsureDefault404SourceAsync(context.InputRoot, cancellationToken);
+    }
 
     /// <inheritdoc/>
     public ValueTask ConfigureAsync(BuildConfigureContext context, CancellationToken cancellationToken)
@@ -131,7 +137,7 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
         var options = _options;
         ValidateUrlOptions(options);
         _outputRoot = context.OutputRoot;
-        _headExtras = HeadExtraComposer.Compose(context.Plugins);
+        _headExtras = null;
         _plugins = context.Plugins;
         _neighbours = FindNavNeighboursProvider(context.Plugins);
         _hasSearch = HasSearchUiProvider(context.Plugins);
@@ -532,7 +538,7 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
         // With directory URLs, a non-index page like guide/intro.md serves at /guide/intro/, so
         // the document is one directory deeper than the source path implies. Index pages already
         // collapse to their parent directory's URL, so depth is unchanged for those.
-        if (useDirectoryUrls && !IsIndexPage(path))
+        if (useDirectoryUrls && path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) && !IsIndexPage(path))
         {
             depth++;
         }
@@ -765,12 +771,10 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
 
     /// <summary>Writes a default <c>404.md</c> source page from the theme's embedded <c>Templates/404.md</c> when the user hasn't authored one.</summary>
     /// <param name="inputRoot">Absolute docs root.</param>
-    /// <param name="readThemeAsset">Per-theme embedded-resource reader.</param>
     /// <param name="cancellationToken">Cancellation for writing the default page.</param>
     /// <returns>Async task.</returns>
-    private static ValueTask EnsureDefault404SourceAsync(
+    private ValueTask EnsureDefault404SourceAsync(
         in DirectoryPath inputRoot,
-        Func<FilePath, byte[]?> readThemeAsset,
         CancellationToken cancellationToken)
     {
         if (inputRoot.IsEmpty || !Directory.Exists(inputRoot.Value))
@@ -784,7 +788,7 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
             return ValueTask.CompletedTask;
         }
 
-        var body = readThemeAsset(NotFoundPage);
+        var body = TryReadThemeAsset(NotFoundPage);
         return body is null ? ValueTask.CompletedTask : new(File.WriteAllBytesAsync(target, body, cancellationToken));
     }
 
@@ -859,6 +863,16 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
         return ThemeUrlFormatter.AppendPath(_editUrlPrefix, path is ['/', ..] ? path[1..] : path);
     }
 
+    /// <summary>Composes head fragments once when rendering without a discovery pass.</summary>
+    /// <returns>The published head fragments.</returns>
+    private byte[] InitializeHeadExtras()
+    {
+        lock (LazyInitializer.EnsureInitialized(ref _headExtrasLock))
+        {
+            return _headExtras ??= HeadExtraComposer.Compose(_plugins);
+        }
+    }
+
     /// <summary>Builds the template values for one rendered page.</summary>
     /// <param name="context">Page content and output paths.</param>
     /// <param name="bodyBuffer">Buffer containing the rendered body.</param>
@@ -895,13 +909,16 @@ public abstract class ThemePluginBase<TTheme, TOptions> : IBuildConfigurePlugin,
         scalars[ThemeShellBytes.PrevTitleKey] = neighbours.PreviousTitle;
         scalars[ThemeShellBytes.NextUrlKey] = ServedUrlBytes.FromPath(neighbours.NextPath, _useDirectoryUrls, true);
         scalars[ThemeShellBytes.NextTitleKey] = neighbours.NextTitle;
-        scalars[ThemeShellBytes.HeadExtrasKey] = RewriteHeadExtraAssetHrefs(_headExtras, context.RelativePath, _useDirectoryUrls);
+        var headExtras = _headExtras ?? InitializeHeadExtras();
+        scalars[ThemeShellBytes.HeadExtrasKey] = RewriteHeadExtraAssetHrefs(headExtras, context.RelativePath, _useDirectoryUrls);
         scalars[ThemeShellBytes.DescriptionKey] = ResolveDescription(context.Source);
         scalars[ThemeShellBytes.HideNavigationKey] = ShouldHideNavigation(context.Source, context.RelativePath) ? ThemeShellBytes.Truthy : null;
         scalars[ThemeShellBytes.HideTocKey] = FrontmatterValueExtractor.ListContains(context.Source, "hide"u8, "toc"u8) ? ThemeShellBytes.Truthy : null;
         scalars[ThemeShellBytes.GeneratorKey] = ThemeShellBytes.Generator;
         scalars[ThemeShellBytes.BuildDateKey] = ThemeShellBytes.BuildDate;
-        scalars[ThemeShellBytes.FaviconKey] = _resolvedFavicon;
+        scalars[ThemeShellBytes.FaviconKey] = _options.Favicon is [_, ..]
+            ? _resolvedFavicon
+            : ResolvePageRelativeUrl(_resolvedFavicon, context.RelativePath, _useDirectoryUrls);
         scalars[ThemeShellBytes.AuthorKey] = ResolveAuthor(context.Source, _siteAuthor);
         TemplateData data = new(
             scalars,

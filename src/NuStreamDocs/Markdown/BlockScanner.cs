@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Markdown;
@@ -176,39 +177,57 @@ public static class BlockScanner
     /// <param name="utf8">UTF-8 source buffer (no BOM expected).</param>
     /// <param name="writer">Sink for emitted block descriptors.</param>
     /// <returns>Number of blocks emitted.</returns>
-    public static int Scan(ReadOnlySpan<byte> utf8, IBufferWriter<BlockSpan> writer)
-    {
-        FenceState fence = default;
-        HtmlBlockState html = default;
-        ListState list = default;
-        var count = 0;
-        var pos = 0;
-        var prevKind = BlockKind.Blank;
-        while (pos < utf8.Length)
-        {
-            var lineStart = pos;
-            ReadLineExtents(utf8, pos, out var contentEnd, out var nextLine);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Scan(ReadOnlySpan<byte> utf8, IBufferWriter<BlockSpan> writer) =>
+        ScanCore(utf8, writer, default);
 
-            var line = utf8[lineStart..contentEnd];
-            var kind = ClassifyLine(line, ref fence, ref html, ref list, prevKind, out var level);
-
-            var span = writer.GetSpan(1);
-            span[0] = new(kind, lineStart, contentEnd - lineStart, level);
-            writer.Advance(1);
-            count++;
-
-            prevKind = kind;
-            pos = nextLine;
-        }
-
-        return count;
-    }
+    /// <summary>Writes blocks directly into caller-provided storage.</summary>
+    /// <param name="utf8">UTF-8 source.</param>
+    /// <param name="blocks">Destination with room for one block per line.</param>
+    internal static void ScanInto(ReadOnlySpan<byte> utf8, Span<BlockSpan> blocks) =>
+        _ = ScanCore(utf8, null, blocks);
 
     /// <summary>Returns the number of blocks that scanning the input will write.</summary>
     /// <param name="utf8">UTF-8 source.</param>
     /// <returns>The number of LF-terminated lines plus any final unterminated line.</returns>
     internal static int CountLines(ReadOnlySpan<byte> utf8) =>
         utf8.Count(Lf) + (utf8 is [.., not Lf] ? 1 : 0);
+
+    /// <summary>Classifies each source line and writes its descriptor to the selected destination.</summary>
+    /// <param name="utf8">UTF-8 source.</param>
+    /// <param name="writer">Buffer writer when output is not contiguous.</param>
+    /// <param name="blocks">Contiguous storage when no writer was supplied.</param>
+    /// <returns>Number of lines scanned.</returns>
+    private static int ScanCore(ReadOnlySpan<byte> utf8, IBufferWriter<BlockSpan>? writer, Span<BlockSpan> blocks)
+    {
+        FenceState fence = default;
+        HtmlBlockState html = default;
+        ListState list = default;
+        var count = 0;
+        var position = 0;
+        var previousKind = BlockKind.Blank;
+        while (position < utf8.Length)
+        {
+            var start = position;
+            ReadLineExtents(utf8, start, out var contentEnd, out position);
+            var kind = ClassifyLine(utf8[start..contentEnd], ref fence, ref html, ref list, previousKind, out var level);
+            BlockSpan block = new(kind, start, contentEnd - start, level);
+            if (writer is null)
+            {
+                blocks[count] = block;
+            }
+            else
+            {
+                writer.GetSpan(1)[0] = block;
+                writer.Advance(1);
+            }
+
+            count++;
+            previousKind = kind;
+        }
+
+        return count;
+    }
 
     /// <summary>Reads one line's content end and the start of the next line.</summary>
     /// <param name="utf8">Source buffer.</param>

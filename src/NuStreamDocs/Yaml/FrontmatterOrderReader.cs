@@ -26,7 +26,16 @@ public static class FrontmatterOrderReader
         }
 
         Span<byte> buffer = stackalloc byte[YamlByteScanner.FrontmatterPeekBytes];
-        var prefix = buffer[..YamlByteScanner.ReadFrontmatterHead(absolutePath, buffer)];
+        return TryParse(buffer[..YamlByteScanner.ReadFrontmatterHead(absolutePath, buffer)], out order);
+    }
+
+    /// <summary>Reads the page order from an already loaded Markdown prefix.</summary>
+    /// <param name="prefix">UTF-8 source starting at the beginning of the file.</param>
+    /// <param name="order">The parsed order on success.</param>
+    /// <returns>True when the prefix contains a valid order.</returns>
+    public static bool TryParse(ReadOnlySpan<byte> prefix, out int order)
+    {
+        order = 0;
         var scalar = FrontmatterValueExtractor.GetScalar(prefix, "Order"u8);
         if (scalar.IsEmpty)
         {

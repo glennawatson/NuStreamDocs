@@ -58,37 +58,63 @@ public static class LinkReferenceRewriter
             return source.ToArray();
         }
 
-        using var rental = PageBuilderPool.Rent(source.Length);
-        var writer = rental.Writer;
-        return TryRewrite(source, writer) ? writer.WrittenSpan.ToArray() : source.ToArray();
+        PageBuilderRental rental = default;
+        try
+        {
+            return TryRewriteCandidate(source, null, ref rental) ? rental.Writer.WrittenSpan.ToArray() : source.ToArray();
+        }
+        finally
+        {
+            rental.Dispose();
+        }
     }
 
     /// <summary>Rewrites <paramref name="source"/> into <paramref name="writer"/>.</summary>
     /// <param name="source">UTF-8 source bytes.</param>
     /// <param name="writer">UTF-8 sink; receives the rewritten output.</param>
+    /// <exception cref="ArgumentNullException">The writer is null.</exception>
     public static void Rewrite(ReadOnlySpan<byte> source, IBufferWriter<byte> writer)
     {
-        if (!MayContainReferences(source) || !TryRewrite(source, writer))
+        ArgumentNullException.ThrowIfNull(writer);
+        PageBuilderRental unused = default;
+        if (!MayContainReferences(source) || !TryRewriteCandidate(source, writer, ref unused))
         {
             Write(writer, source);
         }
     }
 
-    /// <summary>Rewrites <paramref name="source"/> into <paramref name="writer"/> when it defines at least one reference.</summary>
+    /// <summary>Rewrites the source only if it contains a usable reference definition.</summary>
     /// <param name="source">UTF-8 source bytes.</param>
-    /// <param name="writer">UTF-8 sink; untouched when no definition exists.</param>
+    /// <param name="rental">A default or active rental whose storage does not overlap the source. Output appends to it. The caller disposes it even if writing fails.</param>
+    /// <returns>True when definitions were found. Otherwise the rental and its contents are unchanged.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryRewriteToRental(ReadOnlySpan<byte> source, ref PageBuilderRental rental) =>
+        MayContainReferences(source) && TryRewriteCandidate(source, null, ref rental);
+
+    /// <summary>Writes a candidate only after collecting at least one usable definition.</summary>
+    /// <param name="source">UTF-8 source bytes with at least one possible definition marker.</param>
+    /// <param name="writer">Destination, or null to use the rental.</param>
+    /// <param name="rental">Caller-owned fallback destination.</param>
     /// <returns>True when definitions were found and the rewritten output was written.</returns>
-    private static bool TryRewrite(ReadOnlySpan<byte> source, IBufferWriter<byte> writer)
+    private static bool TryRewriteCandidate(ReadOnlySpan<byte> source, IBufferWriter<byte>? writer, ref PageBuilderRental rental)
     {
-        var table = _tableCache ?? new();
-        _tableCache = null;
+        LinkReferenceTable? table = null;
         try
         {
-            table.Reset(source.Count("]:"u8));
-            CollectDefinitions(source, table);
-            if (table.Count is 0)
+            CollectDefinitions(source, ref table);
+            if (table is null)
             {
                 return false;
+            }
+
+            if (writer is null)
+            {
+                if (rental == default)
+                {
+                    rental = PageBuilderPool.Rent(source.Length);
+                }
+
+                writer = rental.Writer;
             }
 
             RewriteCore(source, table, writer);
@@ -96,7 +122,7 @@ public static class LinkReferenceRewriter
         }
         finally
         {
-            if (table.Capacity <= MaxCachedTableCapacity)
+            if (table is { Capacity: <= MaxCachedTableCapacity })
             {
                 _tableCache = table;
             }
@@ -407,8 +433,8 @@ public static class LinkReferenceRewriter
 
     /// <summary>Walks <paramref name="source"/> once, filling <paramref name="map"/> with each definition; the first definition of a label wins.</summary>
     /// <param name="source">UTF-8 source.</param>
-    /// <param name="map">Destination table.</param>
-    private static void CollectDefinitions(ReadOnlySpan<byte> source, LinkReferenceTable map)
+    /// <param name="map">Definition table, rented only when the first definition is found.</param>
+    private static void CollectDefinitions(ReadOnlySpan<byte> source, ref LinkReferenceTable? map)
     {
         var pos = 0;
         while (pos < source.Length)
@@ -422,6 +448,13 @@ public static class LinkReferenceRewriter
 
             if (TryParseDefinition(source, pos, out var def, out var definitionEnd))
             {
+                if (map is null)
+                {
+                    map = _tableCache ?? new();
+                    _tableCache = null;
+                    map.Reset(source.Count("]:"u8));
+                }
+
                 _ = map.TryAdd(source, def.Label, def.Href, def.Title);
                 pos = definitionEnd;
                 continue;

@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
 
 namespace NuStreamDocs.Common;
 
@@ -42,44 +43,50 @@ public static class Utf8HtmlScanner
         out int tagEnd,
         out int level)
     {
-        tagStart = -1;
-        tagEnd = -1;
-        level = 0;
-
-        var cursor = from;
-        while (cursor < html.Length)
+        ArgumentOutOfRangeException.ThrowIfNegative(from);
+        var cursor = 0;
+        while (TryReadNextTag(html, ref cursor, out var start, out var end))
         {
-            var rel = html[cursor..].IndexOf(OpenAngle);
-            if (rel < 0)
+            if (start < from)
             {
-                return false;
-            }
-
-            var i = cursor + rel;
-            if (i + OpenTagStubLength >= html.Length)
-            {
-                return false;
-            }
-
-            if (!IsHeadingStub(html, i, out var detectedLevel))
-            {
-                cursor = i + 1;
                 continue;
             }
 
-            var closeRel = FindClosingAngle(html[(i + OpenTagStubLength)..]);
-            if (closeRel < 0)
+            level = GetHeadingLevel(html[start..end]);
+            if (level == 0)
             {
-                return false;
+                continue;
             }
 
-            tagStart = i;
-            tagEnd = i + OpenTagStubLength + closeRel + 1;
-            level = detectedLevel;
+            tagStart = start;
+            tagEnd = end;
             return true;
         }
 
+        tagStart = -1;
+        tagEnd = -1;
+        level = 0;
         return false;
+    }
+
+    /// <summary>Reads the heading level from a complete opening tag.</summary>
+    /// <param name="tag">Tag bytes including both angle brackets.</param>
+    /// <returns>A level from one to six, or zero if the tag is not a heading opener.</returns>
+    public static int GetHeadingLevel(ReadOnlySpan<byte> tag)
+    {
+        if (tag.Length <= OpenTagStubLength || tag[0] != OpenAngle || tag[^1] != CloseAngle || tag[1] is not ((byte)'h' or (byte)'H'))
+        {
+            return 0;
+        }
+
+        var level = tag[OpenTagStubLength - 1] - (byte)'0';
+        if (level is < MinHeadingLevel or > MaxHeadingLevel)
+        {
+            return 0;
+        }
+
+        var afterLevel = tag[OpenTagStubLength];
+        return afterLevel == CloseAngle || AsciiByteHelpers.IsAsciiWhitespace(afterLevel) ? level : 0;
     }
 
     /// <summary>Locates the value of <paramref name="attrName"/> inside <paramref name="openTag"/>.</summary>
@@ -140,39 +147,13 @@ public static class Utf8HtmlScanner
     /// <summary>Finds the closing angle of a tag, ignoring angles inside quoted attribute values.</summary>
     /// <param name="tagTail">Input following the tag name.</param>
     /// <returns>The relative closing offset, or -1 for an incomplete tag.</returns>
-    internal static int FindClosingAngle(ReadOnlySpan<byte> tagTail)
-    {
-        var cursor = 0;
-        while (cursor < tagTail.Length)
-        {
-            var next = tagTail[cursor..].IndexOfAny(CloseAngle, (byte)'"', (byte)'\'');
-            if (next < 0)
-            {
-                return -1;
-            }
-
-            var position = cursor + next;
-            if (tagTail[position] is CloseAngle)
-            {
-                return position;
-            }
-
-            var closing = FindClosingQuote(tagTail, position);
-            if (closing < 0)
-            {
-                return -1;
-            }
-
-            cursor = closing + 1;
-        }
-
-        return -1;
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int FindClosingAngle(ReadOnlySpan<byte> tagTail) => FindTagDelimiter(tagTail, false);
 
     /// <summary>Finds the end of a tag or comment.</summary>
     /// <param name="tail">Bytes after the opening angle bracket.</param>
     /// <returns>Offset of the closing angle bracket, or minus one for unfinished markup.</returns>
-    internal static int FindTagEnd(ReadOnlySpan<byte> tail)
+    public static int FindTagEnd(ReadOnlySpan<byte> tail)
     {
         if (!tail.StartsWith("!--"u8))
         {
@@ -187,7 +168,7 @@ public static class Utf8HtmlScanner
     /// <summary>Returns the name at the beginning of an opening or closing tag.</summary>
     /// <param name="source">Bytes starting at the name.</param>
     /// <returns>Tag name bytes.</returns>
-    internal static ReadOnlySpan<byte> ReadTagName(ReadOnlySpan<byte> source)
+    public static ReadOnlySpan<byte> ReadTagName(ReadOnlySpan<byte> source)
     {
         var end = source.IndexOfAny(TagNameDelimiters);
         return end < 0 ? source : source[..end];
@@ -198,38 +179,20 @@ public static class Utf8HtmlScanner
     /// <param name="attributesStart">Offset just past the tag name.</param>
     /// <param name="closingAngle">Offset of the closing angle bracket.</param>
     /// <returns>True when a complete opening body tag is present.</returns>
-    internal static bool TryFindBodyTag(ReadOnlySpan<byte> html, out int attributesStart, out int closingAngle)
+    public static bool TryFindBodyTag(ReadOnlySpan<byte> html, out int attributesStart, out int closingAngle)
     {
         var cursor = 0;
-        while (cursor < html.Length)
+        while (TryReadNextTag(html, ref cursor, out var start, out var end))
         {
-            var opening = html[cursor..].IndexOf(OpenAngle);
-            if (opening < 0)
+            var name = ReadTagName(html[(start + 1)..end]);
+            if (!AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "body"u8))
             {
-                break;
+                continue;
             }
 
-            cursor += opening + 1;
-            var tail = html[cursor..];
-            var closing = FindTagEnd(tail);
-            if (closing < 0)
-            {
-                break;
-            }
-
-            var name = ReadTagName(tail[..closing]);
-            if (AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "body"u8))
-            {
-                attributesStart = cursor + name.Length;
-                closingAngle = cursor + closing;
-                return true;
-            }
-
-            cursor += closing + 1;
-            if (IsTextOnlyElement(name))
-            {
-                cursor += SkipRawText(html[cursor..], name);
-            }
+            attributesStart = start + 1 + name.Length;
+            closingAngle = end - 1;
+            return true;
         }
 
         attributesStart = 0;
@@ -241,7 +204,7 @@ public static class Utf8HtmlScanner
     /// <param name="source">Bytes after the opening tag.</param>
     /// <param name="element">Name of the raw text element.</param>
     /// <returns>Number of bytes to skip.</returns>
-    internal static int SkipRawText(ReadOnlySpan<byte> source, ReadOnlySpan<byte> element)
+    public static int SkipRawText(ReadOnlySpan<byte> source, ReadOnlySpan<byte> element)
     {
         var closePrefix = "</"u8;
         var cursor = 0;
@@ -270,11 +233,70 @@ public static class Utf8HtmlScanner
     /// <summary>Tests whether a tag's text can contain markup-looking bytes without starting a new element.</summary>
     /// <param name="name">Opening tag name.</param>
     /// <returns>True for script, style, title, and textarea.</returns>
-    private static bool IsTextOnlyElement(ReadOnlySpan<byte> name) =>
+    public static bool IsTextOnlyElement(ReadOnlySpan<byte> name) =>
         AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "script"u8)
         || AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "style"u8)
         || AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "title"u8)
         || AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "textarea"u8);
+
+    /// <summary>Reads one complete tag or markup declaration, ignoring angle brackets inside quoted values and comments.</summary>
+    /// <param name="html">Rendered HTML fragment.</param>
+    /// <param name="cursor">
+    /// Start at zero or the previous cursor. The next read starts after the tag or, for text-only elements, after the corresponding end tag.
+    /// On failure the cursor advances to the end of the fragment.
+    /// </param>
+    /// <param name="tagStart">Opening angle bracket, or -1 on failure.</param>
+    /// <param name="tagEnd">First byte after the closing angle bracket of the reported tag, or -1 on failure.</param>
+    /// <returns>True if a tag or markup declaration was found.</returns>
+    public static bool TryReadNextTag(ReadOnlySpan<byte> html, ref int cursor, out int tagStart, out int tagEnd)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(cursor);
+        while (cursor < html.Length)
+        {
+            var opening = html[cursor..].IndexOf(OpenAngle);
+            if (opening < 0)
+            {
+                break;
+            }
+
+            var start = cursor + opening;
+            cursor = start + 1;
+            var tail = html[cursor..];
+            if (tail.IsEmpty)
+            {
+                break;
+            }
+
+            var first = tail[0];
+            if (!CanStartTag(first))
+            {
+                continue;
+            }
+
+            var close = tail.StartsWith("!--"u8) ? FindTagEnd(tail) : FindTagDelimiter(tail, true);
+            if (close < 0)
+            {
+                break;
+            }
+
+            if (tail[close] == OpenAngle)
+            {
+                cursor += close;
+                continue;
+            }
+
+            cursor += close + 1;
+            tagStart = start;
+            tagEnd = cursor;
+            cursor += TextOnlyContentLength(tail[..close], html[cursor..]);
+            return true;
+        }
+
+        cursor = html.Length;
+        tagStart = -1;
+        tagEnd = -1;
+        return false;
+    }
 
     /// <summary>Finds the closing delimiter of a quoted HTML attribute.</summary>
     /// <param name="source">Tag or tag part containing the delimiter.</param>
@@ -287,34 +309,59 @@ public static class Utf8HtmlScanner
         return relativeEnd < 0 ? -1 : afterOpening + relativeEnd;
     }
 
-    /// <summary>True when <paramref name="html"/> starts a heading open-tag at <paramref name="absOpen"/>.</summary>
-    /// <param name="html">UTF-8 source.</param>
-    /// <param name="absOpen">Index of the candidate <c>&lt;</c>.</param>
-    /// <param name="level">Decoded heading level when the test passes.</param>
-    /// <returns>True for <c>&lt;hN</c> with N in 1..6 followed by <c>&gt;</c> / whitespace.</returns>
-    private static bool IsHeadingStub(ReadOnlySpan<byte> html, int absOpen, out int level)
+    /// <summary>Finds a tag delimiter outside quoted attribute values.</summary>
+    /// <param name="tagTail">Bytes after the tag's opening bracket.</param>
+    /// <param name="recover">Whether an unquoted opening angle starts a new tag rather than continuing this one.</param>
+    /// <returns>Relative delimiter offset, or -1 for an incomplete tag.</returns>
+    private static int FindTagDelimiter(ReadOnlySpan<byte> tagTail, bool recover)
     {
-        level = 0;
-        var maybeH = html[absOpen + 1];
-        if (maybeH is not ((byte)'h' or (byte)'H'))
+        var cursor = 0;
+        while (cursor < tagTail.Length)
         {
-            return false;
+            var remaining = tagTail[cursor..];
+            var next = recover ? remaining.IndexOfAny("<>\"'"u8) : remaining.IndexOfAny(CloseAngle, (byte)'"', (byte)'\'');
+            if (next < 0)
+            {
+                return -1;
+            }
+
+            var position = cursor + next;
+            if (tagTail[position] is not ((byte)'"' or (byte)'\''))
+            {
+                return position;
+            }
+
+            var closing = FindClosingQuote(tagTail, position);
+            if (closing < 0)
+            {
+                return -1;
+            }
+
+            cursor = closing + 1;
         }
 
-        var detectedLevel = html[absOpen + OpenTagStubLength - 1] - (byte)'0';
-        if (detectedLevel is < MinHeadingLevel or > MaxHeadingLevel)
+        return -1;
+    }
+
+    /// <summary>Checks whether a byte after a less-than sign can open HTML markup.</summary>
+    /// <param name="first">First byte after the opening angle bracket.</param>
+    /// <returns>True for a tag, end tag or markup declaration.</returns>
+    private static bool CanStartTag(byte first) =>
+        AsciiByteHelpers.IsAsciiLetter(first) || first is (byte)'/' or (byte)'!' or (byte)'?';
+
+    /// <summary>Measures literal content to skip after a script, style, title or textarea opener.</summary>
+    /// <param name="tag">Tag bytes after the opening angle bracket.</param>
+    /// <param name="remaining">Content following the opening tag.</param>
+    /// <returns>Number of bytes to skip.</returns>
+    private static int TextOnlyContentLength(ReadOnlySpan<byte> tag, ReadOnlySpan<byte> remaining)
+    {
+        if (tag[0] is not ((byte)'s' or (byte)'S' or (byte)'t' or (byte)'T'))
         {
-            return false;
+            return 0;
         }
 
-        var afterLevel = html[absOpen + OpenTagStubLength];
-        if (afterLevel is not (byte)'>' && !AsciiByteHelpers.IsAsciiWhitespace(afterLevel))
-        {
-            return false;
-        }
-
-        level = detectedLevel;
-        return true;
+        var name = ReadTagName(tag);
+        return IsTextOnlyElement(name) ? SkipRawText(remaining, name) : 0;
     }
 
     /// <summary>Reads a quoted or unquoted attribute value at <paramref name="valueStart"/> in <paramref name="openTag"/>.</summary>

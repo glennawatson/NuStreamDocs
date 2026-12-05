@@ -12,5 +12,5 @@ namespace NuStreamDocs.Nav;
 public readonly record struct NavEntry(byte[] Title, byte[] Path, NavEntry[] Children)
 {
     /// <summary>Gets a value indicating whether this entry represents a section (has children).</summary>
-    public bool IsSection => Children.Length > 0;
+    public bool IsSection => Children is { Length: > 0 };
 }

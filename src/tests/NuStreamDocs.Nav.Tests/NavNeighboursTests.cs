@@ -3,7 +3,9 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text;
+using CsCheck;
 using NuStreamDocs.Building;
 using NuStreamDocs.Plugins;
 
@@ -17,6 +19,48 @@ public class NavNeighboursTests
 
     /// <summary>The GuideDirectory fixture value.</summary>
     private const string GuideDirectory = "guide";
+
+    /// <summary>Discovered curated sections keep global neighbours across boundaries and section neighbours within them.</summary>
+    /// <param name="cancellationToken">Cancels the generated builds.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task GeneratedSectionBoundariesMatchTheRenderedActivePage(CancellationToken cancellationToken)
+    {
+        const int Samples = 24;
+        const int MaxLength = 16;
+        return Gen.Select(Gen.String[Gen.Char['a', 'z'], 1, MaxLength], Gen.Bool, Gen.Bool).SampleAsync(
+            async (name, breakBefore, pretty) =>
+            {
+                using var fixture = TempDocsTree.Create();
+                var first = $"one-{name}.md";
+                var current = $"two-{name}.md";
+                var last = $"three-{name}.md";
+                var left = NavEntryFactory.Leaf("One", first);
+                var middle = NavEntryFactory.Leaf("Two", current);
+                var right = NavEntryFactory.Leaf("Three", last);
+                var sectionOne = NavEntryFactory.Section("First", breakBefore ? [left] : [left, middle]);
+                var sectionTwo = NavEntryFactory.Section("Last", breakBefore ? [middle, right] : [right]);
+                foreach (var page in new[] { first, current, last })
+                {
+                    await File.WriteAllTextAsync(Path.Combine(fixture.Root, page), "# Title", cancellationToken);
+                }
+
+                var plugin = new NavPlugin(NavOptions.Default.WithCuratedEntries([sectionOne, sectionTwo]) with { UseDirectoryUrls = pretty });
+                await new DocBuilder().WithInput(fixture.Root).WithOutput(fixture.Output).UseDirectoryUrls(pretty).UsePlugin(plugin).BuildAsync(cancellationToken);
+                var global = plugin.GetNeighbours(current);
+                var section = plugin.GetSectionNeighbours(current);
+                ArrayBufferWriter<byte> markup = new();
+                plugin.PostRender(new(current, default, NavPlugin.NavMarker, markup));
+                var route = pretty ? $"/two-{name}/" : $"/two-{name}.html";
+                return global.PreviousPath.Value == first && global.NextPath.Value == last
+                    && (breakBefore ? section.PreviousPath.IsEmpty && section.NextPath.Value == last : section.PreviousPath.Value == first && section.NextPath.IsEmpty)
+                    && Encoding.UTF8.GetString(markup.WrittenSpan).Contains($"aria-current=\"page\" href=\"{route}\"", StringComparison.Ordinal);
+            },
+            seed: "0000007mYRGG",
+            iter: Samples,
+            threads: 1);
+    }
 
     /// <summary>Across two sibling sections, GetNeighbours crosses section boundaries.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
@@ -53,7 +97,8 @@ public class NavNeighboursTests
         NavPlugin plugin = new(NavOptions.Default with { Indexes = false });
         await new DocBuilder().WithInput(fixture.Root).WithOutput(fixture.Output).UsePlugin(plugin).BuildAsync();
 
-        var neighbours = plugin.GetSectionNeighbours("alpha/b.md");
+        INavNeighboursProvider provider = plugin;
+        var neighbours = provider.GetSectionNeighbours("alpha/b.md");
         await Assert.That(neighbours.PreviousPath).IsEqualTo("alpha/a.md");
         await Assert.That(neighbours.NextPath.IsEmpty).IsTrue();
     }

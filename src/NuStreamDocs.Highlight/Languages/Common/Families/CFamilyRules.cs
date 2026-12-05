@@ -237,7 +237,7 @@ internal static class CFamilyRules
         ByteKeywordSet keywords,
         SearchValues<byte>? firstBytes,
         TokenClass tokenClass) =>
-        new(slice => TokenMatchers.MatchKeyword(slice, keywords), tokenClass, LexerRule.NoStateChange) { FirstBytes = firstBytes ?? keywords.FirstByteSet, };
+        new(keywords.MatchKeyword, tokenClass, LexerRule.NoStateChange) { FirstBytes = firstBytes ?? keywords.FirstByteSet, };
 
     /// <summary>Identifier rule; uses the language-specific identifier-start / continue sets when supplied, else the ASCII-letter default.</summary>
     /// <param name="config">Configuration.</param>

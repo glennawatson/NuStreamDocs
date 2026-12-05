@@ -11,6 +11,8 @@
     <ProjectReference Include="..\..\NuStreamDocs.Icons.FontAwesome\NuStreamDocs.Icons.FontAwesome.csproj"/>
     <ProjectReference Include="..\..\NuStreamDocs.Icons.Material\NuStreamDocs.Icons.Material.csproj"/>
     <ProjectReference Include="..\..\NuStreamDocs.Search.Pagefind\NuStreamDocs.Search.Pagefind.csproj"/>
+    <ProjectReference Include="..\..\NuStreamDocs.Search.Lunr\NuStreamDocs.Search.Lunr.csproj"/>
+    <ProjectReference Include="..\..\NuStreamDocs.Search.Sqlite\NuStreamDocs.Search.Sqlite.csproj"/>
   </ItemGroup>
 
 </Project>

@@ -201,16 +201,14 @@ internal static class AnnotatedHighlightEmitter
                 return;
             }
 
-            var className = TokenClassNames.Css(cls);
-            if (className.IsEmpty)
+            var openingTag = TokenClassNames.OpeningTag(cls);
+            if (openingTag.IsEmpty)
             {
                 HtmlEscape.EscapeCode(segment, writer);
                 return;
             }
 
-            WriteRaw(writer, "<span class=\""u8);
-            WriteRaw(writer, className);
-            WriteRaw(writer, "\">"u8);
+            WriteRaw(writer, openingTag);
             HtmlEscape.EscapeCode(segment, writer);
             WriteRaw(writer, SpanClose);
         }

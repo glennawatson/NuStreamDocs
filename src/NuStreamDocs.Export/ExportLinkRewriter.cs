@@ -10,11 +10,11 @@ namespace NuStreamDocs.Export;
 /// <summary>Rewrites internal cross-page <c>href="..."</c> links inside exported chapters to in-document <c>#nd-page-...</c> anchors.</summary>
 internal static class ExportLinkRewriter
 {
-    /// <summary>Length of <c>.md</c> and <c>../</c> prefixes.</summary>
-    private const int ThreeCharSegmentLength = 3;
+    /// <summary>Length of the Markdown source extension.</summary>
+    private const int MarkdownExtensionLength = 3;
 
-    /// <summary>Length of <c>./</c> prefix.</summary>
-    private const int DotSlashLength = 2;
+    /// <summary>Largest chapter route resolved on the stack.</summary>
+    private const int StackRouteLength = 256;
 
     /// <summary>Length of <c>/index.html</c> suffix.</summary>
     private const int SlashIndexHtmlLength = 11;
@@ -25,20 +25,20 @@ internal static class ExportLinkRewriter
     /// <summary>Builds a lookup dictionary mapping normalized served paths to their <c>nd-page-...</c> section anchor IDs.</summary>
     /// <param name="entries">Sorted export chapters.</param>
     /// <returns>Lookup map from normalized path string to section ID bytes.</returns>
-    internal static Dictionary<string, byte[]> BuildRouteLookup(ReadOnlySpan<ExportPageEntry> entries)
+    internal static ExportRouteLookup BuildRouteLookup(ReadOnlySpan<ExportPageEntry> entries)
     {
-        Dictionary<string, byte[]> map = [with(StringComparer.OrdinalIgnoreCase)];
+        ExportRouteLookup map = new();
         for (var i = 0; i < entries.Length; i++)
         {
             var entry = entries[i];
-            var served = NormalizeHrefKey(Encoding.UTF8.GetString(entry.ServedUrl));
-            map[served] = entry.SectionId;
+            var served = Encoding.UTF8.GetString(entry.ServedUrl);
+            map.Add(NormalizeHrefKey(served), entry.SectionId);
 
             var stem = entry.SortKey.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
-                ? entry.SortKey[..^ThreeCharSegmentLength]
+                ? entry.SortKey[..^MarkdownExtensionLength]
                 : entry.SortKey;
-            map[NormalizeHrefKey($"{stem}.html")] = entry.SectionId;
-            map[NormalizeHrefKey(stem)] = entry.SectionId;
+            map.Add(NormalizeHrefKey($"{stem}.html"), entry.SectionId);
+            map.Add(NormalizeHrefKey(stem), entry.SectionId);
         }
 
         return map;
@@ -48,11 +48,17 @@ internal static class ExportLinkRewriter
     /// <param name="bodyHtml">Chapter HTML bytes.</param>
     /// <param name="routeLookup">Normalized route-to-anchor lookup.</param>
     /// <param name="output">Destination buffer.</param>
+    /// <param name="chapter">Original source path and served URL of the page containing these links.</param>
     internal static void RewriteLinks(
         ReadOnlySpan<byte> bodyHtml,
-        Dictionary<string, byte[]> routeLookup,
-        IBufferWriter<byte> output)
+        ExportRouteLookup routeLookup,
+        IBufferWriter<byte> output,
+        in ExportPageEntry chapter = default)
     {
+        var chapterUrl = chapter.ServedUrl.AsSpan();
+        var chapterDirectory = chapterUrl[..(chapterUrl.LastIndexOf((byte)'/') + 1)];
+        var sourcePath = chapter.SortKey.AsSpan();
+        var sourceDirectory = sourcePath[..(sourcePath.LastIndexOf('/') + 1)];
         var cursor = 0;
         while (cursor < bodyHtml.Length)
         {
@@ -74,7 +80,7 @@ internal static class ExportLinkRewriter
             }
 
             var hrefVal = bodyHtml.Slice(valStart, quoteRel);
-            if (TryResolveSectionAnchor(hrefVal, routeLookup, out var anchorBytes))
+            if (TryResolveSectionAnchor(hrefVal, chapterDirectory, sourceDirectory, routeLookup, out var anchorBytes))
             {
                 output.Write("#"u8);
                 output.Write(anchorBytes);
@@ -92,42 +98,36 @@ internal static class ExportLinkRewriter
     /// <summary>Normalizes a relative or root-relative URL path for dictionary lookup.</summary>
     /// <param name="raw">Raw URL path without fragment.</param>
     /// <returns>Trimmed path key (<c>index</c> for root).</returns>
-    internal static string NormalizeHrefKey(string raw)
+    private static ReadOnlySpan<char> NormalizeHrefKey(ReadOnlySpan<char> raw)
     {
-        var trimmed = raw.Trim();
-        while (trimmed.StartsWith("../", StringComparison.Ordinal))
-        {
-            trimmed = trimmed[ThreeCharSegmentLength..];
-        }
-
-        if (trimmed.StartsWith("./", StringComparison.Ordinal))
-        {
-            trimmed = trimmed[DotSlashLength..];
-        }
-
-        trimmed = trimmed.Trim('/');
+        var trimmed = raw.Trim().Trim('/');
         if (trimmed.EndsWith("/index.html", StringComparison.OrdinalIgnoreCase))
         {
             trimmed = trimmed[..^SlashIndexHtmlLength];
         }
-        else if (string.Equals(trimmed, "index.html", StringComparison.OrdinalIgnoreCase))
+        else if (trimmed.Equals("index.html", StringComparison.OrdinalIgnoreCase) || trimmed.SequenceEqual("."))
         {
-            trimmed = string.Empty;
+            return "index";
         }
 
-        return string.IsNullOrEmpty(trimmed) ? "index" : trimmed;
+        return trimmed.IsEmpty ? "index" : trimmed;
     }
 
     /// <summary>Attempts to resolve an internal <paramref name="href"/> to a chapter anchor.</summary>
     /// <param name="href">Raw <c>href</c> attribute value.</param>
+    /// <param name="chapterDirectory">Site-relative directory of the served chapter.</param>
+    /// <param name="sourceDirectory">Site-relative directory of its Markdown source.</param>
     /// <param name="routeLookup">Route lookup map.</param>
     /// <param name="sectionId">Resolved anchor ID bytes.</param>
     /// <returns><c>true</c> when rewritten.</returns>
     private static bool TryResolveSectionAnchor(
         ReadOnlySpan<byte> href,
-        Dictionary<string, byte[]> routeLookup,
+        ReadOnlySpan<byte> chapterDirectory,
+        ReadOnlySpan<char> sourceDirectory,
+        ExportRouteLookup routeLookup,
         out byte[] sectionId)
     {
+        href = href[Ascii.Trim(href)];
         if (href.IsEmpty || href[0] == (byte)'#' || href.IndexOf((byte)':') >= 0 || href.StartsWith("//"u8))
         {
             sectionId = [];
@@ -136,7 +136,77 @@ internal static class ExportLinkRewriter
 
         var hashIdx = href.IndexOf((byte)'#');
         var pathPart = hashIdx < 0 ? href : href[..hashIdx];
-        var key = NormalizeHrefKey(Encoding.UTF8.GetString(pathPart));
-        return routeLookup.TryGetValue(key, out sectionId!);
+        if (pathPart[0] == (byte)'/')
+        {
+            chapterDirectory = default;
+            sourceDirectory = default;
+        }
+
+        // Without the Markdown link plugin, the URL still refers to the source file rather than its served location.
+        return pathPart.Length >= MarkdownExtensionLength && Ascii.EqualsIgnoreCase(pathPart[^MarkdownExtensionLength..], ".md"u8)
+            ? ResolvePath(default, sourceDirectory.Trim('/'), pathPart[..^MarkdownExtensionLength], routeLookup, out sectionId)
+            : ResolvePath(chapterDirectory, default, pathPart, routeLookup, out sectionId);
+    }
+
+    /// <summary>Looks up a URL path relative to its source or served directory.</summary>
+    /// <param name="urlBase">UTF-8 served directory for rendered links.</param>
+    /// <param name="sourceBase">Source directory for unconverted Markdown links.</param>
+    /// <param name="path">Link path.</param>
+    /// <param name="routeLookup">Chapter routes.</param>
+    /// <param name="sectionId">Resolved chapter anchor.</param>
+    /// <returns>Whether the resolved path identifies one chapter.</returns>
+    private static bool ResolvePath(
+        ReadOnlySpan<byte> urlBase,
+        ReadOnlySpan<char> sourceBase,
+        ReadOnlySpan<byte> path,
+        ExportRouteLookup routeLookup,
+        out byte[] sectionId)
+    {
+        var capacity = checked(urlBase.Length + sourceBase.Length + path.Length + 1);
+        char[]? rented = null;
+        Span<char> buffer = capacity <= StackRouteLength ? stackalloc char[capacity] : (rented = ArrayPool<char>.Shared.Rent(capacity));
+        try
+        {
+            sourceBase.CopyTo(buffer);
+            var written = AppendSegments(urlBase, buffer, sourceBase.Length);
+            written = AppendSegments(path, buffer, written);
+            return routeLookup.TryGetValue(NormalizeHrefKey(buffer[..written]), out sectionId);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<char>.Shared.Return(rented);
+            }
+        }
+    }
+
+    /// <summary>Applies slash-separated URL segments to a site-relative path without escaping the site root.</summary>
+    /// <param name="source">URL bytes.</param>
+    /// <param name="route">Normalized path buffer.</param>
+    /// <param name="written">Number of characters in the path prefix.</param>
+    /// <returns>New path length in characters.</returns>
+    private static int AppendSegments(ReadOnlySpan<byte> source, Span<char> route, int written)
+    {
+        foreach (var range in source.Split((byte)'/'))
+        {
+            var segment = source[range];
+            if (segment.SequenceEqual(".."u8))
+            {
+                written = Math.Max(0, route[..written].LastIndexOf('/'));
+            }
+            else if (!segment.IsEmpty && !segment.SequenceEqual("."u8))
+            {
+                if (written != 0)
+                {
+                    route[written] = '/';
+                    written++;
+                }
+
+                written += Encoding.UTF8.GetChars(segment, route[written..]);
+            }
+        }
+
+        return written;
     }
 }

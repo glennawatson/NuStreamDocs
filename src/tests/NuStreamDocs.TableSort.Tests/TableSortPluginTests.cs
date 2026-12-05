@@ -210,7 +210,8 @@ public class TableSortPluginTests
     {
         ArrayBufferWriter<byte> output = new(InitialOutputCapacity);
         PagePostRenderContext context = new("p.md", default, html, output);
-        plugin.PostRender(in context);
+        IPagePostRenderPlugin postRender = plugin;
+        postRender.PostRender(in context);
         return [.. output.WrittenSpan];
     }
 }

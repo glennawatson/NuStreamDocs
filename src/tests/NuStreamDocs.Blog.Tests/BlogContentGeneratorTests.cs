@@ -4,6 +4,7 @@
 
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using CsCheck;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Blog.Common;
@@ -20,6 +21,50 @@ public class BlogContentGeneratorTests
 
     /// <summary>Filename of the generated index.</summary>
     private const string IndexFileName = "index.md";
+
+    /// <summary>Cancelled generation returns a cancelled operation without replacing existing section or sink entries.</summary>
+    /// <param name="cancellationToken">Cancels the containing test.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task GeneratedCancelledSectionsLeaveTheSinkIntact(CancellationToken cancellationToken)
+    {
+        const int Samples = 30;
+        const int MaximumSections = 12;
+        await Gen.Int[1, MaximumSections].SampleAsync(
+            async count =>
+            {
+                using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                await stop.CancelAsync();
+                SyntheticPageSink sink = new();
+                var sections = new SyntheticNavEntry[count];
+                for (var i = 0; i < count; i++)
+                {
+                    var path = $"section-{i}.md";
+                    sink.Add(path, []);
+                    sections[i] = new(path, null, i, false);
+                }
+
+                var options = Options("docs", PostsDirectory, IndexFileName);
+                var pending = BlogContentGenerator.GenerateWithSectionEntriesAsync(NullLogger.Instance, options, sink, sections, stop.Token);
+                var error = await Assert.That(async () => { _ = await pending; }).Throws<OperationCanceledException>();
+                await Assert.That(error!.CancellationToken).IsEqualTo(stop.Token);
+                var original = sink.Snapshot();
+                await Assert.That(original.Length).IsEqualTo(count);
+                HashSet<string> paths = [with(StringComparer.Ordinal)];
+                foreach (var page in original)
+                {
+                    _ = paths.Add(page.RelativePath.Value);
+                }
+
+                for (var i = 0; i < sections.Length; i++)
+                {
+                    await Assert.That(sections[i].RelativePath.Value).IsEqualTo($"section-{i}.md");
+                    await Assert.That(paths.Contains(sections[i].RelativePath.Value)).IsTrue();
+                }
+            },
+            iter: Samples,
+            threads: 1);
+    }
 
     /// <summary>Root indexes link to posts and a change in logging level can stop per-post logging.</summary>
     /// <param name="absoluteIndex">Whether the index path includes its directory.</param>

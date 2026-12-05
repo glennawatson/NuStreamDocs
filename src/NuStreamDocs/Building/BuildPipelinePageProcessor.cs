@@ -22,6 +22,9 @@ internal static class BuildPipelinePageProcessor
     /// <summary>Initial-capacity multiplier for preprocessor scratch buffers — pages typically grow only modestly through rewrites.</summary>
     private const int PreprocessorScratchMultiplier = 2;
 
+    /// <summary>Initial read capacity when the cached output does not report its length.</summary>
+    private const int StreamingCachedHtmlCapacity = 512;
+
     /// <summary>
     /// Renders one page or short-circuits via the manifest. When the build needs cross-page
     /// resolution, transfers the rendered rental to the buffered queue instead of writing
@@ -29,14 +32,15 @@ internal static class BuildPipelinePageProcessor
     /// </summary>
     /// <param name="item">Page work item.</param>
     /// <param name="outputRoot">Absolute output root.</param>
-    /// <param name="useDirectoryUrls">Selects the output-path shape (flat vs <c>foo/index.html</c>).</param>
+    /// <param name="outputPath">Destination reserved during discovery.</param>
     /// <param name="dispatch">Bundle of per-page shared state (phases, previous manifest, timing, buffered queue).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The fresh manifest entry, a flag indicating cache hit, and a flag indicating whether the rental was transferred to the buffered queue.</returns>
+    /// <returns>The manifest entry, whether the cache hit, and whether the rental was transferred. Await this value once.</returns>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     internal static async ValueTask<(ManifestEntry Entry, bool CacheHit, bool DidBuffer)> ProcessOnePageAsync(
         PageWorkItem item,
         DirectoryPath outputRoot,
-        bool useDirectoryUrls,
+        FilePath outputPath,
         PerPageDispatch dispatch,
         CancellationToken cancellationToken)
     {
@@ -50,7 +54,7 @@ internal static class BuildPipelinePageProcessor
                 item,
                 memorySource.AsMemory(),
                 outputRoot,
-                useDirectoryUrls,
+                outputPath,
                 dispatch,
                 cancellationToken).ConfigureAwait(false);
         }
@@ -74,7 +78,7 @@ internal static class BuildPipelinePageProcessor
                 item,
                 source[..read],
                 outputRoot,
-                useDirectoryUrls,
+                outputPath,
                 dispatch,
                 cancellationToken).ConfigureAwait(false);
         }
@@ -205,8 +209,8 @@ internal static class BuildPipelinePageProcessor
     /// <param name="shell">Build roots, options, and diagnostics.</param>
     /// <param name="syntheticPages">Sink populated during the discover phase.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Combined async stream of work items.</returns>
-    internal static async IAsyncEnumerable<PageWorkItem> EnumerateDiskAndSyntheticAsync(
+    /// <returns>Accepted work items paired with their reserved output paths.</returns>
+    internal static async IAsyncEnumerable<(PageWorkItem Item, FilePath OutputPath)> EnumerateDiskAndSyntheticAsync(
         BuildPhaseShell shell,
         SyntheticPageSink syntheticPages,
         [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -216,9 +220,9 @@ internal static class BuildPipelinePageProcessor
         {
             var flags = FrontmatterFlagReader.ReadFlags(page.MarkdownBytes);
             var item = new PageWorkItem(default, page.RelativePath.Replace('\\', '/'), flags) { InMemorySource = page.MarkdownBytes };
-            if (pages.TryRegister(item, shell))
+            if (pages.TryRegister(item, shell, out var outputPath, syntheticPages.GetExplicitOutput(page)))
             {
-                yield return item;
+                yield return (item, outputPath);
             }
         }
 
@@ -226,9 +230,9 @@ internal static class BuildPipelinePageProcessor
         await foreach (var item in PageDiscovery.EnumerateAsync(shell.InputRoot.Value, filter, cancellationToken).WithCancellation(cancellationToken)
                            .ConfigureAwait(false))
         {
-            if (pages.TryRegister(item, shell))
+            if (pages.TryRegister(item, shell, out var outputPath))
             {
-                yield return item;
+                yield return (item, outputPath);
             }
         }
     }
@@ -295,17 +299,104 @@ internal static class BuildPipelinePageProcessor
         return front;
     }
 
+    /// <summary>Gets the length of cached HTML without opening a stream.</summary>
+    /// <param name="handle">Open cached output.</param>
+    /// <returns>Number of bytes reported by the file, or minus one if it does not support seeking.</returns>
+    internal static int CachedHtmlLength(SafeFileHandle handle)
+    {
+        try
+        {
+            return CheckedCachedHtmlLength(RandomAccess.GetLength(handle));
+        }
+        catch (NotSupportedException)
+        {
+            return -1;
+        }
+    }
+
+    /// <summary>Checks that the saved output fits in a single span.</summary>
+    /// <param name="length">Reported file length.</param>
+    /// <returns>The length as the size of a span.</returns>
+    /// <exception cref="IOException">The HTML is too large to read into one span.</exception>
+    internal static int CheckedCachedHtmlLength(long length)
+    {
+        if (length > Array.MaxLength)
+        {
+            throw new IOException("The cached HTML is too large to scan.");
+        }
+
+        return (int)length;
+    }
+
+    /// <summary>Fills the unread part of a buffer sized to the cached length.</summary>
+    /// <param name="handle">Open cached output.</param>
+    /// <param name="destination">Buffer sized to the reported length.</param>
+    /// <param name="bytesRead">Length of the first read.</param>
+    /// <param name="cancellationToken">Cancellation for remaining reads.</param>
+    /// <returns>A task that completes when the buffer is full.</returns>
+    internal static ValueTask<int> CompleteCachedHtmlReadAsync(
+        SafeFileHandle handle,
+        Memory<byte> destination,
+        int bytesRead,
+        CancellationToken cancellationToken) =>
+        bytesRead == destination.Length
+            ? new(bytesRead)
+            : ReadSourceTailAsync(handle, destination, bytesRead, cancellationToken, requireFullBuffer: true);
+
+    /// <summary>Reads a cached output with no reported length until it ends.</summary>
+    /// <param name="handle">Open cached output.</param>
+    /// <param name="destination">Writer borrowed by the caller.</param>
+    /// <param name="canSeek">Whether the file supports offset reads.</param>
+    /// <param name="cancellationToken">Cancellation for reads.</param>
+    /// <returns>A task that completes when the stream ends.</returns>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    internal static async ValueTask ReadCachedHtmlToEndAsync(
+        SafeFileHandle handle,
+        ArrayBufferWriter<byte> destination,
+        bool canSeek,
+        CancellationToken cancellationToken)
+    {
+        // A zero-length, seekable file can still contain bytes. Use a stream only when offset reads are unsupported.
+        FileStream? stream = canSeek ? null : new(handle, FileAccess.Read, bufferSize: 1, isAsync: handle.IsAsync);
+        try
+        {
+            while (true)
+            {
+                var buffer = destination.GetMemory(1);
+                var read = stream is null
+                    ? await RandomAccess.ReadAsync(handle, buffer, destination.WrittenCount, cancellationToken).ConfigureAwait(false)
+                    : await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+                if (read is 0)
+                {
+                    return;
+                }
+
+                destination.Advance(read);
+            }
+        }
+        finally
+        {
+            if (stream is not null)
+            {
+                await stream.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
     /// <summary>Continues a partial page read until the destination is full or the file ends.</summary>
     /// <param name="handle">Open source file.</param>
     /// <param name="destination">Buffer receiving the page bytes.</param>
     /// <param name="bytesRead">Length already read into the start of the buffer.</param>
     /// <param name="cancellationToken">Cancellation for remaining reads.</param>
+    /// <param name="requireFullBuffer">Whether an early end is an error.</param>
     /// <returns>Total bytes present, which can be less than the length reported before the read.</returns>
+    /// <exception cref="EndOfStreamException">The file ended before filling a buffer that requires a full read.</exception>
     private static async ValueTask<int> ReadSourceTailAsync(
         SafeFileHandle handle,
         Memory<byte> destination,
         int bytesRead,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool requireFullBuffer = false)
     {
         while (bytesRead < destination.Length)
         {
@@ -313,6 +404,11 @@ internal static class BuildPipelinePageProcessor
                 .ConfigureAwait(false);
             if (read is 0)
             {
+                if (requireFullBuffer)
+                {
+                    throw new EndOfStreamException("The cached HTML was truncated.");
+                }
+
                 break;
             }
 
@@ -340,32 +436,32 @@ internal static class BuildPipelinePageProcessor
     /// <param name="item">Page work item.</param>
     /// <param name="raw">UTF-8 source bytes (BOM still present; stripped below).</param>
     /// <param name="outputRoot">Absolute output root.</param>
-    /// <param name="useDirectoryUrls">Selects the output-path shape (flat vs <c>foo/index.html</c>).</param>
+    /// <param name="outputPath">Destination reserved during discovery.</param>
     /// <param name="dispatch">Bundle of per-page shared state.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The fresh manifest entry, a flag indicating cache hit, and a flag indicating whether the rental was transferred to the buffered queue.</returns>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private static async ValueTask<(ManifestEntry Entry, bool CacheHit, bool DidBuffer)> ProcessSourceAsync(
         PageWorkItem item,
         ReadOnlyMemory<byte> raw,
         DirectoryPath outputRoot,
-        bool useDirectoryUrls,
+        FilePath outputPath,
         PerPageDispatch dispatch,
         CancellationToken cancellationToken)
     {
-        var contentDigest = ContentHasher.Hash(raw.Span);
+        Span<byte> computedDigest = stackalloc byte[ContentHasher.DigestSize];
+        ContentHasher.Hash(raw.Span, computedDigest);
         var source = raw[Utf8Bom.LengthOf(raw.Span)..];
-        var outputPath = OutputPathFor(outputRoot, item.RelativePath, useDirectoryUrls);
         var phases = dispatch.Phases;
-        var pluginTiming = dispatch.PluginTiming;
-
         if (dispatch.Previous.TryGet(item.RelativePath, out var stale)
-            && CryptographicOperations.FixedTimeEquals(stale.ContentHash, contentDigest)
+            && CryptographicOperations.FixedTimeEquals(stale.ContentHash, computedDigest)
             && File.Exists(outputPath))
         {
             await ScanCachedPageAsync(item.RelativePath, outputPath, source, dispatch, cancellationToken).ConfigureAwait(false);
             return (stale, true, false);
         }
 
+        var contentDigest = computedDigest.ToArray();
         var rental = PageBuilderPool.Rent(source.Length * PreprocessorScratchMultiplier);
         PageBuilderRental firstPreRenderScratch = default;
         PageBuilderRental secondPreRenderScratch = default;
@@ -373,7 +469,7 @@ internal static class BuildPipelinePageProcessor
         PageBuilderRental? owned = rental;
         try
         {
-            var processedSource = ApplyPreRenders(source, phases.PreRenders, out firstPreRenderScratch, out secondPreRenderScratch, item.RelativePath, pluginTiming);
+            var processedSource = ApplyPreRenders(source, phases.PreRenders, out firstPreRenderScratch, out secondPreRenderScratch, item.RelativePath, dispatch.PluginTiming);
             MarkdownRenderer.Render(processedSource.Span, rental.Writer);
 
             var finalRental = ApplyPostRenders(
@@ -383,16 +479,13 @@ internal static class BuildPipelinePageProcessor
                 phases.PostRenders,
                 [],
                 item.RelativePath,
-                pluginTiming);
+                dispatch.PluginTiming);
             owned = finalRental;
 
-            FireScans(phases.Scans, item.RelativePath, source.Span, finalRental.Writer.WrittenSpan, pluginTiming);
+            FireScans(phases.Scans, item.RelativePath, source.Span, finalRental.Writer.WrittenSpan, dispatch.PluginTiming);
 
-            var pageNeedsBarrier = phases.NeedsCrossPageBarrier
-                                   && PageHasCrossPageMarker(
-                                       finalRental.Writer.WrittenSpan,
-                                       dispatch.CrossPageMarkerNeedles);
-            if (pageNeedsBarrier)
+            if (phases.NeedsCrossPageBarrier
+                && PageHasCrossPageMarker(finalRental.Writer.WrittenSpan, dispatch.CrossPageMarkerNeedles))
             {
                 // Transfer rental ownership to the buffered queue. The drain phase
                 // disposes the rental after PostResolve + Write.
@@ -422,6 +515,7 @@ internal static class BuildPipelinePageProcessor
     /// <param name="dispatch">Registered phases and timing state.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A task that completes after scanning.</returns>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private static async ValueTask ScanCachedPageAsync(
         FilePath relativePath,
         FilePath outputPath,
@@ -434,8 +528,43 @@ internal static class BuildPipelinePageProcessor
             return;
         }
 
-        var cachedHtml = await File.ReadAllBytesAsync(outputPath, cancellationToken).ConfigureAwait(false);
-        FireScans(dispatch.Phases.Scans, relativePath, source.Span, cachedHtml, dispatch.PluginTiming);
+        cancellationToken.ThrowIfCancellationRequested();
+        byte[]? rental = null;
+        PageBuilderRental streaming = default;
+        try
+        {
+            ReadOnlyMemory<byte> cachedHtml;
+            using (var handle = File.OpenHandle(outputPath, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.Asynchronous))
+            {
+                var length = CachedHtmlLength(handle);
+                if (length > 0)
+                {
+                    rental = ArrayPool<byte>.Shared.Rent(length);
+                    var destination = rental.AsMemory(0, length);
+                    var bytesRead = await RandomAccess.ReadAsync(handle, destination, 0, cancellationToken).ConfigureAwait(false);
+                    _ = await CompleteCachedHtmlReadAsync(handle, destination, bytesRead, cancellationToken).ConfigureAwait(false);
+                    cachedHtml = destination;
+                }
+                else
+                {
+                    streaming = PageBuilderPool.Rent(StreamingCachedHtmlCapacity);
+                    var writer = streaming.Writer;
+                    await ReadCachedHtmlToEndAsync(handle, writer, length is 0, cancellationToken).ConfigureAwait(false);
+                    cachedHtml = writer.WrittenMemory;
+                }
+            }
+
+            // Scan plugins can open the saved output themselves. Close the read handle before invoking them.
+            FireScans(dispatch.Phases.Scans, relativePath, source.Span, cachedHtml.Span, dispatch.PluginTiming);
+        }
+        finally
+        {
+            streaming.Dispose();
+            if (rental is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rental);
+            }
+        }
     }
 
     /// <summary>Threads <paramref name="source"/> through every <see cref="IPagePreRenderPlugin"/> sorted by priority.</summary>
@@ -462,10 +591,8 @@ internal static class BuildPipelinePageProcessor
         secondScratch = default;
         var current = source;
         PageBuilderRental? front = null;
-        if (LinkReferenceRewriter.MayContainReferences(current.Span))
+        if (LinkReferenceRewriter.TryRewriteToRental(current.Span, ref firstScratch))
         {
-            firstScratch = PageBuilderPool.Rent(source.Length);
-            LinkReferenceRewriter.Rewrite(current.Span, firstScratch.Writer);
             current = firstScratch.Writer.WrittenMemory;
             front = firstScratch;
         }

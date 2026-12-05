@@ -65,6 +65,28 @@ public class HeadingIdScannerTests
         await Assert.That(registry.Count).IsEqualTo(0);
     }
 
+    /// <summary>Only real heading and anchor elements publish targets, regardless of tag-name case.</summary>
+    /// <returns>The registration assertions.</returns>
+    [Test]
+    public async Task RegistersRealElementsButNotExamplesInsideMarkup()
+    {
+        const int ExpectedTargets = 2;
+        var registry = new AutorefsRegistry();
+        var html = """
+            <!-- <h2 id=comment> -->
+            <p title="<a id=attribute>"></p>
+            <script>const demo = "<a id=script>";</script>
+            <textarea><h1 id=textarea></textarea>
+            <A id=real-anchor></A><H3 id=real-heading>Heading</H3>
+            """u8;
+
+        HeadingIdScanner.ScanAndRegister(html, [.. PageUrl], registry);
+
+        await Assert.That(registry.Count).IsEqualTo(ExpectedTargets);
+        await Assert.That(registry.TryResolve("real-anchor"u8, out _)).IsTrue();
+        await Assert.That(registry.TryResolve("real-heading"u8, out _)).IsTrue();
+    }
+
     /// <summary>Tag-name lookalikes and trailing truncated tags cannot register bogus IDs.</summary>
     /// <param name="trailer">HTML after the valid anchor.</param>
     /// <returns>Async test.</returns>
@@ -103,4 +125,16 @@ public class HeadingIdScannerTests
     [Test]
     public async Task EmptyPageUrl_IsRejected() =>
         await Assert.That(static () => HeadingIdScanner.ScanAndRegister("<h1 id=\"first\">"u8, [], new())).Throws<ArgumentException>();
+
+    /// <summary>Anchor tags without usable IDs do not publish a target when the page must be read in full.</summary>
+    /// <returns>The registration assertions.</returns>
+    [Test]
+    public async Task IgnoresBareAndSelfClosingAnchorsBesideARealTarget()
+    {
+        var registry = new AutorefsRegistry();
+        var html = "<!-- authored markup --><a></a><A/><a id=''></a><abbr id=other></abbr><h2 id=real>word</h2>"u8;
+        HeadingIdScanner.ScanAndRegister(html, [.. PageUrl], registry);
+        await Assert.That(registry.Count).IsEqualTo(1);
+        await Assert.That(registry.TryResolve("real"u8, out _)).IsTrue();
+    }
 }

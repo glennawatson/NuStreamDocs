@@ -8,7 +8,6 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using BenchmarkDotNet.Attributes;
-using BenchmarkDotNet.Diagnosers;
 
 namespace NuStreamDocs.Benchmarks;
 
@@ -20,7 +19,7 @@ namespace NuStreamDocs.Benchmarks;
 /// </remarks>
 [DebuggerDisplay("MarkdownBlockAndInlineBenchmarks: writer={_writer}")]
 [ShortRunJob]
-[EventPipeProfiler(EventPipeProfile.GcVerbose)]
+[MemoryDiagnoser]
 public class MarkdownBlockAndInlineBenchmarks
 {
     /// <summary>Approximate size of each realistic document, in bytes.</summary>

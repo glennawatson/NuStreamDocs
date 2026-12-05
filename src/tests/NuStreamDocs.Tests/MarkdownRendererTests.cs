@@ -3,7 +3,9 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text;
+using CsCheck;
 
 namespace NuStreamDocs.Tests;
 
@@ -212,5 +214,130 @@ public class MarkdownRendererTests
         var html = Encoding.UTF8.GetString(writer.WrittenSpan);
         await Assert.That(html).Contains("href=\"/home\"");
         await Assert.That(html).Contains(">home</a>");
+    }
+
+    /// <summary>Renders both line endings and preserves all headings on either side of the stack buffer limit.</summary>
+    [Test]
+    public void GeneratedHeadingDocumentsMatchTheirModel()
+    {
+        const int MaximumLines = 500;
+        const int Samples = 80;
+        Gen.Select(Gen.Int[0, MaximumLines], Gen.Bool).Sample(
+            static (count, useCrlf) =>
+            {
+                var (source, expected) = CreateHeadings(count, useCrlf);
+                ArrayBufferWriter<byte> writer = new();
+                MarkdownRenderer.Render(source, writer);
+                return writer.WrittenSpan.SequenceEqual(expected);
+            },
+            seed: "0000007mYRGG",
+            iter: Samples,
+            threads: 1);
+    }
+
+    /// <summary>Renders after growing the cached buffer and after a document too large to cache.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task Render_ChangesInDocumentSize_PreserveOutput()
+    {
+        int[] sizes = [256, 257, 512, 4097, 257];
+        ArrayBufferWriter<byte> writer = new();
+        MarkdownRenderer.ClearBlockBuffer();
+        var matched = true;
+        foreach (var size in sizes)
+        {
+            writer.ResetWrittenCount();
+            var (source, expected) = CreateHeadings(size, useCrlf: true);
+            MarkdownRenderer.Render(source, writer);
+            matched &= writer.WrittenSpan.SequenceEqual(expected);
+        }
+
+        await Assert.That(matched).IsTrue();
+    }
+
+    /// <summary>A writer that renders another document does not replace the active block descriptors.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task Render_ReentrantWriter_PreservesBothDocuments()
+    {
+        const int OuterCount = 330;
+        const int InnerCount = 280;
+        var (outerSource, outerExpected) = CreateHeadings(OuterCount, useCrlf: true);
+        var (innerSource, innerExpected) = CreateHeadings(InnerCount, useCrlf: false);
+        ArrayBufferWriter<byte> outer = new();
+        ArrayBufferWriter<byte> inner = new();
+        MarkdownRenderer.Render(outerSource, outer);
+        outer.ResetWrittenCount();
+
+        MarkdownRenderer.Render(outerSource, new ReentrantWriter(outer, () => MarkdownRenderer.Render(innerSource, inner)));
+
+        await Assert.That(outer.WrittenSpan.SequenceEqual(outerExpected)).IsTrue();
+        await Assert.That(inner.WrittenSpan.SequenceEqual(innerExpected)).IsTrue();
+    }
+
+    /// <summary>Builds a heading sequence and the corresponding HTML without running the renderer.</summary>
+    /// <param name="count">Number of headings.</param>
+    /// <param name="useCrlf">Whether to separate headings with CRLF.</param>
+    /// <returns>Markdown and expected HTML bytes.</returns>
+    private static (byte[] Source, byte[] Expected) CreateHeadings(int count, bool useCrlf)
+    {
+        var newline = useCrlf ? "\r\n" : "\n";
+        var source = new StringBuilder();
+        var expected = new StringBuilder();
+        for (var i = 0; i < count; i++)
+        {
+            if (i != 0)
+            {
+                _ = source.Append(newline);
+            }
+
+            if ((i & 1) == 0)
+            {
+                _ = source.Append("# Café");
+                _ = expected.Append("<h1>Café</h1>\n");
+            }
+            else
+            {
+                _ = source.Append("## A & B");
+                _ = expected.Append("<h2>A &amp; B</h2>\n");
+            }
+        }
+
+        return (Encoding.UTF8.GetBytes(source.ToString()), Encoding.UTF8.GetBytes(expected.ToString()));
+    }
+
+    /// <summary>Renders an inner page on the first request for outer destination space.</summary>
+    /// <param name="writer">Output for the outer page.</param>
+    /// <param name="renderInner">Callback that renders the inner page.</param>
+    private sealed class ReentrantWriter(ArrayBufferWriter<byte> writer, Action renderInner) : IBufferWriter<byte>
+    {
+        /// <summary>Pending inner render.</summary>
+        private Action? _renderInner = renderInner;
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Advance(int count) => writer.Advance(count);
+
+        /// <inheritdoc/>
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            RenderInnerOnce();
+            return writer.GetMemory(sizeHint);
+        }
+
+        /// <inheritdoc/>
+        public Span<byte> GetSpan(int sizeHint = 0)
+        {
+            RenderInnerOnce();
+            return writer.GetSpan(sizeHint);
+        }
+
+        /// <summary>Runs the pending inner render if it has not run yet.</summary>
+        private void RenderInnerOnce()
+        {
+            var render = _renderInner;
+            _renderInner = null;
+            render?.Invoke();
+        }
     }
 }

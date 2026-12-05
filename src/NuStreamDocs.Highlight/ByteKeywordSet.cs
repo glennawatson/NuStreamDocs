@@ -17,6 +17,12 @@ namespace NuStreamDocs.Highlight;
 [System.Diagnostics.DebuggerDisplay("ByteKeywordSet: {FirstByteSet}")]
 public sealed class ByteKeywordSet
 {
+    /// <summary>Maximum number of length counters kept on the stack (512 bytes).</summary>
+    private const int StackLengthSlots = 128;
+
+    /// <summary>Number of possible leading byte values.</summary>
+    private const int ByteValueCount = 256;
+
     /// <summary>Empty bucket used as a sentinel for unused length slots.</summary>
     private static readonly byte[][] EmptyBucket = [];
 
@@ -57,7 +63,7 @@ public sealed class ByteKeywordSet
     /// <returns>Built set.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ByteKeywordSet CreateFromSpaceSeparated(ReadOnlySpan<byte> spaceSeparated) =>
-        Build(SplitSpaceSeparated(spaceSeparated), false);
+        BuildFromChunks(false, spaceSeparated);
 
     /// <summary>Builds a case-sensitive set from two space-delimited UTF-8 chunks (the second is appended after a synthetic separator).</summary>
     /// <param name="spaceSeparatedFirst">First chunk of whitespace-delimited UTF-8 keyword bytes.</param>
@@ -67,7 +73,7 @@ public sealed class ByteKeywordSet
     public static ByteKeywordSet CreateFromSpaceSeparated(
         ReadOnlySpan<byte> spaceSeparatedFirst,
         ReadOnlySpan<byte> spaceSeparatedSecond) =>
-        Build(SplitTwoChunks(spaceSeparatedFirst, spaceSeparatedSecond), false);
+        BuildFromChunks(false, spaceSeparatedFirst, spaceSeparatedSecond);
 
     /// <summary>Builds a case-sensitive set from three space-delimited UTF-8 chunks (each is appended after a synthetic separator).</summary>
     /// <param name="spaceSeparatedFirst">First chunk.</param>
@@ -79,7 +85,7 @@ public sealed class ByteKeywordSet
         ReadOnlySpan<byte> spaceSeparatedFirst,
         ReadOnlySpan<byte> spaceSeparatedSecond,
         ReadOnlySpan<byte> spaceSeparatedThird) =>
-        Build(SplitThreeChunks(spaceSeparatedFirst, spaceSeparatedSecond, spaceSeparatedThird), false);
+        BuildFromChunks(false, spaceSeparatedFirst, spaceSeparatedSecond, spaceSeparatedThird);
 
     /// <summary>Builds a case-sensitive set from four space-delimited UTF-8 chunks.</summary>
     /// <param name="spaceSeparatedFirst">First chunk.</param>
@@ -93,16 +99,14 @@ public sealed class ByteKeywordSet
         ReadOnlySpan<byte> spaceSeparatedSecond,
         ReadOnlySpan<byte> spaceSeparatedThird,
         ReadOnlySpan<byte> spaceSeparatedFourth) =>
-        Build(
-            SplitFourChunks(spaceSeparatedFirst, spaceSeparatedSecond, spaceSeparatedThird, spaceSeparatedFourth),
-            false);
+        BuildFromChunks(false, spaceSeparatedFirst, spaceSeparatedSecond, spaceSeparatedThird, spaceSeparatedFourth);
 
     /// <summary>Builds a case-insensitive set from a single UTF-8 byte literal whose entries are separated by ASCII space or tab; entries must already be lowercase ASCII.</summary>
     /// <param name="spaceSeparatedLowercase">Whitespace-delimited lowercase UTF-8 keyword bytes (e.g. <c>"select from where"u8</c>).</param>
     /// <returns>Built set.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ByteKeywordSet CreateFromSpaceSeparatedIgnoreCase(ReadOnlySpan<byte> spaceSeparatedLowercase) =>
-        Build(SplitSpaceSeparated(spaceSeparatedLowercase), true);
+        BuildFromChunks(true, spaceSeparatedLowercase);
 
     /// <summary>Builds a case-insensitive set from two space-delimited UTF-8 chunks (entries must already be lowercase ASCII).</summary>
     /// <param name="spaceSeparatedLowercaseFirst">First chunk of whitespace-delimited lowercase UTF-8 keyword bytes.</param>
@@ -112,7 +116,7 @@ public sealed class ByteKeywordSet
     public static ByteKeywordSet CreateFromSpaceSeparatedIgnoreCase(
         ReadOnlySpan<byte> spaceSeparatedLowercaseFirst,
         ReadOnlySpan<byte> spaceSeparatedLowercaseSecond) =>
-        Build(SplitTwoChunks(spaceSeparatedLowercaseFirst, spaceSeparatedLowercaseSecond), true);
+        BuildFromChunks(true, spaceSeparatedLowercaseFirst, spaceSeparatedLowercaseSecond);
 
     /// <summary>Builds a case-insensitive set from three space-delimited UTF-8 chunks (entries must already be lowercase ASCII).</summary>
     /// <param name="spaceSeparatedLowercaseFirst">First chunk.</param>
@@ -124,9 +128,7 @@ public sealed class ByteKeywordSet
         ReadOnlySpan<byte> spaceSeparatedLowercaseFirst,
         ReadOnlySpan<byte> spaceSeparatedLowercaseSecond,
         ReadOnlySpan<byte> spaceSeparatedLowercaseThird) =>
-        Build(
-            SplitThreeChunks(spaceSeparatedLowercaseFirst, spaceSeparatedLowercaseSecond, spaceSeparatedLowercaseThird),
-            true);
+        BuildFromChunks(true, spaceSeparatedLowercaseFirst, spaceSeparatedLowercaseSecond, spaceSeparatedLowercaseThird);
 
     /// <summary>Returns true when <paramref name="word"/> matches one of the registered keywords.</summary>
     /// <param name="word">Candidate word (UTF-8 bytes).</param>
@@ -150,98 +152,140 @@ public sealed class ByteKeywordSet
         return false;
     }
 
-    /// <summary>Splits a UTF-8 byte span on ASCII space / tab, skipping empty runs.</summary>
-    /// <param name="source">Source bytes.</param>
-    /// <returns>Per-token byte arrays.</returns>
+    /// <summary>Matches a leading identifier against this keyword set.</summary>
+    /// <param name="slice">Source bytes starting at the token.</param>
+    /// <returns>The matched identifier length, or zero.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static byte[][] SplitSpaceSeparated(ReadOnlySpan<byte> source) =>
-        WhitespaceSplitter.Split(source);
+    internal int MatchKeyword(ReadOnlySpan<byte> slice) => TokenMatchers.MatchKeyword(slice, this);
 
-    /// <summary>Splits two UTF-8 byte chunks on ASCII space / tab into a single token table; equivalent to splitting their concatenation with a separator between.</summary>
-    /// <param name="first">First source bytes.</param>
-    /// <param name="second">Second source bytes.</param>
-    /// <returns>Per-token byte arrays from both chunks.</returns>
-    private static byte[][] SplitTwoChunks(ReadOnlySpan<byte> first, ReadOnlySpan<byte> second)
+    /// <summary>Copies delimited input straight into the final buckets, without a temporary array of keywords per chunk.</summary>
+    /// <param name="ignoreCase">Whether to fold ASCII letters.</param>
+    /// <param name="first">First chunk.</param>
+    /// <param name="second">Second chunk.</param>
+    /// <param name="third">Third chunk.</param>
+    /// <param name="fourth">Fourth chunk.</param>
+    /// <returns>The keyword set.</returns>
+    private static ByteKeywordSet BuildFromChunks(
+        bool ignoreCase,
+        ReadOnlySpan<byte> first,
+        ReadOnlySpan<byte> second = default,
+        ReadOnlySpan<byte> third = default,
+        ReadOnlySpan<byte> fourth = default)
     {
-        var firstTokens = WhitespaceSplitter.Split(first);
-        var secondTokens = WhitespaceSplitter.Split(second);
-        if (secondTokens.Length is 0)
+        Span<int> counts = stackalloc int[StackLengthSlots];
+        Span<bool> leading = stackalloc bool[ByteValueCount];
+        counts.Clear();
+        leading.Clear();
+        var longest = CountChunk(first, counts, leading, ignoreCase);
+        longest = Math.Max(longest, CountChunk(second, counts, leading, ignoreCase));
+        longest = Math.Max(longest, CountChunk(third, counts, leading, ignoreCase));
+        longest = Math.Max(longest, CountChunk(fourth, counts, leading, ignoreCase));
+        if (longest == 0)
         {
-            return firstTokens;
+            return new([], ignoreCase, SearchValues.Create(ReadOnlySpan<byte>.Empty));
         }
 
-        if (firstTokens.Length is 0)
+        int[]? rented = null;
+        try
         {
-            return secondTokens;
-        }
+            if (longest >= counts.Length)
+            {
+                rented = ArrayPool<int>.Shared.Rent(longest + 1);
+                var allCounts = rented.AsSpan(0, longest + 1);
+                allCounts.Clear();
+                counts.CopyTo(allCounts);
+                CountLongWords(first, allCounts);
+                CountLongWords(second, allCounts);
+                CountLongWords(third, allCounts);
+                CountLongWords(fourth, allCounts);
+                counts = allCounts;
+            }
 
-        var combined = new byte[firstTokens.Length + secondTokens.Length][];
-        Array.Copy(firstTokens, 0, combined, 0, firstTokens.Length);
-        Array.Copy(secondTokens, 0, combined, firstTokens.Length, secondTokens.Length);
-        return combined;
+            counts = counts[..(longest + 1)];
+            var buckets = AllocateBuckets(counts);
+            counts.Clear();
+            CopyChunk(first, counts, buckets);
+            CopyChunk(second, counts, buckets);
+            CopyChunk(third, counts, buckets);
+            CopyChunk(fourth, counts, buckets);
+            return new(buckets, ignoreCase, MaterializeFlags(leading));
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<int>.Shared.Return(rented);
+            }
+        }
     }
 
-    /// <summary>Splits three UTF-8 byte chunks on ASCII space / tab into a single token table.</summary>
-    /// <param name="first">First source bytes.</param>
-    /// <param name="second">Second source bytes.</param>
-    /// <param name="third">Third source bytes.</param>
-    /// <returns>Per-token byte arrays from all three chunks.</returns>
-    private static byte[][] SplitThreeChunks(
-        ReadOnlySpan<byte> first,
-        ReadOnlySpan<byte> second,
-        ReadOnlySpan<byte> third)
+    /// <summary>Counts common lengths and records possible first bytes for every word.</summary>
+    /// <param name="chunk">Delimited input.</param>
+    /// <param name="counts">Stack-backed length counts.</param>
+    /// <param name="leading">First-byte flags.</param>
+    /// <param name="ignoreCase">Whether to include the opposite ASCII case.</param>
+    /// <returns>The longest word in the chunk, or zero for empty input.</returns>
+    private static int CountChunk(ReadOnlySpan<byte> chunk, Span<int> counts, Span<bool> leading, bool ignoreCase)
     {
-        var firstTokens = WhitespaceSplitter.Split(first);
-        var secondTokens = WhitespaceSplitter.Split(second);
-        var thirdTokens = WhitespaceSplitter.Split(third);
-        var total = firstTokens.Length + secondTokens.Length + thirdTokens.Length;
-        if (total is 0)
+        var longest = 0;
+        while (WhitespaceSplitter.TryNextToken(ref chunk, out var word))
         {
-            return firstTokens;
+            longest = Math.Max(longest, word.Length);
+            if (word.Length < counts.Length)
+            {
+                counts[word.Length]++;
+            }
+
+            leading[word[0]] = true;
+            if (ignoreCase)
+            {
+                leading[CaseFlip(word[0])] = true;
+            }
         }
 
-        var combined = new byte[total][];
-        var cursor = 0;
-        Array.Copy(firstTokens, 0, combined, cursor, firstTokens.Length);
-        cursor += firstTokens.Length;
-        Array.Copy(secondTokens, 0, combined, cursor, secondTokens.Length);
-        cursor += secondTokens.Length;
-        Array.Copy(thirdTokens, 0, combined, cursor, thirdTokens.Length);
-        return combined;
+        return longest;
     }
 
-    /// <summary>Splits four UTF-8 byte chunks on ASCII space / tab into a single token table.</summary>
-    /// <param name="first">First source bytes.</param>
-    /// <param name="second">Second source bytes.</param>
-    /// <param name="third">Third source bytes.</param>
-    /// <param name="fourth">Fourth source bytes.</param>
-    /// <returns>Per-token byte arrays from all four chunks.</returns>
-    private static byte[][] SplitFourChunks(
-        ReadOnlySpan<byte> first,
-        ReadOnlySpan<byte> second,
-        ReadOnlySpan<byte> third,
-        ReadOnlySpan<byte> fourth)
+    /// <summary>Completes counts for lengths outside the stack-backed table.</summary>
+    /// <param name="chunk">Delimited input.</param>
+    /// <param name="counts">Length counts including the entries already counted on the stack.</param>
+    private static void CountLongWords(ReadOnlySpan<byte> chunk, Span<int> counts)
     {
-        var firstTokens = WhitespaceSplitter.Split(first);
-        var secondTokens = WhitespaceSplitter.Split(second);
-        var thirdTokens = WhitespaceSplitter.Split(third);
-        var fourthTokens = WhitespaceSplitter.Split(fourth);
-        var total = firstTokens.Length + secondTokens.Length + thirdTokens.Length + fourthTokens.Length;
-        if (total is 0)
+        while (WhitespaceSplitter.TryNextToken(ref chunk, out var word))
         {
-            return firstTokens;
+            if (word.Length >= StackLengthSlots)
+            {
+                counts[word.Length]++;
+            }
+        }
+    }
+
+    /// <summary>Copies each span into its final length bucket.</summary>
+    /// <param name="chunk">Delimited input.</param>
+    /// <param name="positions">Next index in each bucket.</param>
+    /// <param name="buckets">Final length buckets.</param>
+    private static void CopyChunk(ReadOnlySpan<byte> chunk, Span<int> positions, byte[][][] buckets)
+    {
+        while (WhitespaceSplitter.TryNextToken(ref chunk, out var word))
+        {
+            ref var position = ref positions[word.Length];
+            buckets[word.Length][position] = word.ToArray();
+            position++;
+        }
+    }
+
+    /// <summary>Allocates exactly one reference per entry of each occupied length.</summary>
+    /// <param name="counts">Number of words in each length bucket.</param>
+    /// <returns>The final length buckets.</returns>
+    private static byte[][][] AllocateBuckets(ReadOnlySpan<int> counts)
+    {
+        var buckets = new byte[counts.Length][][];
+        for (var length = 0; length < counts.Length; length++)
+        {
+            buckets[length] = counts[length] == 0 ? EmptyBucket : new byte[counts[length]][];
         }
 
-        var combined = new byte[total][];
-        var cursor = 0;
-        Array.Copy(firstTokens, 0, combined, cursor, firstTokens.Length);
-        cursor += firstTokens.Length;
-        Array.Copy(secondTokens, 0, combined, cursor, secondTokens.Length);
-        cursor += secondTokens.Length;
-        Array.Copy(thirdTokens, 0, combined, cursor, thirdTokens.Length);
-        cursor += thirdTokens.Length;
-        Array.Copy(fourthTokens, 0, combined, cursor, fourthTokens.Length);
-        return combined;
+        return buckets;
     }
 
     /// <summary>Builds the length-indexed bucket table from the supplied keywords.</summary>
@@ -271,27 +315,46 @@ public sealed class ByteKeywordSet
             }
         }
 
-        var counts = new int[maxLen + 1];
-        for (var i = 0; i < keywords.Length; i++)
-        {
-            counts[keywords[i].Length]++;
-        }
+        return new(BuildLengthBuckets(keywords, maxLen + 1), ignoreCase, BuildFirstByteSet(keywords, ignoreCase));
+    }
 
-        var byLength = new byte[maxLen + 1][][];
-        for (var len = 0; len <= maxLen; len++)
+    /// <summary>Groups keywords of the same length without changing their lookup order.</summary>
+    /// <param name="keywords">Validated keywords.</param>
+    /// <param name="lengthSlots">Number of distinct lengths from zero through the maximum.</param>
+    /// <returns>One bucket per keyword length.</returns>
+    private static byte[][][] BuildLengthBuckets(byte[][] keywords, int lengthSlots)
+    {
+        int[]? rental = null;
+        Span<int> counts = lengthSlots <= StackLengthSlots
+            ? stackalloc int[lengthSlots]
+            : (rental = ArrayPool<int>.Shared.Rent(lengthSlots)).AsSpan(0, lengthSlots);
+        try
         {
-            byLength[len] = counts[len] is 0 ? EmptyBucket : new byte[counts[len]][];
-        }
+            counts.Clear();
+            foreach (var keyword in keywords)
+            {
+                counts[keyword.Length]++;
+            }
 
-        var cursors = new int[maxLen + 1];
-        for (var i = 0; i < keywords.Length; i++)
+            var byLength = AllocateBuckets(counts);
+
+            // Fill from the end to preserve input order while reusing the counts as write positions.
+            for (var i = keywords.Length - 1; i >= 0; i--)
+            {
+                var keyword = keywords[i];
+                counts[keyword.Length]--;
+                byLength[keyword.Length][counts[keyword.Length]] = keyword;
+            }
+
+            return byLength;
+        }
+        finally
         {
-            var kw = keywords[i];
-            byLength[kw.Length][cursors[kw.Length]] = kw;
-            cursors[kw.Length]++;
+            if (rental is not null)
+            {
+                ArrayPool<int>.Shared.Return(rental);
+            }
         }
-
-        return new(byLength, ignoreCase, BuildFirstByteSet(keywords, ignoreCase));
     }
 
     /// <summary>Builds a <see cref="SearchValues{T}"/> covering every <paramref name="keywords"/> entry's leading byte; for case-insensitive sets the case-flipped variant is included too.</summary>
@@ -300,8 +363,8 @@ public sealed class ByteKeywordSet
     /// <returns>First-byte dispatch set.</returns>
     private static SearchValues<byte> BuildFirstByteSet(byte[][] keywords, bool ignoreCase)
     {
-        const int AsciiByteCount = 256;
-        Span<bool> seen = stackalloc bool[AsciiByteCount];
+        Span<bool> seen = stackalloc bool[ByteValueCount];
+        seen.Clear();
         for (var i = 0; i < keywords.Length; i++)
         {
             var first = keywords[i][0];
@@ -326,16 +389,7 @@ public sealed class ByteKeywordSet
     /// <returns>Search values covering every set byte.</returns>
     private static SearchValues<byte> MaterializeFlags(in ReadOnlySpan<bool> seen)
     {
-        var distinctCount = 0;
-        for (var b = 0; b < seen.Length; b++)
-        {
-            if (seen[b])
-            {
-                distinctCount++;
-            }
-        }
-
-        var result = new byte[distinctCount];
+        Span<byte> result = stackalloc byte[ByteValueCount];
         var idx = 0;
         for (var b = 0; b < seen.Length; b++)
         {
@@ -348,6 +402,6 @@ public sealed class ByteKeywordSet
             idx++;
         }
 
-        return SearchValues.Create(result);
+        return SearchValues.Create(result[..idx]);
     }
 }

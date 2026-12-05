@@ -17,13 +17,13 @@ namespace NuStreamDocs.Highlight.Languages.Common.Families;
 internal static class CFamilyShared
 {
     /// <summary>
-    /// First-byte dispatch set covering every byte that any <see cref="ControlFlow"/> entry
+    /// First-byte dispatch set covering every byte that any <see cref="ControlFlowLiteral"/> entry
     /// starts with (<c>b</c>, <c>c</c>, <c>d</c>, <c>e</c>, <c>f</c>, <c>i</c>, <c>r</c>,
     /// <c>s</c>, <c>t</c>, <c>w</c>).
     /// </summary>
     public static readonly SearchValues<byte> ControlFlowFirst = SearchValues.Create("bcdefirstw"u8);
 
-    /// <summary>First-byte dispatch set for <see cref="TrueFalseNull"/> (<c>t</c>, <c>f</c>, <c>n</c>).</summary>
+    /// <summary>First-byte dispatch set for <see cref="TrueFalseNullLiteral"/> (<c>t</c>, <c>f</c>, <c>n</c>).</summary>
     public static readonly SearchValues<byte> TrueFalseNullFirst = SearchValues.Create("tfn"u8);
 
     /// <summary>
@@ -55,34 +55,6 @@ internal static class CFamilyShared
 
     /// <summary>Common C-style float-literal suffix bytes (<c>f</c>, <c>F</c>, <c>l</c>, <c>L</c>).</summary>
     public static readonly SearchValues<byte> CFloatSuffix = SearchValues.Create("fFlL"u8);
-
-    /// <summary>Gets the control-flow keywords shared by brace-style C-family languages.</summary>
-    public static byte[][] ControlFlow { get; } =
-    [
-        [.. "if"u8],
-        [.. "else"u8],
-        [.. "for"u8],
-        [.. "while"u8],
-        [.. "do"u8],
-        [.. "switch"u8],
-        [.. "case"u8],
-        [.. "default"u8],
-        [.. "break"u8],
-        [.. "continue"u8],
-        [.. "return"u8],
-        [.. "throw"u8],
-        [.. "try"u8],
-        [.. "catch"u8],
-        [.. "finally"u8]
-    ];
-
-    /// <summary>Gets the canonical <c>true</c>, <c>false</c>, and <c>null</c> keywords.</summary>
-    public static byte[][] TrueFalseNull { get; } =
-    [
-        [.. "true"u8],
-        [.. "false"u8],
-        [.. "null"u8]
-    ];
 
     /// <summary>Gets the standard C-style operators in longest-first order.</summary>
     public static byte[][] StandardOperators { get; } = OperatorAlternationFactory.SplitLongestFirst(

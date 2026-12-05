@@ -16,7 +16,14 @@ public static class FrontmatterTitleReader
     {
         ArgumentException.ThrowIfNullOrEmpty(absolutePath.Value);
         Span<byte> buffer = stackalloc byte[YamlByteScanner.FrontmatterPeekBytes];
-        var prefix = buffer[..YamlByteScanner.ReadFrontmatterHead(absolutePath, buffer)];
+        return ParseBytes(buffer[..YamlByteScanner.ReadFrontmatterHead(absolutePath, buffer)]);
+    }
+
+    /// <summary>Reads the title from an already loaded Markdown prefix.</summary>
+    /// <param name="prefix">UTF-8 source starting at the beginning of the file.</param>
+    /// <returns>The unquoted UTF-8 title bytes, or null when the prefix has no title.</returns>
+    public static byte[]? ParseBytes(ReadOnlySpan<byte> prefix)
+    {
         var scalar = FrontmatterValueExtractor.GetScalar(prefix, "title"u8);
         if (scalar.IsEmpty)
         {

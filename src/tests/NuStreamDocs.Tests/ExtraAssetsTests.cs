@@ -95,14 +95,14 @@ public class ExtraAssetsTests
     {
         ExtraAssetsPlugin plugin = new();
         plugin.AddCss(ExtraAssetSource.External("https://cdn.example/theme.css?color=blue&size=large"));
-        const string OutputName = "site&\"日本語\".js";
+        const string OutputName = "site&amp;\"日本語\".js";
         plugin.AddJs(ExtraAssetSource.Inline(OutputName, [.. "export {};"u8]).AsModule());
         await plugin.ConfigureAsync(default, cancellationToken);
 
         ArrayBufferWriter<byte> sink = new();
         plugin.WriteHeadExtra(sink);
         const string Expected = "<link rel=\"stylesheet\" href=\"https://cdn.example/theme.css?color=blue&amp;size=large\">"
-            + "<script src=\"/assets/extra/site&amp;&quot;日本語&quot;.js\" type=\"module\"></script>";
+            + "<script src=\"/assets/extra/site&amp;amp;&quot;日本語&quot;.js\" type=\"module\"></script>";
         await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).IsEqualTo(Expected);
         await Assert.That(plugin.StaticAssets[0].Path.Value).IsEqualTo($"assets/extra/{OutputName}");
     }

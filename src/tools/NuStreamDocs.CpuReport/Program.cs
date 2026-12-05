@@ -13,8 +13,8 @@ using NuStreamDocs.Common;
 namespace NuStreamDocs.CpuReport;
 
 /// <summary>
-/// Console entry point for the thread-sample report tool. Reads a <c>.nettrace</c> file produced
-/// by BenchmarkDotNet's <c>EventPipeProfiler(EventPipeProfile.CpuSampling)</c>, aggregates the
+/// Console entry point for the thread-sample report tool. Reads a <c>.nettrace</c> file
+/// containing .NET sample profiler events, aggregates the
 /// per-thread sample events, and emits a markdown table of the top-N methods and call stacks
 /// by sample count. Output is meant to be greppable / pastable so a thread profile can be
 /// evaluated without a GUI.
@@ -187,7 +187,7 @@ internal static partial class Program
     /// <summary>Reports a trace without thread samples with call stacks.</summary>
     /// <param name="logger">Diagnostic destination.</param>
     [LoggerMessage(EventId = 3, Level = LogLevel.Error,
-        Message = "trace contained no thread samples with call stacks. Make sure the benchmark was instrumented with [EventPipeProfiler(EventPipeProfile.CpuSampling)].")]
+        Message = "Trace contained no thread samples with call stacks. Use --eventpipe in the benchmark host or enable the .NET sample profiler when recording.")]
     private static partial void LogNoThreadSamples(ILogger logger);
 
     /// <summary>Counts self and inclusive thread samples per managed method and samples per call stack.</summary>

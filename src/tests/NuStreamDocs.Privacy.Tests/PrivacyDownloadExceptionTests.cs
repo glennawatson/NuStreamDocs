@@ -47,4 +47,14 @@ public class PrivacyDownloadExceptionTests
         await Assert.That(exception.Message).IsEqualTo("Privacy plugin: 2 external assets failed to download (first: https://first.test/a.png)");
         await Assert.That(exception.FailedUrls).IsSameReferenceAs(urls);
     }
+
+    /// <summary>An empty URL is retained in a summary; a null element is not an empty URL.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task MultipleFailuresDistinguishEmptyAndNullFirstUrls()
+    {
+        var emptyUrl = new PrivacyDownloadException([string.Empty, "second"]);
+        await Assert.That(emptyUrl.Message).IsEqualTo("Privacy plugin: 2 external assets failed to download (first: )");
+        await Assert.That(static () => new PrivacyDownloadException([null!, "second"])).Throws<NullReferenceException>();
+    }
 }

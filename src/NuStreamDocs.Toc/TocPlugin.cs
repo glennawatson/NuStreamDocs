@@ -68,7 +68,7 @@ public sealed class TocPlugin : IPagePostRenderPlugin
     public PluginPriority PostRenderPriority => new(PluginBand.Latest, PostRenderTiebreak);
 
     /// <inheritdoc/>
-    public bool NeedsRewrite(ReadOnlySpan<byte> html) => !html.IsEmpty && html.IndexOf("<h"u8) >= 0;
+    public bool NeedsRewrite(ReadOnlySpan<byte> html) => html.IndexOf("<h"u8) >= 0 || html.IndexOf("<H"u8) >= 0;
 
     /// <inheritdoc/>
     public void PostRender(in PagePostRenderContext context)

@@ -82,7 +82,8 @@ public class ArithmatexPluginTests
         PagePreRenderContext ctx = new("p.md", "solve $x+1$"u8, sink);
         var plugin = new ArithmatexPlugin();
         var needsRewrite = plugin.NeedsRewrite(ctx.Source);
-        plugin.PreRender(in ctx);
+        IPagePreRenderPlugin preRender = plugin;
+        preRender.PreRender(in ctx);
 
         await Assert.That(plugin.PreRenderPriority).IsEqualTo(PluginPriority.Normal);
         await Assert.That(needsRewrite).IsTrue();

@@ -13,37 +13,22 @@ internal static class ScriptAudit
     private const string RenderBlockingMessage =
         "<script src> in <head> is render-blocking. Add async, defer, or type=\"module\", or move it before </body>.";
 
-    /// <summary>Runs the script lint over one page.</summary>
-    /// <param name="html">UTF-8 page HTML.</param>
+    /// <summary>Tests whether a start tag in the head loads a blocking script.</summary>
+    /// <param name="cursor">The current start tag.</param>
+    /// <returns>True for an external script without deferred loading.</returns>
+    internal static bool IsBlocking(HtmlTagCursor cursor) =>
+        AsciiByteHelpers.EqualsIgnoreAsciiCase(cursor.Name, "script"u8)
+        && cursor.HasAttribute("src"u8) && !IsDeferredLoad(cursor.Attributes);
+
+    /// <summary>Appends script findings after the other lint groups.</summary>
     /// <param name="page">Site-relative URL of the page.</param>
-    /// <param name="options">Audit options (rule toggles).</param>
+    /// <param name="count">Number of blocking scripts in the head.</param>
     /// <param name="sink">Receives the findings.</param>
-    internal static void Check(ReadOnlySpan<byte> html, UrlPath page, AuditOptions options, List<AuditDiagnostic> sink)
+    internal static void AddFindings(UrlPath page, int count, ref AuditFindings sink)
     {
-        if (!options.IsRuleEnabled(AuditRule.RenderBlockingScript))
+        for (var i = 0; i < count; i++)
         {
-            return;
-        }
-
-        var inHead = false;
-        HtmlTagCursor cursor = new(html);
-        while (cursor.MoveNext())
-        {
-            if (AsciiByteHelpers.EqualsIgnoreAsciiCase(cursor.Name, "head"u8))
-            {
-                inHead = !cursor.IsEndTag;
-                continue;
-            }
-
-            if (!inHead || cursor.IsEndTag || !AsciiByteHelpers.EqualsIgnoreAsciiCase(cursor.Name, "script"u8))
-            {
-                continue;
-            }
-
-            if (cursor.HasAttribute("src"u8) && !IsDeferredLoad(cursor.Attributes))
-            {
-                sink.Add(new(page, AuditRule.RenderBlockingScript, RenderBlockingMessage));
-            }
+            sink.Add(new(page, AuditRule.RenderBlockingScript, RenderBlockingMessage));
         }
     }
 

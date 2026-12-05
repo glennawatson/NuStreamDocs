@@ -23,6 +23,12 @@ public sealed class DocBuilder
     /// <summary>Initial slot capacity for registered plugins.</summary>
     private const int InitialPluginCapacity = 16;
 
+    /// <summary>Initial slots for a configured include list.</summary>
+    private const int InitialIncludeCapacity = 2;
+
+    /// <summary>Initial slots for a configured exclude list.</summary>
+    private const int InitialExcludeCapacity = 4;
+
     /// <summary>Explains why plugin registration requires an explicit type argument.</summary>
     private const string PluginTypeArgumentJustification =
         "TPlugin is intentionally the only input — the AOT-clean registration pattern is "
@@ -33,13 +39,13 @@ public sealed class DocBuilder
     private readonly List<IPlugin> _plugins = [with(InitialPluginCapacity)];
 
     /// <summary>Configured include globs (forward-slashed, relative to the docs root).</summary>
-    private readonly List<string> _includes = [with(2)];
+    private List<GlobPattern>? _includes;
 
     /// <summary>Configured exclude globs (forward-slashed, relative to the docs root).</summary>
-    private readonly List<string> _excludes = [with(4)];
+    private List<GlobPattern>? _excludes;
 
     /// <summary>Accumulates the time each post-render plugin spends across <see cref="RenderPageAsync"/> calls.</summary>
-    private readonly PluginTimingTable _renderTiming = new();
+    private PluginTimingTable? _renderTiming;
 
     /// <summary>Post-render participants for the plugins registered when it was built; shared across renders through <see cref="Volatile"/> reads and writes.</summary>
     private PostRenderSnapshot? _postRenderSnapshot;
@@ -180,7 +186,7 @@ public sealed class DocBuilder
             throw new ArgumentException("Glob pattern must be non-empty.", nameof(pattern));
         }
 
-        _includes.Add(pattern.Value);
+        (_includes ??= [with(InitialIncludeCapacity)]).Add(pattern);
         return this;
     }
 
@@ -197,7 +203,7 @@ public sealed class DocBuilder
                 throw new ArgumentException("Glob patterns must be non-empty.", nameof(patterns));
             }
 
-            _includes.Add(patterns[i].Value);
+            (_includes ??= [with(InitialIncludeCapacity)]).Add(patterns[i]);
         }
 
         return this;
@@ -214,7 +220,7 @@ public sealed class DocBuilder
             throw new ArgumentException("Glob pattern must be non-empty.", nameof(pattern));
         }
 
-        _excludes.Add(pattern.Value);
+        (_excludes ??= [with(InitialExcludeCapacity)]).Add(pattern);
         return this;
     }
 
@@ -231,7 +237,7 @@ public sealed class DocBuilder
                 throw new ArgumentException("Glob patterns must be non-empty.", nameof(patterns));
             }
 
-            _excludes.Add(patterns[i].Value);
+            (_excludes ??= [with(InitialExcludeCapacity)]).Add(patterns[i]);
         }
 
         return this;
@@ -434,7 +440,7 @@ public sealed class DocBuilder
                 snapshot.PostRenders,
                 snapshot.PluginNames,
                 relativePath,
-                _renderTiming);
+                LazyInitializer.EnsureInitialized(ref _renderTiming));
             html.ResetWrittenCount();
             html.Write(owned.Writer.WrittenSpan);
         }
@@ -450,9 +456,9 @@ public sealed class DocBuilder
     /// <summary>Builds the configured <see cref="PathFilter"/>.</summary>
     /// <returns>The composed filter, or <see cref="PathFilter.Empty"/> when nothing was registered.</returns>
     internal PathFilter BuildPathFilter() =>
-        _includes is [] && _excludes is []
+        _includes is null && _excludes is null
             ? PathFilter.Empty
-            : new([.. _includes], [.. _excludes]);
+            : new(_includes?.ToArray(), _excludes?.ToArray() ?? []);
 
     /// <summary>Builds the plugin set for a build run, including the built-in plugins enabled on this builder.</summary>
     /// <returns>The registered plugins followed by the enabled built-ins.</returns>

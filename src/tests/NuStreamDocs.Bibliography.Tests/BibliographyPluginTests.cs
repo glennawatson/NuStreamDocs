@@ -8,6 +8,7 @@ using NuStreamDocs.Bibliography.Model;
 using NuStreamDocs.Bibliography.Styles.Aglc4;
 using NuStreamDocs.Building;
 using NuStreamDocs.Plugins;
+using NuStreamDocs.Tests;
 
 namespace NuStreamDocs.Bibliography.Tests;
 
@@ -85,8 +86,11 @@ public class BibliographyPluginTests
         BibliographyOptions options = new(BibliographyDatabase.Empty, Aglc4Style.Instance, true);
         ArrayBufferWriter<byte> sink = new(FootnoteBufferCapacity);
         PagePreRenderContext ctx = new("p.md", "[@nope]\n"u8, sink);
-        new BibliographyPlugin(options).PreRender(in ctx);
+        RecordingDiagnosticLogger logger = new();
+        IPagePreRenderPlugin plugin = new BibliographyPlugin(options, logger);
+        plugin.PreRender(in ctx);
         var output = Encoding.UTF8.GetString(sink.WrittenSpan);
+        await Assert.That(logger.Messages).Contains("Bibliography: no entry for [@nope]; left in place");
         await Assert.That(output).DoesNotContain("[^bib-");
         await Assert.That(output).DoesNotContain("## Bibliography");
     }

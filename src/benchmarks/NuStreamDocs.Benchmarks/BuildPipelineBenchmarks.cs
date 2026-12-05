@@ -17,15 +17,7 @@ using NuStreamDocs.Privacy;
 
 namespace NuStreamDocs.Benchmarks;
 
-/// <summary>End-to-end <c>DocBuilder</c> benchmarks across plugin combinations, against a synthesized on-disk corpus.</summary>
-/// <remarks>
-/// The synthetic corpus is built once per parameter set under
-/// <c>Path.GetTempPath</c> in <c>GlobalSetup</c> and torn
-/// down in <c>GlobalCleanup</c>. Every benchmark invocation
-/// runs a fresh <c>DocBuilder</c> against the same input root,
-/// so individual times measure the per-build cost (parse + render +
-/// plugin hooks + write) without the corpus-creation overhead.
-/// </remarks>
+/// <summary>Measures page discovery and end-to-end builds against the same on-disk Markdown files.</summary>
 [DebuggerDisplay("BuildPipelineBenchmarks: Pages={Pages}")]
 [ShortRunJob]
 [MemoryDiagnoser]
@@ -91,6 +83,27 @@ public class BuildPipelineBenchmarks
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     [IterationSetup]
     public void IterationSetup() => ResetOutput();
+
+    /// <summary>Builds only the default navigation tree from the generated Markdown files.</summary>
+    /// <returns>The number of children at the root.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int BuildNavigationTree() => NavTreeBuilder.Build(_inputRoot, NavOptions.Default).Children.Length;
+
+    /// <summary>Discovers page paths and reads frontmatter without rendering or writing output.</summary>
+    /// <returns>Number of discovered pages.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    [Benchmark]
+    public async Task<int> DiscoverPages()
+    {
+        var pages = 0;
+        await foreach (var _ in PageDiscovery.EnumerateAsync(_inputRoot, CancellationToken.None).ConfigureAwait(false))
+        {
+            pages++;
+        }
+
+        return pages;
+    }
 
     /// <summary>Build pipeline with no plugins (pure render + write).</summary>
     /// <returns>Pages processed.</returns>

@@ -1,0 +1,1247 @@
+{
+  "artifactDirectory": "search-and-cache-diagnostics-frozen-dec05",
+  "scope": "Frozen net11.0 Release build identified by product MVID and SHA-256. Only production assemblies count. MVID identifies the measured binary. CsCheck reach includes setup and teardown in hosts filtered to passing directly sampled models; it does not establish that every feature had a meaningful assertion.",
+  "perMethodMeasurements": "production-methods.json",
+  "perSiteMeasurements": "production-allocation-sites.json",
+  "verifiedBenchmarkCases": 809,
+  "productionModules": 77,
+  "measurement": "Method and direct-site counts come from exact probes on instrumented copies across tests and benchmarks. Leaf samples and allocation ticks are from marked benchmark windows. A null hotspot means no matching sample, not zero cost. An allocation tick\u0027s nearest production method is not necessarily the allocating instruction. Estimated byte weight is neither a per-operation measurement nor an exact byte count.",
+  "modules": [
+    {
+      "assembly": "NuStreamDocs",
+      "sha256": "4B145BF7C4FB1D3B08D7FA53BD9D8233F80288721E2348DB4B3F7EA1C05CA196",
+      "releaseMvid": "d14aba27-1da8-4be9-93b7-d7ca7a573a3f",
+      "methodBodies": 1214,
+      "enteredInBenchmarksOrTests": 907,
+      "enteredInCsCheckHosts": 746,
+      "directAllocationSites": 214,
+      "completedInBenchmarksOrTests": 160,
+      "mostSampledProductLeaf": "NuStreamDocs.Html.HtmlEscape::EscapeCode",
+      "leafSamples": 82,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Html.HtmlEscape.EscapeTextStreaming(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,class System.Buffers.IBufferWriter\u00601\u003Cunsigned int8\u003E)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 63,
+        "estimatedByteWeight": 33297232
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Analytics",
+      "sha256": "2F702EFD392962F55A3CE72716FA1B8AABB1F3E7856D3C310FE3E57F382A6278",
+      "releaseMvid": "9501d7f2-b2aa-472e-a829-7f070c6d985d",
+      "methodBodies": 52,
+      "enteredInBenchmarksOrTests": 38,
+      "enteredInCsCheckHosts": 29,
+      "directAllocationSites": 29,
+      "completedInBenchmarksOrTests": 20,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Announcement",
+      "sha256": "99C72771637D110B93E8D47E8C6B5651FCE53659D42698CCFEAD08034DE982C9",
+      "releaseMvid": "3c443c43-1e21-4202-8b3b-1f5d87e13467",
+      "methodBodies": 49,
+      "enteredInBenchmarksOrTests": 33,
+      "enteredInCsCheckHosts": 30,
+      "directAllocationSites": 14,
+      "completedInBenchmarksOrTests": 9,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Arithmatex",
+      "sha256": "2B1AB7FCBB706FD81745AF81EACD7D2CFDB45E7D224DE3337EFD8C382E3A6E64",
+      "releaseMvid": "098a5adc-314a-413a-ac82-27f086ffe6d5",
+      "methodBodies": 19,
+      "enteredInBenchmarksOrTests": 17,
+      "enteredInCsCheckHosts": 12,
+      "directAllocationSites": 3,
+      "completedInBenchmarksOrTests": 2,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Arithmatex.MathJax",
+      "sha256": "8711C7BCE34C9B1822535B52DB9B5E77EFF001A8E6D5A9A26A65857B5FE9D7ED",
+      "releaseMvid": "1435ed58-93af-4f3f-ad85-81a7787d1eda",
+      "methodBodies": 39,
+      "enteredInBenchmarksOrTests": 23,
+      "enteredInCsCheckHosts": 17,
+      "directAllocationSites": 10,
+      "completedInBenchmarksOrTests": 3,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Audit",
+      "sha256": "EB43980E61DE2A1D9057F88F7159C9AE64FF0B0B1FD2D5D8FC410EC433CC5015",
+      "releaseMvid": "db69c153-7dd6-4785-a44c-d9fe58d20955",
+      "methodBodies": 191,
+      "enteredInBenchmarksOrTests": 153,
+      "enteredInCsCheckHosts": 115,
+      "directAllocationSites": 37,
+      "completedInBenchmarksOrTests": 24,
+      "mostSampledProductLeaf": "NuStreamDocs.Audit.HtmlAttr::TryGet",
+      "leafSamples": 2,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Audit.PageAuditor.AuditPage(value class NuStreamDocs.Common.UrlPath,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,class NuStreamDocs.Audit.AuditOptions,value class NuStreamDocs.Audit.HtmlTagCursor,value class NuStreamDocs.Audit.AuditFindings\u0026)",
+        "allocatedType": "NuStreamDocs.Audit.AuditDiagnostic[]",
+        "allocationTicks": 2,
+        "estimatedByteWeight": 231968
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Autorefs",
+      "sha256": "3F9F9CF10A5CD4063DC96FD34E68981178F6822A08ED879FC195343D7AD6A698",
+      "releaseMvid": "4167380b-e804-460e-b875-1e9ecedb44fe",
+      "methodBodies": 164,
+      "enteredInBenchmarksOrTests": 120,
+      "enteredInCsCheckHosts": 95,
+      "directAllocationSites": 31,
+      "completedInBenchmarksOrTests": 22,
+      "mostSampledProductLeaf": "NuStreamDocs.Autorefs.AutorefsRegistry::RegisterOwnedPages",
+      "leafSamples": 4,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Autorefs.AutorefsRegistry.RegisterUntilConcurrent(class NuStreamDocs.Autorefs.AutorefsRegistry,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,value class Anchor,unsigned int8[])",
+        "allocatedType": "VolatileNode[System.Byte[],NuStreamDocs.Autorefs.AutorefsRegistry\u002BAnchor][]",
+        "allocationTicks": 11,
+        "estimatedByteWeight": 6827160
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Bibliography",
+      "sha256": "9F845B5AAD803D94D0931DD3A16DD4703E2FCCAC0D2688C4A6714C31F32107D4",
+      "releaseMvid": "f2f2f3fc-f6aa-4363-84ab-b42fd0483be3",
+      "methodBodies": 314,
+      "enteredInBenchmarksOrTests": 264,
+      "enteredInCsCheckHosts": 197,
+      "directAllocationSites": 59,
+      "completedInBenchmarksOrTests": 51,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Bibliography.Csl.CslJsonLoader.ReadStringBytes(value class System.Text.Json.Utf8JsonReader\u0026)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 7,
+        "estimatedByteWeight": 746200
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Blog",
+      "sha256": "08C5371880485C9C80F2719028CA1863604EC4270A191826CBC0FA1BBBC1F401",
+      "releaseMvid": "22b74f1e-7534-4ea3-a90c-202a8050dffb",
+      "methodBodies": 38,
+      "enteredInBenchmarksOrTests": 19,
+      "enteredInCsCheckHosts": 14,
+      "directAllocationSites": 10,
+      "completedInBenchmarksOrTests": 6,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Blog.Common",
+      "sha256": "69527CC568F3C9AB1641DAA6A693C879B8C22CF4BCB06ACB7C48BCAEF77EE3D1",
+      "releaseMvid": "0630db90-9ebb-4943-ae2f-750d0fb5d781",
+      "methodBodies": 164,
+      "enteredInBenchmarksOrTests": 119,
+      "enteredInCsCheckHosts": 98,
+      "directAllocationSites": 27,
+      "completedInBenchmarksOrTests": 23,
+      "mostSampledProductLeaf": "NuStreamDocs.Blog.Common.BlogPostScanner::TryReadContents",
+      "leafSamples": 2,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Blog.Common.BlogContentGenerator.Generate(class Microsoft.Extensions.Logging.ILogger,class NuStreamDocs.Blog.Common.BlogGenerationOptions,class NuStreamDocs.Plugins.SyntheticPageSink,value class NuStreamDocs.Plugins.SyntheticNavEntry[],value class System.Threading.CancellationToken)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 42,
+        "estimatedByteWeight": 5306680
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Blog.MkDocs",
+      "sha256": "DC25A0DA991453A06908551F3DC9D2C8C589CF0F6EA2502CB632C5C66AD1F596",
+      "releaseMvid": "0e77b0b2-c6f5-4600-9861-aee8c31a1c12",
+      "methodBodies": 38,
+      "enteredInBenchmarksOrTests": 19,
+      "enteredInCsCheckHosts": 13,
+      "directAllocationSites": 11,
+      "completedInBenchmarksOrTests": 7,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.CSharpApiGenerator",
+      "sha256": "F7FC62C65480F43BA909492C71DDD734CA010C6D1AF94988E7C9748CFC7C325C",
+      "releaseMvid": "e917834e-0140-496c-97fc-36ebedfb30d8",
+      "methodBodies": 283,
+      "enteredInBenchmarksOrTests": 194,
+      "enteredInCsCheckHosts": 152,
+      "directAllocationSites": 81,
+      "completedInBenchmarksOrTests": 63,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.CSharpApiGenerator.LocalAssemblySource.HasManagedMetadata(value class NuStreamDocs.Common.FilePath\u0026)",
+        "allocatedType": "System.Reflection.Metadata.MetadataReader",
+        "allocationTicks": 35,
+        "estimatedByteWeight": 3728344
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Comments",
+      "sha256": "C0FD51763FCAD377397D603907A701F1708187805F62200DFC89B7A2787DE19E",
+      "releaseMvid": "39a8380d-0244-495a-856c-2058684a0031",
+      "methodBodies": 60,
+      "enteredInBenchmarksOrTests": 45,
+      "enteredInCsCheckHosts": 44,
+      "directAllocationSites": 8,
+      "completedInBenchmarksOrTests": 5,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Common",
+      "sha256": "D6184D304A09CD25855D4AA9D548FDA47E5763CD8A5522C242276CEBC8AE1873",
+      "releaseMvid": "fd3d5ab9-a345-4f35-b950-5aa58e1077fd",
+      "methodBodies": 431,
+      "enteredInBenchmarksOrTests": 339,
+      "enteredInCsCheckHosts": 260,
+      "directAllocationSites": 55,
+      "completedInBenchmarksOrTests": 33,
+      "mostSampledProductLeaf": "NuStreamDocs.Common.XmlEntityEscaper::WriteEscaped",
+      "leafSamples": 8,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Common.Utf8StringWriter.Write(class System.Buffers.IBufferWriter\u00601\u003Cunsigned int8\u003E,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,bool)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 87,
+        "estimatedByteWeight": 34924728
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Components",
+      "sha256": "11F308CB78C9B718AEB8CF976086CE7F69F0CFB50AEDA5C28231C4AB7C69936C",
+      "releaseMvid": "b371aba8-46fa-418c-82d4-3fd54628882c",
+      "methodBodies": 117,
+      "enteredInBenchmarksOrTests": 115,
+      "enteredInCsCheckHosts": 103,
+      "directAllocationSites": 4,
+      "completedInBenchmarksOrTests": 3,
+      "mostSampledProductLeaf": "NuStreamDocs.Components.ComponentRewriter::Rewrite",
+      "leafSamples": 1,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Config.DocFx",
+      "sha256": "765913135EAE2EBBBD041733D6B0FDAEF77C0E696B2A156428958392C1F4180E",
+      "releaseMvid": "5d177636-1665-44d4-9c3a-4008e2d52265",
+      "methodBodies": 48,
+      "enteredInBenchmarksOrTests": 46,
+      "enteredInCsCheckHosts": 46,
+      "directAllocationSites": 2,
+      "completedInBenchmarksOrTests": 1,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Config.DocFx.DocFxTocReader.ResolveDirectoryRef(value class NuStreamDocs.Common.DirectoryPath,value class NuStreamDocs.Common.DirectoryPath,unsigned int8[],value class NuStreamDocs.Common.FilePath,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,value class NuStreamDocs.Config.DocFx.TocIncludeStack\u0026)",
+        "allocatedType": "System.String",
+        "allocationTicks": 2,
+        "estimatedByteWeight": 213200
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Config.MkDocs",
+      "sha256": "55D63728146024C504A3D45DFF26A9B151FBAC959F2F3FB8CB637A5360DD31AA",
+      "releaseMvid": "729351f5-3f49-4308-aa34-f93f733c1385",
+      "methodBodies": 87,
+      "enteredInBenchmarksOrTests": 55,
+      "enteredInCsCheckHosts": 48,
+      "directAllocationSites": 14,
+      "completedInBenchmarksOrTests": 7,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Config.MkDocs.YamlToJson.WriteScalar(class System.Text.Json.Utf8JsonWriter,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 1,
+        "estimatedByteWeight": 109048
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Config.Zensical",
+      "sha256": "7C7CEA75485F9797E5A94CA18A9E097830E3867AB9534EFD13493A79926C7B82",
+      "releaseMvid": "b9ee6e59-9728-49ce-a411-00ab7a97d662",
+      "methodBodies": 29,
+      "enteredInBenchmarksOrTests": 25,
+      "enteredInCsCheckHosts": 22,
+      "directAllocationSites": 6,
+      "completedInBenchmarksOrTests": 4,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.ContentLoader",
+      "sha256": "8BD33CED5A8FCC4D85D0A28DE64D0DF634AFDC36F6FDACE2F64B251738569F3C",
+      "releaseMvid": "37c3375e-e69c-4621-8e58-59a88387bf07",
+      "methodBodies": 151,
+      "enteredInBenchmarksOrTests": 99,
+      "enteredInCsCheckHosts": 73,
+      "directAllocationSites": 44,
+      "completedInBenchmarksOrTests": 37,
+      "mostSampledProductLeaf": "NuStreamDocs.ContentLoader.JsonContentMapper\u002BRenderBuffers::Reset",
+      "leafSamples": 1,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.ContentLoader.JsonContentMapper.TryBuildPage(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,class RouteTemplate,class NuStreamDocs.ContentLoader.ContentMapping,class RenderBuffers,value class NuStreamDocs.Plugins.SyntheticPage\u0026)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 5,
+        "estimatedByteWeight": 530536
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.ContentLoader.Feed",
+      "sha256": "663A046890180BAD45A1E092BEDA4ACB5763046BECF99262FE8CB00DE19EECC1",
+      "releaseMvid": "b6872e46-c8d2-4108-a472-319f5a1aca78",
+      "methodBodies": 77,
+      "enteredInBenchmarksOrTests": 54,
+      "enteredInCsCheckHosts": 48,
+      "directAllocationSites": 28,
+      "completedInBenchmarksOrTests": 26,
+      "mostSampledProductLeaf": "NuStreamDocs.ContentLoader.Feed.RssAtomReader::ReadEntry",
+      "leafSamples": 1,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.ContentLoader.Feed.RssAtomReader.Utf8(class System.String)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 12,
+        "estimatedByteWeight": 1304160
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.ContentLoader.GitHub",
+      "sha256": "0BC6EC8D4344097FE373538B40653402B4E007770211EC07396A5E5E75C52E58",
+      "releaseMvid": "6217f1e5-4ec0-4b02-8756-72d51f71f93c",
+      "methodBodies": 57,
+      "enteredInBenchmarksOrTests": 44,
+      "enteredInCsCheckHosts": 36,
+      "directAllocationSites": 21,
+      "completedInBenchmarksOrTests": 20,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.ContentLoader.GitHub.GitHubTreeReader.BuildRoute(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,class System.Buffers.ArrayBufferWriter\u00601\u003Cunsigned int8\u003E)",
+        "allocatedType": "System.String",
+        "allocationTicks": 4,
+        "estimatedByteWeight": 425672
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.ContentLoader.OpenApi",
+      "sha256": "A3D1A0B4A752B96732FEE752D63ADF12D83C996DEB8E971CF1AC2F03B5621C51",
+      "releaseMvid": "6e743a0f-f6ae-4dd4-a832-92271a20d453",
+      "methodBodies": 72,
+      "enteredInBenchmarksOrTests": 70,
+      "enteredInCsCheckHosts": 48,
+      "directAllocationSites": 28,
+      "completedInBenchmarksOrTests": 28,
+      "mostSampledProductLeaf": "NuStreamDocs.ContentLoader.OpenApi.OpenApiPageBuilder::CopyToken",
+      "leafSamples": 2,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.ContentLoader.OpenApi.OpenApiPageBuilder.AssembleOperation(class RenderState,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 3,
+        "estimatedByteWeight": 319768
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.ContentLoader.Schemas",
+      "sha256": "375C7A4E72B7B6128D78FFD1C1F975DA1F1D25405A4D456424B092FCF5E0FF1A",
+      "releaseMvid": "85c18add-f44b-4636-87bf-3f6c5355583b",
+      "methodBodies": 169,
+      "enteredInBenchmarksOrTests": 93,
+      "enteredInCsCheckHosts": 83,
+      "directAllocationSites": 28,
+      "completedInBenchmarksOrTests": 22,
+      "mostSampledProductLeaf": "NuStreamDocs.ContentLoader.Schemas.SchemaSourceHelper::WriteEscapedTableCell",
+      "leafSamples": 3,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.ContentLoader.Schemas.GraphQlSdlPageBuilder.Build(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,class System.String,value class NuStreamDocs.Common.PathSegment)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 2,
+        "estimatedByteWeight": 220616
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Csp",
+      "sha256": "29A60CC4E1BEC8F924008C7B16B28E0B749F76F02E06B7DF3B71CE0A6385CE60",
+      "releaseMvid": "ad3b3cef-a8e5-4367-9202-de834c453d3f",
+      "methodBodies": 108,
+      "enteredInBenchmarksOrTests": 71,
+      "enteredInCsCheckHosts": 59,
+      "directAllocationSites": 43,
+      "completedInBenchmarksOrTests": 27,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Csp.CspBuilder.CreateDirectives(class System.Collections.Generic.IReadOnlyList\u00601\u003Cunsigned int8[]\u003E,class System.Collections.Generic.IReadOnlyList\u00601\u003Cunsigned int8[]\u003E,value class NuStreamDocs.Csp.CspOptions\u0026,bool)",
+        "allocatedType": "System.Byte[][]",
+        "allocationTicks": 1,
+        "estimatedByteWeight": 106600
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Emoji",
+      "sha256": "C0AA2F3D2EF5680657787E96A6CA4DA66D76CC50EB66782B79A1A2FF7B87FEA6",
+      "releaseMvid": "7e165c0a-54fb-48c1-8773-1560214056c4",
+      "methodBodies": 16,
+      "enteredInBenchmarksOrTests": 14,
+      "enteredInCsCheckHosts": 10,
+      "directAllocationSites": 5,
+      "completedInBenchmarksOrTests": 4,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Export",
+      "sha256": "9B8FC39468170C7B3C2BE30CF18F2121FFA57A1B068C73A5DAC5B0BA8A93F22F",
+      "releaseMvid": "095b2765-79af-48c3-bdeb-0c221423e032",
+      "methodBodies": 96,
+      "enteredInBenchmarksOrTests": 66,
+      "enteredInCsCheckHosts": 56,
+      "directAllocationSites": 23,
+      "completedInBenchmarksOrTests": 14,
+      "mostSampledProductLeaf": "NuStreamDocs.Export.ExportLinkRewriter::ResolvePath",
+      "leafSamples": 1,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Export.ExportHtmlExtractor.Extract(class System.String,unsigned int8[],value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 6,
+        "estimatedByteWeight": 639600
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.ExternalLinks",
+      "sha256": "4B381435525FF2682E591D90815CC35162E2492EC28D2E26E4733287DF30FFA4",
+      "releaseMvid": "73472ae2-62e6-4d47-b367-bec64e171362",
+      "methodBodies": 106,
+      "enteredInBenchmarksOrTests": 94,
+      "enteredInCsCheckHosts": 70,
+      "directAllocationSites": 9,
+      "completedInBenchmarksOrTests": 6,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Feed",
+      "sha256": "DD93C1523E4792A74205F2D5AB162827E97D97F584D920DC15E8CB02AEB1F477",
+      "releaseMvid": "3667472d-1754-4e1a-8dc4-e6c38abf6aab",
+      "methodBodies": 78,
+      "enteredInBenchmarksOrTests": 49,
+      "enteredInCsCheckHosts": 36,
+      "directAllocationSites": 14,
+      "completedInBenchmarksOrTests": 10,
+      "mostSampledProductLeaf": "NuStreamDocs.Feed.FeedWriter::WriteElement",
+      "leafSamples": 2,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Feed.FeedWriter.WriteRss(class NuStreamDocs.Feed.FeedOptions,class NuStreamDocs.Blog.Common.BlogPost[],value class System.DateTimeOffset\u0026,bool)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 2,
+        "estimatedByteWeight": 283248
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Feedback",
+      "sha256": "1ADE0ECA16F9FC5828979EC3D6ECDB2AE5B487F558E6D5E9EE52235AD9A0A41C",
+      "releaseMvid": "08c1606a-adfe-446c-a92e-609ec25661b9",
+      "methodBodies": 45,
+      "enteredInBenchmarksOrTests": 30,
+      "enteredInCsCheckHosts": 26,
+      "directAllocationSites": 8,
+      "completedInBenchmarksOrTests": 5,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Fonts",
+      "sha256": "F70C6327DAF77E5FF37966BEF7DB43ECD27F3440599B48ED1F8B667EEB135A3A",
+      "releaseMvid": "05124ad8-75d1-4cc7-880c-f1fc8925c47d",
+      "methodBodies": 374,
+      "enteredInBenchmarksOrTests": 228,
+      "enteredInCsCheckHosts": 203,
+      "directAllocationSites": 83,
+      "completedInBenchmarksOrTests": 55,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Fonts.FontsPlugin.BuildFontAssetPath(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,value class NuStreamDocs.Common.PathSegment)",
+        "allocatedType": "System.String",
+        "allocationTicks": 1,
+        "estimatedByteWeight": 106064
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.GitInfo",
+      "sha256": "E1D8CFD547E7C1C4769842541168D03120C1A4B1A2483595DE311E296AF31382",
+      "releaseMvid": "12c77efd-4997-4a6d-a86c-cecd8a9166ca",
+      "methodBodies": 118,
+      "enteredInBenchmarksOrTests": 85,
+      "enteredInCsCheckHosts": 50,
+      "directAllocationSites": 28,
+      "completedInBenchmarksOrTests": 16,
+      "mostSampledProductLeaf": "NuStreamDocs.GitInfo.GitInfoHtmlRewriter::RewritePage",
+      "leafSamples": 1,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.GitInfo.GitLogParser.RecordFileTouch(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,int32,class System.Collections.Generic.Dictionary\u00602\u003Cunsigned int8[],class Accumulator\u003E)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 2,
+        "estimatedByteWeight": 213200
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Glossary",
+      "sha256": "570905BAC57F805BCAB2D5675A0BD4103877331ECDE5D5A5D5415E8B14D5D869",
+      "releaseMvid": "92e8b8e7-68f9-4323-90dd-cfb8ea85d0e4",
+      "methodBodies": 113,
+      "enteredInBenchmarksOrTests": 82,
+      "enteredInCsCheckHosts": 50,
+      "directAllocationSites": 28,
+      "completedInBenchmarksOrTests": 19,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Glossary.GlossaryPageWriter.WriteMarkdown(class System.Buffers.IBufferWriter\u00601\u003Cunsigned int8\u003E,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,value class System.ReadOnlySpan\u00601\u003Cvalue class NuStreamDocs.Glossary.GlossaryEntry\u003E)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 2,
+        "estimatedByteWeight": 215680
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Highlight",
+      "sha256": "1CAB45EF6A7D64C1477AD3C055A35C02EC466AC021F9BBB2FC211E1FDC1D0A5E",
+      "releaseMvid": "2410853f-1781-4bc6-876e-a63916fe214a",
+      "methodBodies": 1319,
+      "enteredInBenchmarksOrTests": 1127,
+      "enteredInCsCheckHosts": 1067,
+      "directAllocationSites": 951,
+      "completedInBenchmarksOrTests": 927,
+      "mostSampledProductLeaf": "NuStreamDocs.Highlight.Lexer::StepOnce",
+      "leafSamples": 102,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Highlight.HighlightEmitter\u002BEmitSink.OnToken(int32,int32,value class NuStreamDocs.Highlight.TokenClass)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 55,
+        "estimatedByteWeight": 12732112
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.I18n",
+      "sha256": "166ED2BC24051BC375AD4E9046FB18AC4F3E8B52423F897F4A7B1460DB699806",
+      "releaseMvid": "9549fda5-1b02-419b-b569-1c3dd5abba8a",
+      "methodBodies": 139,
+      "enteredInBenchmarksOrTests": 96,
+      "enteredInCsCheckHosts": 67,
+      "directAllocationSites": 30,
+      "completedInBenchmarksOrTests": 16,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.I18n.I18nSitemapEnricher.Enrich(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,class System.Collections.Generic.Dictionary\u00602\u003Cunsigned int8[],value class NuStreamDocs.I18n.LocaleAlternateLink[]\u003E,value class NuStreamDocs.Common.ApiCompatString)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 3,
+        "estimatedByteWeight": 372184
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Icons.FontAwesome",
+      "sha256": "1708FE2F6A9297739739E8AB7F0FCFEC5119BAB2376C5C096D2679AD765BD248",
+      "releaseMvid": "442e46e1-209b-460c-afe2-036865233820",
+      "methodBodies": 29,
+      "enteredInBenchmarksOrTests": 18,
+      "enteredInCsCheckHosts": 6,
+      "directAllocationSites": 5,
+      "completedInBenchmarksOrTests": 2,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Icons.Material",
+      "sha256": "5188F281822D63727396591C5D7C3CF1229A413D7082627B668BD6D96C590992",
+      "releaseMvid": "f07d35c4-c795-4ede-9e81-7b2d55531208",
+      "methodBodies": 29,
+      "enteredInBenchmarksOrTests": 18,
+      "enteredInCsCheckHosts": 9,
+      "directAllocationSites": 5,
+      "completedInBenchmarksOrTests": 2,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Icons.MaterialDesign",
+      "sha256": "BA52CC8D2A074239E45D061CC5BACE86EADA1A957E66EE703317B32FA941DF57",
+      "releaseMvid": "30d6130d-11b7-4393-899b-324d5075ed09",
+      "methodBodies": 28,
+      "enteredInBenchmarksOrTests": 28,
+      "enteredInCsCheckHosts": 26,
+      "directAllocationSites": 5,
+      "completedInBenchmarksOrTests": 5,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Icons.MaterialDesign.MdiIconLookupBuilder.Add(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 4,
+        "estimatedByteWeight": 436520
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Images",
+      "sha256": "D287136720CEAE1F001B6BB8258E4EEFFB34AF652ACE0C920F6EB4E4757F83C1",
+      "releaseMvid": "69c26ed2-f518-4d3b-ba11-2ab13c1ec54f",
+      "methodBodies": 127,
+      "enteredInBenchmarksOrTests": 101,
+      "enteredInCsCheckHosts": 64,
+      "directAllocationSites": 17,
+      "completedInBenchmarksOrTests": 6,
+      "mostSampledProductLeaf": "NuStreamDocs.Images.ImagesHtmlRewriter::TryFindStandaloneParagraph",
+      "leafSamples": 1,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Images.ImagesPlugin.ProbeFileDimensions(class System.String)",
+        "allocatedType": "System.IO.FileStream",
+        "allocationTicks": 1,
+        "estimatedByteWeight": 107640
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Keys",
+      "sha256": "E36BE4FC201312EC1B0856C2E575A613E1F2C07F0F052FE6290A93CCA01FDBDB",
+      "releaseMvid": "9743c092-2f70-44a0-a566-1df3615cf3c0",
+      "methodBodies": 38,
+      "enteredInBenchmarksOrTests": 26,
+      "enteredInCsCheckHosts": 22,
+      "directAllocationSites": 6,
+      "completedInBenchmarksOrTests": 4,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Layouts",
+      "sha256": "E9E73F41A44DE9287CB9B121F5D72E535C0B79145BF49A4291DAA5CB0506DFC9",
+      "releaseMvid": "4b05af00-880b-4215-8c0e-c4491361fc29",
+      "methodBodies": 208,
+      "enteredInBenchmarksOrTests": 120,
+      "enteredInCsCheckHosts": 100,
+      "directAllocationSites": 37,
+      "completedInBenchmarksOrTests": 22,
+      "mostSampledProductLeaf": "NuStreamDocs.Layouts.LayoutRenderer::RenderRange",
+      "leafSamples": 1,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Layouts.LayoutRenderer.Write(class System.Buffers.IBufferWriter\u00601\u003Cunsigned int8\u003E,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 8,
+        "estimatedByteWeight": 1082208
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Lightbox",
+      "sha256": "C4FFAC6A06CD6130F53B5F4B3313BC6F4BB612C78A7DFE690C878A8202ACD429",
+      "releaseMvid": "a57c6d22-889b-4c6c-a47b-2addd0fd4136",
+      "methodBodies": 46,
+      "enteredInBenchmarksOrTests": 34,
+      "enteredInCsCheckHosts": 29,
+      "directAllocationSites": 8,
+      "completedInBenchmarksOrTests": 5,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.LinkValidator",
+      "sha256": "8E124639CC57BD49E4FB46E96254AC64C08D649CF48FCDD121709EB58EAF0E68",
+      "releaseMvid": "08a69d7f-2957-45ab-9ae9-5227bb1a741c",
+      "methodBodies": 289,
+      "enteredInBenchmarksOrTests": 209,
+      "enteredInCsCheckHosts": 178,
+      "directAllocationSites": 74,
+      "completedInBenchmarksOrTests": 62,
+      "mostSampledProductLeaf": "NuStreamDocs.LinkValidator.AssetReferenceValidator\u002BPageContext::Normalize",
+      "leafSamples": 5,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.LinkValidator.InternalLinkValidator\u002BPageContext.BuildDiagnostic(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E)",
+        "allocatedType": "System.String",
+        "allocationTicks": 84,
+        "estimatedByteWeight": 8951536
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Llms",
+      "sha256": "420863CDDECD602356E5E3DA4B2A5F23349141B47C54C663D69AAB67E5A2491B",
+      "releaseMvid": "40a14069-dcd3-445f-b319-350fedf431bc",
+      "methodBodies": 104,
+      "enteredInBenchmarksOrTests": 69,
+      "enteredInCsCheckHosts": 48,
+      "directAllocationSites": 21,
+      "completedInBenchmarksOrTests": 8,
+      "mostSampledProductLeaf": "NuStreamDocs.Llms.LlmsMarkdownExtractor::ExtractSummary",
+      "leafSamples": 1,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Llms.LlmsMarkdownExtractor.TryCreateEntry(value class NuStreamDocs.Common.FilePath\u0026,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,bool,value class NuStreamDocs.Llms.LlmsOptions\u0026,value class NuStreamDocs.Llms.LlmsPageEntry\u0026)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 3,
+        "estimatedByteWeight": 319800
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Macros",
+      "sha256": "041F6E03AC697933C6D1E330AC3B41EF682762DCD380B851A7CE4332985758EC",
+      "releaseMvid": "0887fa1d-7060-45ef-9e89-bcf363d3add0",
+      "methodBodies": 68,
+      "enteredInBenchmarksOrTests": 48,
+      "enteredInCsCheckHosts": 30,
+      "directAllocationSites": 22,
+      "completedInBenchmarksOrTests": 12,
+      "mostSampledProductLeaf": "NuStreamDocs.Macros.MacrosScanner::Rewrite",
+      "leafSamples": 1,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.MagicLink",
+      "sha256": "41842681BAF0EA27AECFDE07E3C5EDEF8EEB480481A8DD153B8B57BB1AAC903A",
+      "releaseMvid": "cc6ccdfa-72e9-444d-9b9e-17d33e5caa0e",
+      "methodBodies": 46,
+      "enteredInBenchmarksOrTests": 33,
+      "enteredInCsCheckHosts": 25,
+      "directAllocationSites": 7,
+      "completedInBenchmarksOrTests": 3,
+      "mostSampledProductLeaf": "NuStreamDocs.MagicLink.MagicLinkRewriter::Rewrite",
+      "leafSamples": 14,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.MagicLink.MagicLinkRewriter.Rewrite(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,class System.Buffers.IBufferWriter\u00601\u003Cunsigned int8\u003E,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,bool)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 20,
+        "estimatedByteWeight": 11739112
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Markdown.Common",
+      "sha256": "2F51B2A58B802631C6780DA235A1C8A675F723917903A33318F6E7AB9184221E",
+      "releaseMvid": "671b1f1c-4bdd-4ea8-a7d6-e68a39e6a880",
+      "methodBodies": 119,
+      "enteredInBenchmarksOrTests": 95,
+      "enteredInCsCheckHosts": 87,
+      "directAllocationSites": 7,
+      "completedInBenchmarksOrTests": 5,
+      "mostSampledProductLeaf": "NuStreamDocs.Markdown.Common.HtmlEntityDecoder::DecodeInto",
+      "leafSamples": 39,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Markdown.Common.CodeAwareRewriter.Run(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,class System.Buffers.IBufferWriter\u00601\u003Cunsigned int8\u003E,class NuStreamDocs.Markdown.Common.TryRewriteAt,class System.Buffers.SearchValues\u00601\u003Cunsigned int8\u003E)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 20,
+        "estimatedByteWeight": 9951624
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.MarkdownExtensions",
+      "sha256": "F3C67770495AF9A7C8AE120905EE7DBEDD42637B2317937A669101669603476E",
+      "releaseMvid": "98d2d040-d8e8-4857-97d4-70aa1e85081c",
+      "methodBodies": 564,
+      "enteredInBenchmarksOrTests": 438,
+      "enteredInCsCheckHosts": 363,
+      "directAllocationSites": 68,
+      "completedInBenchmarksOrTests": 38,
+      "mostSampledProductLeaf": "NuStreamDocs.MarkdownExtensions.Footnotes.FootnotesRewriter::CollectAndStripDefs",
+      "leafSamples": 8,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.MarkdownExtensions.CheckList.CheckListRewriter.Rewrite(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,class System.Buffers.IBufferWriter\u00601\u003Cunsigned int8\u003E)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 14,
+        "estimatedByteWeight": 6361224
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Mermaid",
+      "sha256": "F297A4E46E69AF362659AE2D133703496463C5952D7A4B7BC2E84817336F5773",
+      "releaseMvid": "4f19dc25-58ba-442b-ad92-a52c84bb89d3",
+      "methodBodies": 45,
+      "enteredInBenchmarksOrTests": 32,
+      "enteredInCsCheckHosts": 24,
+      "directAllocationSites": 7,
+      "completedInBenchmarksOrTests": 4,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Mermaid.MermaidRetagger.Retag(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,class System.Buffers.IBufferWriter\u00601\u003Cunsigned int8\u003E)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 18,
+        "estimatedByteWeight": 3117832
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Metadata",
+      "sha256": "A6187A10A8D41651FF35D60FAC76911C6570FF8D57EB7FE40CD9B8C3F72A25E6",
+      "releaseMvid": "98990fde-b496-46fd-8802-227f2d0bfd14",
+      "methodBodies": 50,
+      "enteredInBenchmarksOrTests": 35,
+      "enteredInCsCheckHosts": 26,
+      "directAllocationSites": 14,
+      "completedInBenchmarksOrTests": 10,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Metadata.MetadataCollector.ReadDirectoryFiles(value class NuStreamDocs.Common.DirectoryPath\u0026,value class NuStreamDocs.Common.PathSegment\u0026,value class System.Threading.CancellationToken)",
+        "allocatedType": "System.String",
+        "allocationTicks": 2,
+        "estimatedByteWeight": 213200
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Nav",
+      "sha256": "B4950EAFF6555A2665AAA98A445FFBDE0D54397646FD9802BE51CD862A3B0D3F",
+      "releaseMvid": "f3a113e5-e879-4198-8de1-5c4c0645562e",
+      "methodBodies": 389,
+      "enteredInBenchmarksOrTests": 303,
+      "enteredInCsCheckHosts": 222,
+      "directAllocationSites": 94,
+      "completedInBenchmarksOrTests": 77,
+      "mostSampledProductLeaf": "NuStreamDocs.Nav.NavPlugin::AppendFileStats",
+      "leafSamples": 1,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Nav.NavTreeBuilder.BuildSection(value class NuStreamDocs.Common.DirectoryPath\u0026,value class NuStreamDocs.Common.DirectoryPath\u0026,class Microsoft.Extensions.FileSystemGlobbing.Matcher,value class NuStreamDocs.Nav.NavOptions\u0026,bool,class Microsoft.Extensions.Logging.ILogger,value class NuStreamDocs.Nav.PagesFile\u0026)",
+        "allocatedType": "System.String",
+        "allocationTicks": 14,
+        "estimatedByteWeight": 1494320
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Optimize",
+      "sha256": "A3A2F9806B7489059F6E4E15BC717D372095FC525F2ACCF27A9619D34D5C1626",
+      "releaseMvid": "1589fa34-f09f-4883-868e-7ff32d227781",
+      "methodBodies": 160,
+      "enteredInBenchmarksOrTests": 112,
+      "enteredInCsCheckHosts": 84,
+      "directAllocationSites": 45,
+      "completedInBenchmarksOrTests": 29,
+      "mostSampledProductLeaf": "NuStreamDocs.Optimize.HtmlMinifier::Minify",
+      "leafSamples": 12,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Optimize.AssetMinifyPlugin\u002B\u003CMinifyFileAsync\u003Ed__8.MoveNext()",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 3,
+        "estimatedByteWeight": 376040
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Playgrounds",
+      "sha256": "8B4E88ED2059A6249D7C7EDDD38392A13AD13E2E1B823933D509233AC046F321",
+      "releaseMvid": "92dbb6f0-6ce4-4d84-b9e6-702b4523c113",
+      "methodBodies": 132,
+      "enteredInBenchmarksOrTests": 81,
+      "enteredInCsCheckHosts": 65,
+      "directAllocationSites": 17,
+      "completedInBenchmarksOrTests": 8,
+      "mostSampledProductLeaf": "NuStreamDocs.Playgrounds.PlaygroundsHtmlRewriter::RenderWidget",
+      "leafSamples": 2,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Privacy",
+      "sha256": "3F7B739A21F5DB902567DFB798997A788C4F35EA9A411253B375DBFDF70D18A5",
+      "releaseMvid": "e0f9e090-1ba7-404b-868d-8b0e282c6834",
+      "methodBodies": 459,
+      "enteredInBenchmarksOrTests": 308,
+      "enteredInCsCheckHosts": 218,
+      "directAllocationSites": 118,
+      "completedInBenchmarksOrTests": 66,
+      "mostSampledProductLeaf": "NuStreamDocs.Privacy.Bytes.UrlScanLoop::RunAudit",
+      "leafSamples": 2,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Privacy.ExternalUrlScanner.Rewrite(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,class NuStreamDocs.Privacy.ExternalAssetRegistry,class NuStreamDocs.Privacy.HostFilter)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 9,
+        "estimatedByteWeight": 1118504
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.ReadingTime",
+      "sha256": "D0C83D4C000E5F5D16B636DDB6ABE4CA7571BBA44A81E5691450A5248AC8B8FE",
+      "releaseMvid": "cb4f79e1-edd2-4f61-9c2c-8d3aa1d8f8c8",
+      "methodBodies": 39,
+      "enteredInBenchmarksOrTests": 26,
+      "enteredInCsCheckHosts": 17,
+      "directAllocationSites": 7,
+      "completedInBenchmarksOrTests": 4,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Redirects",
+      "sha256": "3B92417279A8D837D050A4AD4C461071B5DFFFAA64236DCDBEEEED06DA4C4D68",
+      "releaseMvid": "b3fa0bf3-fc60-4d0b-93bc-9b16a3876046",
+      "methodBodies": 125,
+      "enteredInBenchmarksOrTests": 79,
+      "enteredInCsCheckHosts": 51,
+      "directAllocationSites": 41,
+      "completedInBenchmarksOrTests": 25,
+      "mostSampledProductLeaf": "NuStreamDocs.Redirects.HeadersFileWriter::WriteHeadersFile",
+      "leafSamples": 4,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Redirects.RedirectsPlugin\u002B\u003CWriteMetaRefreshPagesAsync\u003Ed__24.MoveNext()",
+        "allocatedType": "System.String",
+        "allocationTicks": 1,
+        "estimatedByteWeight": 107368
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Search",
+      "sha256": "FD661E3FB8DB6E3A3C69C15DCECE838B240650DDC416F4BD8666884C9618B1DB",
+      "releaseMvid": "25f6a382-9e23-43fd-bb73-e6b9ebb47092",
+      "methodBodies": 74,
+      "enteredInBenchmarksOrTests": 61,
+      "enteredInCsCheckHosts": 40,
+      "directAllocationSites": 16,
+      "completedInBenchmarksOrTests": 14,
+      "mostSampledProductLeaf": "NuStreamDocs.Search.HtmlTextExtractor::ExtractInto",
+      "leafSamples": 47,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Search.SearchPluginBase.Scan(value class NuStreamDocs.Plugins.PageScanContext\u0026)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 118,
+        "estimatedByteWeight": 16089832
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Search.Lunr",
+      "sha256": "06F6C178BE7974BE53D0D29BF213AC35172FF741CCF5FF64A506063936F1064D",
+      "releaseMvid": "78319726-1919-4390-9ec7-3323e7947b46",
+      "methodBodies": 115,
+      "enteredInBenchmarksOrTests": 78,
+      "enteredInCsCheckHosts": 52,
+      "directAllocationSites": 38,
+      "completedInBenchmarksOrTests": 13,
+      "mostSampledProductLeaf": "NuStreamDocs.Search.Lunr.LunrIndexWriter::WriteIndex",
+      "leafSamples": 1,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Search.Pagefind",
+      "sha256": "F0F96B346BCE60FCB2696265401EA3FAFCAA8B3E81F68C0814056AD3DC50806B",
+      "releaseMvid": "3523bde7-8a04-4914-b455-1fb15f8d644e",
+      "methodBodies": 165,
+      "enteredInBenchmarksOrTests": 123,
+      "enteredInCsCheckHosts": 80,
+      "directAllocationSites": 47,
+      "completedInBenchmarksOrTests": 23,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Search.Sqlite",
+      "sha256": "DC5DFCC869B56062171130E86A1E4B2C5D16083FF7096244C2074B65273D62DD",
+      "releaseMvid": "d8dfc03a-08ee-474b-b7c3-e1cbf558b0a5",
+      "methodBodies": 105,
+      "enteredInBenchmarksOrTests": 75,
+      "enteredInCsCheckHosts": 47,
+      "directAllocationSites": 34,
+      "completedInBenchmarksOrTests": 12,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Serve",
+      "sha256": "4CEDD23C0F430FAD6B81AEC5445B133FA9D89D2742F5F2DA29E6226E0B45DA0B",
+      "releaseMvid": "95c6e56a-448e-436a-b6dd-6e03b1ba69c1",
+      "methodBodies": 139,
+      "enteredInBenchmarksOrTests": 111,
+      "enteredInCsCheckHosts": 92,
+      "directAllocationSites": 44,
+      "completedInBenchmarksOrTests": 36,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Serve.WatchLoop..ctor(value class NuStreamDocs.Common.DirectoryPath,value class System.Nullable\u00601\u003Cvalue class NuStreamDocs.Common.DirectoryPath\u003E,int32,class System.String[],class Microsoft.Extensions.Logging.ILogger)",
+        "allocatedType": "System.Threading.ReaderWriterLockSlim",
+        "allocationTicks": 1,
+        "estimatedByteWeight": 108864
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Sitemap",
+      "sha256": "318BB8688C2DD9CD22723074288A2C7E1B7BE8D4065167CBD6AC27DCCE35FC9C",
+      "releaseMvid": "c5929d6d-d65f-4f14-999b-4d3b51fde23a",
+      "methodBodies": 80,
+      "enteredInBenchmarksOrTests": 62,
+      "enteredInCsCheckHosts": 47,
+      "directAllocationSites": 24,
+      "completedInBenchmarksOrTests": 19,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Sitemap.SitemapWriter.WriteSitemap(value class NuStreamDocs.Common.DirectoryPath\u0026,unsigned int8[],unsigned int8[][])",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 4,
+        "estimatedByteWeight": 457224
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.SmartSymbols",
+      "sha256": "F89140871CFD07D7D9FF32FB5F62BA5FB0F03BBBE0D10C536ADC03C70F207BEF",
+      "releaseMvid": "4a4a624d-b7a5-44e3-a07b-204fa10fa2e4",
+      "methodBodies": 42,
+      "enteredInBenchmarksOrTests": 40,
+      "enteredInCsCheckHosts": 35,
+      "directAllocationSites": 3,
+      "completedInBenchmarksOrTests": 2,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Snippets",
+      "sha256": "07720F78E79A3D4B099BF4686582638189C54E600A4D464A867ED9642A4CABFF",
+      "releaseMvid": "84046421-6ed5-4578-8eea-3391e1b454ad",
+      "methodBodies": 39,
+      "enteredInBenchmarksOrTests": 34,
+      "enteredInCsCheckHosts": 24,
+      "directAllocationSites": 11,
+      "completedInBenchmarksOrTests": 7,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Social",
+      "sha256": "00B44687E453EEB141C5050545B669FDEFD4BD4DAF305BD380904BF317B33B58",
+      "releaseMvid": "fbdd2d3b-6af8-4bb1-bd54-d174470891a1",
+      "methodBodies": 150,
+      "enteredInBenchmarksOrTests": 102,
+      "enteredInCsCheckHosts": 72,
+      "directAllocationSites": 27,
+      "completedInBenchmarksOrTests": 13,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Social.SocialPlugin.PostRender(value class NuStreamDocs.Plugins.PagePostRenderContext\u0026)",
+        "allocatedType": "System.Object[]",
+        "allocationTicks": 1,
+        "estimatedByteWeight": 107128
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.SphinxInventory",
+      "sha256": "5EA19D1EA301699EBD0459422DA8A5B9FBAB9FE52232C7908BC01EA927BD7538",
+      "releaseMvid": "6d33af17-ef87-4112-abcb-6993499e160f",
+      "methodBodies": 43,
+      "enteredInBenchmarksOrTests": 29,
+      "enteredInCsCheckHosts": 24,
+      "directAllocationSites": 12,
+      "completedInBenchmarksOrTests": 8,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.SphinxInventory.SphinxInventoryWriter.Write(value class NuStreamDocs.Common.FilePath\u0026,class NuStreamDocs.SphinxInventory.SphinxInventoryOptions,class NuStreamDocs.Autorefs.AutorefsRegistry)",
+        "allocatedType": "System.IO.Strategies.UnixFileStreamStrategy",
+        "allocationTicks": 1,
+        "estimatedByteWeight": 106000
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.SuperFences",
+      "sha256": "0C0D8F6D6323C1995D35CA8A15905729C19389287C71CD7AC2E0F1350F53C3C2",
+      "releaseMvid": "b5a537ac-3440-49f5-a5ea-35173044e013",
+      "methodBodies": 18,
+      "enteredInBenchmarksOrTests": 16,
+      "enteredInCsCheckHosts": 9,
+      "directAllocationSites": 3,
+      "completedInBenchmarksOrTests": 2,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.TableSort",
+      "sha256": "367D1E845A7577D1E047585C77F537D5AE03527A509ED2B7AB2D68FC57CCC6FD",
+      "releaseMvid": "12baced8-84fc-462d-b85f-115b874cd514",
+      "methodBodies": 45,
+      "enteredInBenchmarksOrTests": 31,
+      "enteredInCsCheckHosts": 28,
+      "directAllocationSites": 10,
+      "completedInBenchmarksOrTests": 7,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Tags",
+      "sha256": "4D6E35AF89DE7FF09167897D026D2DBBB79BC3A8D0F5D777FF1BEBD6EEA31DC2",
+      "releaseMvid": "78db4f7c-1ac9-42e4-9214-2a34ada78cc1",
+      "methodBodies": 86,
+      "enteredInBenchmarksOrTests": 60,
+      "enteredInCsCheckHosts": 52,
+      "directAllocationSites": 24,
+      "completedInBenchmarksOrTests": 20,
+      "mostSampledProductLeaf": "NuStreamDocs.Tags.TagsFrontmatterReader::ParseUnbufferedTail",
+      "leafSamples": 1,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Tags.TagsFrontmatterReader.ParseUnbufferedTail(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,bool,int32,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,value class System.ReadOnlySpan\u00601\u003Cvalue class System.ValueTuple\u00602\u003Cint32,int32\u003E\u003E,value class System.ReadOnlySpan\u00601\u003Cvalue class System.ValueTuple\u00602\u003Cint32,int32\u003E\u003E)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 8,
+        "estimatedByteWeight": 830144
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Templating",
+      "sha256": "614F96F0AD76197E5B8C0A10DCB33B60AA842C6F4D54246D937B074608CD564B",
+      "releaseMvid": "c1d98d94-a859-426b-ba42-fd0f8e220bed",
+      "methodBodies": 90,
+      "enteredInBenchmarksOrTests": 70,
+      "enteredInCsCheckHosts": 66,
+      "directAllocationSites": 14,
+      "completedInBenchmarksOrTests": 12,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Theme.Common",
+      "sha256": "F17CC1C3047174F5168EEE437777599E985232F3FFE7DD026DC2E17D4DED56D3",
+      "releaseMvid": "150caebf-77b6-4e7d-abc6-75fc2aa5d6d9",
+      "methodBodies": 152,
+      "enteredInBenchmarksOrTests": 141,
+      "enteredInCsCheckHosts": 132,
+      "directAllocationSites": 33,
+      "completedInBenchmarksOrTests": 32,
+      "mostSampledProductLeaf": "NuStreamDocs.Theme.Common.IconShortcodeRewriter::WriteWithUnderscores",
+      "leafSamples": 1,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Theme.Common.IconShortcodeRewriter.Rewrite(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,class System.Buffers.IBufferWriter\u00601\u003Cunsigned int8\u003E,value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E,class NuStreamDocs.Theme.Common.IIconResolver)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 8,
+        "estimatedByteWeight": 4143160
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Theme.Material",
+      "sha256": "633B0D8DE1B351BE48175223C1A190E13BF6C4E8F6132B1E2E3AF808FAABCB12",
+      "releaseMvid": "f311c628-77f6-4a5b-8814-ec4249ecf706",
+      "methodBodies": 122,
+      "enteredInBenchmarksOrTests": 83,
+      "enteredInCsCheckHosts": 46,
+      "directAllocationSites": 43,
+      "completedInBenchmarksOrTests": 14,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Theme.Material3",
+      "sha256": "BDAE3F776BB1DB0868772F5750201B1BCA3CAD47925E8FB473FCD0749C99BE3E",
+      "releaseMvid": "5d999f27-c696-4dda-9626-fa69f0c32846",
+      "methodBodies": 158,
+      "enteredInBenchmarksOrTests": 106,
+      "enteredInCsCheckHosts": 64,
+      "directAllocationSites": 55,
+      "completedInBenchmarksOrTests": 15,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Toc",
+      "sha256": "E0CACC04AEEC90BBDACC11E0524CBDB0B7CA4D1DF7FC80F2E0633969269F5058",
+      "releaseMvid": "031b1e00-2d42-421a-9f5a-11f11004479a",
+      "methodBodies": 119,
+      "enteredInBenchmarksOrTests": 90,
+      "enteredInCsCheckHosts": 73,
+      "directAllocationSites": 12,
+      "completedInBenchmarksOrTests": 7,
+      "mostSampledProductLeaf": "NuStreamDocs.Toc.TocFragmentRenderer::WriteEscapedTitle",
+      "leafSamples": 3,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Toc.HeadingSlugifier.SlugifyToBytes(value class System.ReadOnlySpan\u00601\u003Cunsigned int8\u003E)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 4,
+        "estimatedByteWeight": 427432
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Transitions",
+      "sha256": "05D9FB2B18C0396EF40F7A3DD56B7F75E19D503A451264713374E9E4C5A8066E",
+      "releaseMvid": "18b8d1c3-58b6-40ee-9d3d-bb8ea6384bec",
+      "methodBodies": 61,
+      "enteredInBenchmarksOrTests": 40,
+      "enteredInCsCheckHosts": 37,
+      "directAllocationSites": 17,
+      "completedInBenchmarksOrTests": 5,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Transitions.TransitionsPlugin..ctor(value class NuStreamDocs.Transitions.TransitionsOptions\u0026)",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 2,
+        "estimatedByteWeight": 225080
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Versions",
+      "sha256": "DF136546749A41835506DE128E387A39AE8429D52048F8713C0A7ED45E8A873F",
+      "releaseMvid": "ee85e0aa-6af4-4ff7-9d62-6e36302aab3a",
+      "methodBodies": 77,
+      "enteredInBenchmarksOrTests": 51,
+      "enteredInCsCheckHosts": 37,
+      "directAllocationSites": 23,
+      "completedInBenchmarksOrTests": 13,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Versions.VersionsManifest.ReadEntry(value class System.Text.Json.Utf8JsonReader\u0026)",
+        "allocatedType": "System.String",
+        "allocationTicks": 3,
+        "estimatedByteWeight": 319800
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Videos",
+      "sha256": "E6A1C8422EEB485825134B1AAF6AA51E0933F1976E51B872BB612B5597E5309E",
+      "releaseMvid": "ad625308-2ddd-45b4-9298-5e61fdef8a89",
+      "methodBodies": 214,
+      "enteredInBenchmarksOrTests": 189,
+      "enteredInCsCheckHosts": 143,
+      "directAllocationSites": 20,
+      "completedInBenchmarksOrTests": 4,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": null
+    },
+    {
+      "assembly": "NuStreamDocs.Xrefs",
+      "sha256": "6A4359D0D155624C5FC820CAB3EFF79B18B35533D518D5DD1C89C3EE6504C203",
+      "releaseMvid": "996197d8-4a60-4e4a-976a-20dbbea1c73f",
+      "methodBodies": 87,
+      "enteredInBenchmarksOrTests": 50,
+      "enteredInCsCheckHosts": 40,
+      "directAllocationSites": 19,
+      "completedInBenchmarksOrTests": 13,
+      "mostSampledProductLeaf": null,
+      "leafSamples": 0,
+      "largestSampledAllocationGroup": {
+        "nearestMethod": "NuStreamDocs.Xrefs.XrefsPlugin\u002B\u003CReadImportBytesAsync\u003Ed__16.MoveNext()",
+        "allocatedType": "System.Byte[]",
+        "allocationTicks": 6,
+        "estimatedByteWeight": 674456
+      }
+    }
+  ]
+}

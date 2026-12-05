@@ -32,7 +32,8 @@ public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvi
     public ReadOnlySpan<byte> Name => "extra-assets"u8;
 
     /// <inheritdoc/>
-    public PluginPriority ConfigurePriority => PluginPriority.Normal;
+    /// <remarks>Publishes asset URLs before normal-band themes compose their head.</remarks>
+    public PluginPriority ConfigurePriority => new(PluginBand.Early);
 
     /// <inheritdoc/>
     public (FilePath Path, byte[] Bytes)[] StaticAssets => [.. Volatile.Read(ref _resolved).Assets];
@@ -174,12 +175,12 @@ public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvi
     {
         if (source.Kind is ExtraAssetSourceKind.Url)
         {
-            HtmlEscape.EscapeText(source.Url.AsSpan(), writer);
+            HtmlEscape.WriteEscapedChars(source.Url.AsSpan(), writer, preserveEntities: false);
             return;
         }
 
         writer.Write(AssetDirectoryUrlPrefixUtf8);
-        HtmlEscape.EscapeText(source.OutputName.AsSpan(), writer);
+        HtmlEscape.WriteEscapedChars(source.OutputName.AsSpan(), writer, preserveEntities: false);
     }
 
     /// <summary>Composes the asset's site-relative file path (<c>assets/extra/&lt;outputName&gt;</c>) via the project's <see cref="StringCompose"/> helper.</summary>

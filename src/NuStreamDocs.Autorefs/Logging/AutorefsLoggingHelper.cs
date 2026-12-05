@@ -22,11 +22,11 @@ internal static partial class AutorefsLoggingHelper
 
     /// <summary>Logs a resolved reference when the caller has enabled debug diagnostics.</summary>
     /// <param name="logger">Target logger.</param>
-    /// <param name="urlBytes">The url bytes.</param>
     /// <param name="id">UTF-8 reference ID bytes.</param>
+    /// <param name="targetPath">The decoded URL written for the reference.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void LogReferenceResolved(ILogger logger, ReadOnlySpan<byte> urlBytes, ReadOnlySpan<byte> id) =>
-        LogReferenceResolvedCore(logger, Encoding.UTF8.GetString(id), Encoding.UTF8.GetString(urlBytes));
+    internal static void LogReferenceResolved(ILogger logger, ReadOnlySpan<byte> id, ApiCompatString targetPath) =>
+        LogReferenceResolvedCore(logger, Encoding.UTF8.GetString(id), targetPath);
 
     /// <summary>Logs an unresolved reference.</summary>
     /// <param name="logger">Target logger.</param>

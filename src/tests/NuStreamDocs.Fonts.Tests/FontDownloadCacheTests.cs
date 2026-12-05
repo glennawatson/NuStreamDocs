@@ -4,6 +4,7 @@
 
 using System.Net;
 using System.Runtime.CompilerServices;
+using CsCheck;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Fonts.Tests;
@@ -16,6 +17,39 @@ public class FontDownloadCacheTests
 
     /// <summary>Environment variable selecting the default font cache.</summary>
     private const string CacheVariable = "NUSTREAMDOCS_FONTS_CACHE";
+
+    /// <summary>Distinct remote faces retain their exact original payload across independent offline cache instances.</summary>
+    /// <param name="cancellationToken">Cancels cache reads and writes.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task GeneratedRemoteFacesRemainAvailableOffline(CancellationToken cancellationToken)
+    {
+        const int Samples = 32;
+        const int MaximumBytes = 96;
+        await Gen.Select(Gen.Byte.Array[1, MaximumBytes], Gen.Byte.Array[1, MaximumBytes]).SampleAsync(
+            async (first, second) =>
+            {
+                using TempDir dir = new();
+                const string OtherUrl = $"{FontUrl}?variant=bold";
+                var requests = 0;
+                using FontHttpFixture http = new((request, _) =>
+                {
+                    requests++;
+                    var data = request.RequestUri!.AbsoluteUri == FontUrl ? first : second;
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(data) });
+                });
+                var online = new FontDownloadCache(dir.Root, false, http.Client);
+                _ = await online.GetAsync(FontUrl, cancellationToken);
+                _ = await online.GetAsync(OtherUrl, cancellationToken);
+                var offline = new FontDownloadCache(dir.Root, true, http.Client);
+                var secondRead = await offline.GetAsync(OtherUrl, cancellationToken);
+                var firstRead = await offline.GetAsync(FontUrl, cancellationToken);
+                const int DistinctFaces = 2;
+                return requests == DistinctFaces && firstRead.AsSpan().SequenceEqual(first) && secondRead.AsSpan().SequenceEqual(second);
+            },
+            iter: Samples,
+            threads: 1);
+    }
 
     /// <summary>A pre-populated cache file is returned without any network access.</summary>
     /// <returns>Async test.</returns>

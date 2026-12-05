@@ -16,7 +16,10 @@ internal static class PagefindBindScript
                                               (function () {
                                                 "use strict";
 
-                                                var PAGEFIND_LOADER = "/pagefind/pagefind.js";
+                                                /* The bind script is published under assets/javascripts, even when the site itself is below the host root. */
+                                                var script = document.currentScript;
+                                                var PAGEFIND_LOADER = new URL(script.getAttribute("data-pagefind-runtime") || "../../pagefind/pagefind.js", script.src).href;
+                                                var pagefindPromise;
 
                                                 /* Maximum results displayed in the dropdown. Pagefind already trims by relevance;
                                                    we cap to keep the panel scannable on small screens. */
@@ -61,6 +64,19 @@ internal static class PagefindBindScript
                                                   return 0;
                                                 }
 
+                                                function loadPagefind() {
+                                                  if (!pagefindPromise) {
+                                                    pagefindPromise = import(PAGEFIND_LOADER).catch(function (err) {
+                                                      /* Reset on failure so a retry triggers a fresh import. */
+                                                      pagefindPromise = null;
+                                                      throw err;
+                                                    });
+                                                  }
+                                                  return pagefindPromise;
+                                                }
+
+                                                loadPagefind().catch(function () {});
+
                                                 function bind() {
                                                   var query = byComponent("search-query");
                                                   var results = byComponent("search-list");
@@ -68,19 +84,6 @@ internal static class PagefindBindScript
                                                   if (!query || !results || !status) { return; }
 
                                                   var sectionPriorities = parseSectionPriorities();
-                                                  var pagefindPromise;
-
-                                                  function loadPagefind() {
-                                                    if (!pagefindPromise) {
-                                                      pagefindPromise = import(PAGEFIND_LOADER).catch(function (err) {
-                                                        /* Reset on failure so a retry triggers a fresh import. */
-                                                        pagefindPromise = null;
-                                                        throw err;
-                                                      });
-                                                    }
-                                                    return pagefindPromise;
-                                                  }
-
                                                   function clearResults() {
                                                     results.textContent = "";
                                                   }

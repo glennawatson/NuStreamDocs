@@ -2,6 +2,9 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Globalization;
+using System.Runtime.CompilerServices;
+
 namespace NuStreamDocs.Fonts.Tests;
 
 /// <summary>Coverage for <see cref="FontsourceProvider"/> (offline, fixture-fed).</summary>
@@ -133,6 +136,28 @@ public class FontsourceProviderTests
         await Assert.That(static () => FontsOptions.Default.AddFontsourceFont(FamilyBytes, ReadOnlySpan<byte>.Empty, NormalWeight))
             .Throws<ArgumentException>();
 
+    /// <summary>Only the integer uses the caller's number format; a composite formatter cannot rewrite URL fragments.</summary>
+    /// <returns>The asynchronous assertion.</returns>
+    [Test]
+    public async Task StylesheetUrlUsesOnlyTheCulturesNumberFormat()
+    {
+        var original = CultureInfo.CurrentCulture;
+        string? actual;
+        try
+        {
+            var culture = new UrlFormattingCulture();
+            culture.NumberFormat.NegativeSign = "minus";
+            CultureInfo.CurrentCulture = culture;
+            actual = FontsourceProvider.BuildStylesheetUrl(PackageId, LatestVersion, Subset, -NormalWeight, FontStyle.Italic).Value;
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+
+        await Assert.That(actual).IsEqualTo("https://cdn.jsdelivr.net/npm/@fontsource/jetbrains-mono@latest/latin-minus400-italic.css");
+    }
+
     /// <summary>Without explicit subsets, Fontsource reads the default Latin stylesheet.</summary>
     /// <param name="cancellationToken">Test cancellation token.</param>
     /// <returns>The asynchronous test.</returns>
@@ -147,5 +172,16 @@ public class FontsourceProviderTests
 
         var resources = await FontsourceProvider.Instance.ResolveAsync(face, [], cache, default, null, cancellationToken);
         await Assert.That(resources).IsEmpty();
+    }
+
+    /// <summary>Distinguishes normal numeric formatting from formatting arbitrary interpolation arguments.</summary>
+    private sealed class UrlFormattingCulture() : CultureInfo(string.Empty), ICustomFormatter
+    {
+        /// <inheritdoc/>
+        public override object? GetFormat(Type? formatType) => formatType == typeof(ICustomFormatter) ? this : base.GetFormat(formatType);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public string Format(string? format, object? arg, IFormatProvider? formatProvider) => "custom";
     }
 }

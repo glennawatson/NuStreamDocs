@@ -66,14 +66,9 @@ public sealed class PagefindSearchPlugin : SearchPluginBase, IStaticAssetProvide
     /// <inheritdoc/>
     protected override byte[] SectionPriorities => _options.SectionPriorities;
 
-    /// <summary>Gets the head snippet referencing the Pagefind WASM loader and the glue script.</summary>
-    /// <remarks>
-    /// Both tags bypass Cloudflare Rocket Loader to preserve the module resolution context required by dynamic imports.
-    /// </remarks>
-    private static ReadOnlySpan<byte> HeadExtraBytes => """
-           <script type="module" data-cfasync="false">import("/pagefind/pagefind.js").catch(()=>{});</script>
-           <script src="/assets/javascripts/pagefind-bind.js" defer data-cfasync="false"></script>
-           """u8;
+    /// <summary>Gets the bind script and the Pagefind runtime path relative to that script.</summary>
+    private static ReadOnlySpan<byte> HeadExtraBytes =>
+        """<script src="/assets/javascripts/pagefind-bind.js" data-pagefind-runtime="../../pagefind/pagefind.js" defer data-cfasync="false"></script>"""u8;
 
     /// <inheritdoc/>
     protected override async ValueTask OnIndexWrittenAsync(DirectoryPath siteRoot, CancellationToken cancellationToken)

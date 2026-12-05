@@ -132,6 +132,7 @@ public class RedirectsFuzzTests
     private static void ScanAliases(RedirectsPlugin plugin, string relativePath, byte[] source)
     {
         var context = new PageScanContext(relativePath, source, ""u8);
-        plugin.Scan(in context);
+        IPageScanPlugin scanner = plugin;
+        scanner.Scan(in context);
     }
 }

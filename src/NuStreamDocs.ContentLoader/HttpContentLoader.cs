@@ -142,7 +142,7 @@ public sealed class HttpContentLoader : IContentLoader
         }
         catch (HttpRequestException ex)
         {
-            ContentLoaderLoggingHelper.LogFetchFailed(_logger, "http", _url.Value, ex.Message);
+            ContentFetchLogging.LogFetchFailed(_logger, "http", _url.Value, ex.Message);
             throw new ContentLoaderException(
                 StringCompose.Concat("HTTP request to ", _url.Value, " failed: ", ex.Message),
                 ex);

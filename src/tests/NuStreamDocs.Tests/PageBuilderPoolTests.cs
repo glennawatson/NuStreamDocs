@@ -3,6 +3,8 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
+using CsCheck;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Tests;
@@ -18,6 +20,34 @@ public class PageBuilderPoolTests
 
     /// <summary>Initial Capacity used by the test cases.</summary>
     private const int InitialCapacity = 512;
+
+    /// <summary>Disposing a copied rental cannot clear or reissue a writer that another page owns.</summary>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void DisposingCopiedRentalKeepsActivePagesIndependent() =>
+        Gen.Select(Gen.Byte.Array[1, InitialCapacity], Gen.Bool).Sample(
+            static sample =>
+            {
+                var (content, disposeBeforeRent) = sample;
+                var original = PageBuilderPool.Rent();
+                var copy = original;
+                original.Dispose();
+                if (disposeBeforeRent)
+                {
+                    copy.Dispose();
+                }
+
+                using var page = PageBuilderPool.Rent();
+                page.Writer.Write(content);
+                copy.Dispose();
+                using var other = PageBuilderPool.Rent();
+                return !ReferenceEquals(page.Writer, other.Writer)
+                    && page.Writer.WrittenSpan.SequenceEqual(content)
+                    && other.Writer.WrittenCount == 0;
+            },
+            seed: "0000007mYRGG",
+            iter: RentalCount,
+            threads: 1);
 
     /// <summary>Rent + dispose returns the writer to the per-thread slot, so a follow-up rent reuses it.</summary>
     /// <returns>Async test.</returns>

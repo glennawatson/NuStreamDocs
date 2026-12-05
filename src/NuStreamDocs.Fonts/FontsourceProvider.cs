@@ -2,6 +2,8 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using NuStreamDocs.Common;
 
@@ -67,30 +69,22 @@ public sealed class FontsourceProvider : IFontProvider
     /// <returns>The stylesheet URL.</returns>
     internal static ApiCompatString BuildStylesheetUrl(string id, string version, string subset, int weight, FontStyle style)
     {
-        var sb = new StringBuilder("https://cdn.jsdelivr.net/npm/@fontsource/");
-        _ = sb.Append(id).Append('@').Append(version).Append('/').Append(subset).Append('-').Append(weight);
-        if (style == FontStyle.Italic)
-        {
-            _ = sb.Append("-italic");
-        }
-
-        _ = sb.Append(".css");
-        return sb.ToString();
+        var suffix = style == FontStyle.Italic ? "-italic.css" : ".css";
+        return string.Create(NumberFormatInfo.CurrentInfo, $"https://cdn.jsdelivr.net/npm/@fontsource/{id}@{version}/{subset}-{weight}{suffix}");
     }
 
     /// <summary>Lowercases ASCII and replaces spaces with hyphens to form a Fontsource package id.</summary>
     /// <param name="familyBytes">UTF-8 family name.</param>
     /// <returns>The package id string.</returns>
-    private static string FamilyId(byte[] familyBytes)
-    {
-        var chars = new char[familyBytes.Length];
-        for (var i = 0; i < familyBytes.Length; i++)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static string FamilyId(byte[] familyBytes) =>
+        string.Create(familyBytes.Length, familyBytes, static (chars, bytes) =>
         {
-            chars[i] = familyBytes[i] == (byte)' ' ? '-' : (char)AsciiByteHelpers.ToAsciiLowerByte(familyBytes[i]);
-        }
-
-        return new(chars);
-    }
+            for (var i = 0; i < bytes.Length; i++)
+            {
+                chars[i] = bytes[i] == (byte)' ' ? '-' : (char)AsciiByteHelpers.ToAsciiLowerByte(bytes[i]);
+            }
+        });
 
     /// <summary>Fetches one stylesheet, resolves its (relative) woff2 URL against the stylesheet URL, downloads it, and appends a resource.</summary>
     /// <param name="face">The declared face (its family name is reused).</param>

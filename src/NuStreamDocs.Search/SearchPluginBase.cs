@@ -72,6 +72,7 @@ public abstract class SearchPluginBase(ISearchEngine engine, ILogger logger) : I
     /// <inheritdoc/>
     public ValueTask ConfigureAsync(BuildConfigureContext context, CancellationToken cancellationToken)
     {
+        _documents.Clear();
         _outputRoot = context.OutputRoot;
         _useDirectoryUrls = context.UseDirectoryUrls;
         _manifestUrlBytes = BuildManifestUrlBytes(OutputSubdirectory, _engine.ManifestFileName);
@@ -125,26 +126,25 @@ public abstract class SearchPluginBase(ISearchEngine engine, ILogger logger) : I
         }
 
         DirectoryPath searchRoot = Path.Combine(root.Value, OutputSubdirectory);
-        var docs = FilterAndSort(_documents, MinTokenLength, out var count);
-        SearchLoggingHelper.LogIndexBuildStart(_logger, count, _engine.FormatName, searchRoot);
-        _ = searchRoot.Create();
+        var minimumLength = MinTokenLength;
+        var borrowedBytes = 0L;
+        SearchDocument[]? owned = null;
+        int count;
         if (_engine is ISearchSpanEngine spanEngine)
         {
-            PrimaryIndexPath = spanEngine.Write(searchRoot, docs.AsSpan(0, count));
+            (count, borrowedBytes) = WriteBorrowedIndex(spanEngine, searchRoot, minimumLength);
         }
         else
         {
-            if (count != docs.Length)
-            {
-                docs = docs.AsSpan(0, count).ToArray();
-            }
-
-            PrimaryIndexPath = _engine.Write(searchRoot, docs);
+            owned = FilterAndSort(_documents, minimumLength, out count);
+            PrepareIndexDirectory(searchRoot, count);
+            owned = count == owned.Length ? owned : owned.AsSpan(0, count).ToArray();
+            PrimaryIndexPath = _engine.Write(searchRoot, owned);
         }
 
         await OnIndexWrittenAsync(root, cancellationToken).ConfigureAwait(false);
 
-        var totalBytes = TotalContentBytes(docs.AsSpan(0, count));
+        var totalBytes = owned is null ? borrowedBytes : TotalContentBytes(owned);
         SearchLoggingHelper.LogIndexBuildComplete(_logger, count, totalBytes, searchRoot);
     }
 
@@ -172,34 +172,66 @@ public abstract class SearchPluginBase(ISearchEngine engine, ILogger logger) : I
     /// <returns>A snapshot whose first <paramref name="count"/> documents are ordinal-sorted.</returns>
     internal static SearchDocument[] FilterAndSort(ConcurrentBag<SearchDocument> bag, int minTokenLength, out int count)
     {
-        var min = Math.Max(0, minTokenLength);
         var docs = bag.ToArray();
-        count = 0;
-        while (count < docs.Length && docs[count].Text.Length >= min)
+        count = FilterAndSort(docs, minTokenLength);
+        return count is 0 ? [] : docs;
+    }
+
+    /// <summary>Copies an append-only collection if its size still matches the requested snapshot.</summary>
+    /// <param name="bag">The append-only scan results.</param>
+    /// <param name="destination">Buffer sized for at least the expected count.</param>
+    /// <param name="expectedCount">The count observed before getting the buffer.</param>
+    /// <returns>True when exactly the expected number of documents was copied.</returns>
+    internal static bool TryCopySnapshot(ConcurrentBag<SearchDocument> bag, SearchDocument[] destination, int expectedCount)
+    {
+        try
         {
-            count++;
+            bag.CopyTo(destination, 0);
+        }
+        catch (ArgumentException)
+        {
+            // Producers can fill the buffer between Count and CopyTo.
+            return false;
         }
 
-        // The retained prefix is already in place. Compact only after the first rejected item.
-        for (var i = count + 1; i < docs.Length; i++)
-        {
-            var doc = docs[i];
-            if (doc.Text.Length < min)
-            {
-                continue;
-            }
+        // The bag only grows. Equal counts before and after the copy prove its size was stable.
+        return bag.Count == expectedCount;
+    }
 
-            docs[count] = doc;
-            count++;
-        }
-
+    /// <summary>Captures scan results in a buffer for a synchronous consumer.</summary>
+    /// <param name="bag">Documents collected by the scan.</param>
+    /// <param name="count">Initial count on entry, exact snapshot length on return.</param>
+    /// <param name="pooled">Whether the caller must clear and return the buffer to the pool.</param>
+    /// <returns>The storage containing the snapshot.</returns>
+    internal static SearchDocument[] CaptureBorrowedSnapshot(ConcurrentBag<SearchDocument> bag, ref int count, out bool pooled)
+    {
+        pooled = false;
         if (count is 0)
         {
             return [];
         }
 
-        docs.AsSpan(0, count).Sort(static (a, b) => a.RelativeUrl.AsSpan().SequenceCompareTo(b.RelativeUrl.AsSpan()));
-        return docs;
+        var buffer = ArrayPool<SearchDocument>.Shared.Rent(count);
+        try
+        {
+            pooled = TryCopySnapshot(bag, buffer, count);
+            if (pooled)
+            {
+                return buffer;
+            }
+        }
+        finally
+        {
+            if (!pooled)
+            {
+                ArrayPool<SearchDocument>.Shared.Return(buffer, clearArray: true);
+            }
+        }
+
+        // Take a single atomic snapshot if callers scan concurrently with finalization.
+        var owned = bag.ToArray();
+        count = owned.Length;
+        return owned;
     }
 
     /// <summary>Snapshots the documents harvested so far; exposed for tests.</summary>
@@ -222,6 +254,36 @@ public abstract class SearchPluginBase(ISearchEngine engine, ILogger logger) : I
     /// <param name="writer">Sink for the rendered tags.</param>
     protected virtual void WriteEngineHeadExtra(IBufferWriter<byte> writer) => _ = writer;
 
+    /// <summary>Compacts and sorts the retained documents in place.</summary>
+    /// <param name="docs">Snapshot of the scanned documents.</param>
+    /// <param name="minTokenLength">Minimum text length to keep.</param>
+    /// <returns>The length of the sorted prefix.</returns>
+    private static int FilterAndSort(Span<SearchDocument> docs, int minTokenLength)
+    {
+        var min = Math.Max(0, minTokenLength);
+        var count = 0;
+        while (count < docs.Length && docs[count].Text.Length >= min)
+        {
+            count++;
+        }
+
+        // The retained prefix is already in place. Compact only after the first rejected item.
+        for (var i = count + 1; i < docs.Length; i++)
+        {
+            var doc = docs[i];
+            if (doc.Text.Length < min)
+            {
+                continue;
+            }
+
+            docs[count] = doc;
+            count++;
+        }
+
+        docs[..count].Sort(static (a, b) => a.RelativeUrl.AsSpan().SequenceCompareTo(b.RelativeUrl.AsSpan()));
+        return count;
+    }
+
     /// <summary>Emits the <c>nustreamdocs:search-section-priorities</c> meta tag when the option is non-empty.</summary>
     /// <param name="writer">Sink for the rendered tag.</param>
     /// <param name="priorities">UTF-8 priority string; empty no-ops.</param>
@@ -241,16 +303,12 @@ public abstract class SearchPluginBase(ISearchEngine engine, ILogger logger) : I
     /// <param name="markdownPath">Source-relative path (e.g. <c>guide/intro.md</c>).</param>
     /// <param name="useDirectoryUrls">True when the site emits directory-style URLs.</param>
     /// <returns>Root-relative rendered URL bytes.</returns>
-    private static byte[] ToHtmlUrl(in FilePath markdownPath, bool useDirectoryUrls)
+    private static byte[] ToHtmlUrl(in FilePath markdownPath, bool useDirectoryUrls) => useDirectoryUrls switch
     {
-        if (markdownPath.IsEmpty)
-        {
-            return [(byte)'/'];
-        }
-
-        var path = useDirectoryUrls ? markdownPath : markdownPath.WithExtension(".html");
-        return ServedUrlBytes.FromPath(path, useDirectoryUrls, true);
-    }
+        false => Utf8MarkdownUrl.FromPathWithHtmlExtension(markdownPath),
+        true when markdownPath.IsEmpty => [(byte)'/'],
+        _ => ServedUrlBytes.FromPath(markdownPath, true, true)
+    };
 
     /// <summary>Builds the site-relative manifest URL bytes; empty when the engine ships no fetchable manifest.</summary>
     /// <param name="outputSubdirectory">Site-relative search directory.</param>
@@ -284,5 +342,41 @@ public abstract class SearchPluginBase(ISearchEngine engine, ILogger logger) : I
         }
 
         return total;
+    }
+
+    /// <summary>Writes a stable snapshot to an engine that borrows its input.</summary>
+    /// <param name="engine">Span-based index writer.</param>
+    /// <param name="root">Absolute path to the index directory.</param>
+    /// <param name="minimumLength">Minimum text length to index.</param>
+    /// <returns>Indexed document count and content byte count.</returns>
+    private (int Count, long Bytes) WriteBorrowedIndex(ISearchSpanEngine engine, DirectoryPath root, int minimumLength)
+    {
+        var length = _documents.Count;
+        var documents = CaptureBorrowedSnapshot(_documents, ref length, out var pooled);
+        try
+        {
+            var snapshot = documents.AsSpan(0, length);
+            var count = FilterAndSort(snapshot, minimumLength);
+            var indexed = snapshot[..count];
+            PrepareIndexDirectory(root, count);
+            PrimaryIndexPath = engine.Write(root, indexed);
+            return (count, TotalContentBytes(indexed));
+        }
+        finally
+        {
+            if (pooled)
+            {
+                ArrayPool<SearchDocument>.Shared.Return(documents, clearArray: true);
+            }
+        }
+    }
+
+    /// <summary>Prepares the output directory for the index writer.</summary>
+    /// <param name="root">Absolute path to the index directory.</param>
+    /// <param name="count">Number of documents to index.</param>
+    private void PrepareIndexDirectory(DirectoryPath root, int count)
+    {
+        SearchLoggingHelper.LogIndexBuildStart(_logger, count, _engine.FormatName, root);
+        _ = root.Create();
     }
 }

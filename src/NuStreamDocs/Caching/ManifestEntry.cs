@@ -8,7 +8,7 @@ namespace NuStreamDocs.Caching;
 
 /// <summary>One entry in the build manifest, recording what was rendered previously so the next build can skip unchanged pages.</summary>
 /// <param name="RelativePath">Page path relative to the input root, forward-slashed.</param>
-/// <param name="ContentHash">16-byte ASCII lowercase hex digest of the source UTF-8 bytes.</param>
+/// <param name="ContentHash">Raw 8-byte xxHash3 digest of the source bytes.</param>
 /// <param name="OutputLengthBytes">Length of the previously emitted output file.</param>
 [System.Diagnostics.DebuggerDisplay("ManifestEntry: {ToString(),nq}")]
 public readonly record struct ManifestEntry(

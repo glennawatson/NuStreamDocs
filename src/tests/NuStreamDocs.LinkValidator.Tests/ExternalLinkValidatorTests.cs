@@ -3,10 +3,10 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading.RateLimiting;
 using CsCheck;
 using Microsoft.Extensions.Logging;
 using NuStreamDocs.Common;
@@ -76,27 +76,87 @@ public class ExternalLinkValidatorTests
         await Assert.That(diagnostics).IsEmpty();
     }
 
-    /// <summary>The two requests to one host take turns when its window grants one permit.</summary>
+    /// <summary>A transient response can recover only before the configured retry budget expires.</summary>
+    /// <param name="cancellationToken">Cancels validation.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task GeneratedRetryBudgetsMatchTransportAttempts(CancellationToken cancellationToken)
+    {
+        const int Samples = 12;
+        const int MaxFailures = 2;
+        await Gen.Select(Gen.Int[0, MaxFailures], Gen.Bool).SampleAsync(
+            async (failures, allowRetry) =>
+            {
+                var attempts = 0;
+                using ExternalHttpFixture fixture = new((_, _) =>
+                {
+                    attempts++;
+                    var status = attempts <= failures ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK;
+                    return Task.FromResult(new HttpResponseMessage(status));
+                });
+                var budget = allowRetry ? 1 : 0;
+                var options = ExternalLinkValidatorOptions.Default with { MaxRetries = budget };
+                var findings = await ExternalLinkValidator.ValidateAsync(ForLinks(FirstLink), options, fixture.Client, cancellationToken);
+                await Assert.That(attempts).IsEqualTo(1 + Math.Min(failures, budget));
+                await Assert.That(findings.Length).IsEqualTo(failures > budget ? 1 : 0);
+                if (findings.Length != 0)
+                {
+                    await Assert.That(findings[0].Link.Value).IsEqualTo(FirstLink);
+                    await Assert.That(findings[0].Message.Value).Contains("503");
+                }
+            },
+            iter: Samples,
+            threads: 1);
+    }
+
+    /// <summary>Requests to one host share its permit and wait for it before reaching the transport.</summary>
     /// <param name="cancellationToken">Test cancellation token.</param>
     /// <returns>The asynchronous test.</returns>
     [Test]
-    public async Task HostRequestsShareOneRateLimitWindow(CancellationToken cancellationToken)
+    public async Task HostRequestsWaitForASharedRateLimiter(CancellationToken cancellationToken)
     {
-        const int ExpectedMinimumGapMilliseconds = 400;
-        ConcurrentQueue<long> starts = new();
+        var sent = 0;
         using ExternalHttpFixture fixture = new((_, _) =>
         {
-            starts.Enqueue(Stopwatch.GetTimestamp());
+            _ = Interlocked.Increment(ref sent);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
         });
 
-        var options = ExternalLinkValidatorOptions.Default with { MaxRequestsPerHost = 1, WindowSeconds = 1 };
-        var diagnostics = await ExternalLinkValidator.ValidateAsync(ForLinks(FirstLink, SecondLink), options, fixture.Client, cancellationToken);
+        var options = ExternalLinkValidatorOptions.Default with { MaxRequestsPerHost = 1, MaxRetries = 0 };
+        ConcurrencyLimiter? limiter = null;
+        RateLimitLease? heldPermit = null;
+        var check = ExternalLinkValidator.ValidateAsync(
+            ForLinks(FirstLink, SecondLink),
+            options,
+            fixture.Client,
+            settings =>
+            {
+                var limiterOptions = new ConcurrencyLimiterOptions { PermitLimit = settings.MaxRequestsPerHost, QueueLimit = TwoRequests, QueueProcessingOrder = QueueProcessingOrder.OldestFirst };
+                ConcurrencyLimiter hostLimiter = new(limiterOptions);
+                if (limiter is null)
+                {
+                    limiter = hostLimiter;
+                    heldPermit = hostLimiter.AttemptAcquire();
+                }
+
+                return hostLimiter;
+            },
+            cancellationToken);
+
+        long? queued;
+        int sentBeforeRelease;
+        using (heldPermit)
+        {
+            // The calls reach the limiter before yielding, so both waits are visible while the permit is held.
+            queued = check.IsCompleted ? 0 : limiter?.GetStatistics()?.CurrentQueuedCount;
+            sentBeforeRelease = Volatile.Read(ref sent);
+        }
+
+        var diagnostics = await check;
+        await Assert.That(queued).IsEqualTo((long?)TwoRequests);
+        await Assert.That(sentBeforeRelease).IsEqualTo(0);
         await Assert.That(diagnostics).IsEmpty();
-        var timestamps = starts.ToArray();
-        await Assert.That(timestamps.Length).IsEqualTo(TwoRequests);
-        await Assert.That(Stopwatch.GetElapsedTime(timestamps[0], timestamps[^1]).TotalMilliseconds)
-            .IsGreaterThan(ExpectedMinimumGapMilliseconds);
+        await Assert.That(sent).IsEqualTo(TwoRequests);
     }
 
     /// <summary>No transport is contacted for an empty inventory or an already canceled run.</summary>

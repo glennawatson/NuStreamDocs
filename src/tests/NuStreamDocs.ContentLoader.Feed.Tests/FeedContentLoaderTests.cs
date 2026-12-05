@@ -4,8 +4,10 @@
 
 using System.Net;
 using System.Text;
+using CsCheck;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Common;
+using NuStreamDocs.ContentLoader.Tests;
 
 namespace NuStreamDocs.ContentLoader.Feed.Tests;
 
@@ -37,6 +39,52 @@ public class FeedContentLoaderTests
         <link rel="alternate" href="https://a.test/post"/><updated>2026-05-06T12:00:00Z</updated>
         <id>urn:uuid:1</id><content type="html">&lt;p&gt;Body&lt;/p&gt;</content></entry></feed>
         """u8;
+
+    /// <summary>The caller may rotate feed transports between requests, including after an unsuccessful response.</summary>
+    /// <param name="cancellationToken">Cancels feed loading and caller-side checks.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task GeneratedFeedRequestsUseOnlyTheirSuppliedTransport(CancellationToken cancellationToken)
+    {
+        const int MaximumRequests = 7;
+        const int Samples = 32;
+        await Gen.Bool.Array[1, MaximumRequests].SampleAsync(
+            async responses =>
+            {
+                using var good = new FeedHttpClientFixture([.. Rss], HttpStatusCode.OK);
+                using var absent = new FeedHttpClientFixture([], HttpStatusCode.NotFound);
+                var position = 0;
+                var endpoint = new Uri("https://feed.example.test/source");
+                HttpClient SelectClient()
+                {
+                    var client = responses[position] ? good.Client : absent.Client;
+                    position++;
+                    return client;
+                }
+
+                var loader = new FeedContentLoader(endpoint.AbsoluteUri, ExternalRoute, SelectClient, NullLogger.Instance);
+                foreach (var success in responses)
+                {
+                    if (success)
+                    {
+                        var pages = await loader.LoadAsync(new(default), cancellationToken);
+                        await Assert.That(pages.Length).IsEqualTo(RssItemCount);
+                    }
+                    else
+                    {
+                        await Assert.That(async () => _ = await loader.LoadAsync(new(default), cancellationToken)).Throws<ContentLoaderException>();
+                    }
+                }
+
+                using var online = await good.Client.GetAsync(endpoint, cancellationToken);
+                using var missing = await absent.Client.GetAsync(endpoint, cancellationToken);
+                await Assert.That(position).IsEqualTo(responses.Length);
+                await Assert.That(online.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            },
+            iter: Samples,
+            threads: 1);
+    }
 
     /// <summary>The RSS reader extracts each item with its title, link, date, and body.</summary>
     /// <returns>Async test.</returns>
@@ -230,12 +278,14 @@ public class FeedContentLoaderTests
         }
 
         var endpoint = new Uri("https://factory.test/feed.xml");
-        var loader = new FeedContentLoader(endpoint.AbsoluteUri, ExternalRoute, CreateClient, NullLogger.Instance);
+        var logger = new FetchFailureLogger();
+        var loader = new FeedContentLoader(endpoint.AbsoluteUri, ExternalRoute, CreateClient, logger);
         for (var i = 0; i < LoadCount; i++)
         {
             if (fails)
             {
-                await Assert.That(async () => _ = await loader.LoadAsync(new(default), cancellationToken)).Throws<ContentLoaderException>();
+                var error = await Assert.That(async () => _ = await loader.LoadAsync(new(default), cancellationToken)).Throws<ContentLoaderException>();
+                await logger.AssertFailureAsync("feed", endpoint.AbsoluteUri, error);
                 continue;
             }
 

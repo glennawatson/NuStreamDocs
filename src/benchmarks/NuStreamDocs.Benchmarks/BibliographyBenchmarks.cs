@@ -24,6 +24,9 @@ namespace NuStreamDocs.Benchmarks;
 [MemoryDiagnoser]
 public class BibliographyBenchmarks
 {
+    /// <summary>Relative path supplied to the plugin.</summary>
+    private const string PagePath = "page.md";
+
     /// <summary>Number of <c>[@key]</c> markers stamped into the marker-heavy fixture.</summary>
     private const int Repetitions = 100;
 
@@ -45,6 +48,9 @@ public class BibliographyBenchmarks
     /// <summary>Pre-built no-marker input (plain prose; exercises the early-out path).</summary>
     private byte[] _noMarkerSource = [];
 
+    /// <summary>Known citations inside code followed by one citation in prose.</summary>
+    private byte[] _mixedSource = [];
+
     /// <summary>Configured plugin instance.</summary>
     private BibliographyPlugin _plugin = null!;
 
@@ -54,6 +60,7 @@ public class BibliographyBenchmarks
     {
         _markerHeavySource = BuildRepeated("Inline [@mabo] then bundled [@gummow; @hca, p 23] follow-up.\n"u8);
         _noMarkerSource = BuildRepeated("Plain prose with no citation markers anywhere on this line.\n"u8);
+        _mixedSource = BuildRepeated("Prose with `[@hca]` inline.\n~~~text\n[@gummow]\n~~~\nResolve [@mabo].\n"u8);
 
         var db = new BibliographyDatabaseBuilder()
             .AddCase([.. "mabo"u8], [.. "Mabo v Queensland (No 2)"u8], [.. "(1992) 175 CLR 1"u8], CaseYear)
@@ -74,7 +81,7 @@ public class BibliographyBenchmarks
     public int MarkerHeavyResolve()
     {
         using var rental = PageBuilderPool.Rent(_markerHeavySource.Length * OutputExpansionFactor);
-        PagePreRenderContext ctx = new("page.md", _markerHeavySource, rental.Writer);
+        PagePreRenderContext ctx = new(PagePath, _markerHeavySource, rental.Writer);
         _plugin.PreRender(in ctx);
         return rental.Writer.WrittenCount;
     }
@@ -85,8 +92,19 @@ public class BibliographyBenchmarks
     public int NoMarkerPassThrough()
     {
         using var rental = PageBuilderPool.Rent(_noMarkerSource.Length * OutputExpansionFactor);
-        PagePreRenderContext ctx = new("page.md", _noMarkerSource, rental.Writer);
+        PagePreRenderContext ctx = new(PagePath, _noMarkerSource, rental.Writer);
         _plugin.PreRender(in ctx);
+        return rental.Writer.WrittenCount;
+    }
+
+    /// <summary>Skips citations in inline and fenced code while rewriting citations in prose.</summary>
+    /// <returns>Bytes written.</returns>
+    [Benchmark]
+    public int CitationsInsideAndOutsideCode()
+    {
+        using var rental = PageBuilderPool.Rent(_mixedSource.Length * OutputExpansionFactor);
+        PagePreRenderContext context = new(PagePath, _mixedSource, rental.Writer);
+        _plugin.PreRender(in context);
         return rental.Writer.WrittenCount;
     }
 

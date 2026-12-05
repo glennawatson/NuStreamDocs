@@ -158,6 +158,7 @@ public class LinkValidatorFuzzTests
                 var source = Page(SourcePage, $"""
                     <img src="../files/{name}.png?version=1">
                     <img src="/files/{name}.png#view">
+                    <img src="/discard/../files/./{name}.png">
                     """);
                 var results = await AssetReferenceValidator.ValidateAsync(ForPages(source), 1, cancellationToken);
                 await Assert.That(results.Length).IsEqualTo(1);

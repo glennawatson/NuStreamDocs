@@ -114,4 +114,39 @@ public class AutorefsFuzzTests
                 seed: Seed,
                 iter: Samples,
                 threads: 1);
+
+    /// <summary>Only IDs on real heading and anchor elements are visible across generated markup contexts.</summary>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void MarkupExamplesNeverRegisterAsTargets() =>
+        Gen.Select(
+                Gen.String[Gen.Char.AlphaNumeric, 1, NameLength],
+                Gen.OneOf(
+                    "<!--EXAMPLE-->",
+                    "<script>EXAMPLE</script>",
+                    "<STYLE>EXAMPLE</STYLE>",
+                    "<title>EXAMPLE</title>",
+                    "<TEXTAREA>EXAMPLE</TEXTAREA>",
+                    "<p title='EXAMPLE'>text</p>",
+                    "<?example?><p title='EXAMPLE'>text</p>",
+                    "<span>id=plain</span>",
+                    "a reader's <strong>id=word</strong>",
+                    "id=before<TABLE>details</TABLE>"),
+                Gen.Bool)
+            .Sample(
+                static (id, wrapper, anchor) =>
+                {
+                    var hidden = $"<h2 id=hidden-{id}>sample</h2><a id=other-{id}></a>";
+                    var example = wrapper.Replace("EXAMPLE", hidden, StringComparison.Ordinal);
+                    var name = anchor ? "A" : "H3";
+                    var target = $"<{name} title='literal id=decoy' id={id}>word</{name}>";
+                    var page = Encoding.UTF8.GetBytes($"{example}{target}{example} unfinished id=");
+                    var registry = new AutorefsRegistry();
+                    HeadingIdScanner.ScanAndRegister(page, "/guide/"u8.ToArray(), registry);
+                    return registry.Count == 1 && registry.TryResolve(Encoding.UTF8.GetBytes(id), out var url)
+                        && Encoding.UTF8.GetString(url) == $"/guide/#{id}";
+                },
+                seed: Seed,
+                iter: Samples,
+                threads: 1);
 }

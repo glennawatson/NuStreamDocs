@@ -217,9 +217,10 @@ public sealed class GeneratedPageConflictTests
         var shell = new BuildPhaseShell(fixture.Input, fixture.Output, BuildPipelineOptions.Default, new PluginTimingTable(), NullLogger.Instance);
         Directory.Delete(fixture.Output);
 
-        var accepted = registry.TryRegister(new(default, "cached.md", PageFlags.None), shell);
+        var accepted = registry.TryRegister(new(default, "cached.md", PageFlags.None), shell, out var destination);
 
         await Assert.That(accepted).IsTrue();
+        await Assert.That(destination).IsEqualTo(BuildPipelinePageProcessor.OutputPathFor(fixture.Output, "cached.md", shell.Options.UseDirectoryUrls));
         await Assert.That(Directory.Exists(fixture.Output)).IsFalse();
     }
 

@@ -86,7 +86,8 @@ public class MetadataPluginLifecycleTests
     {
         ArrayBufferWriter<byte> sink = new();
         PagePreRenderContext ctx = new("page.md", PageMarkdownBytes, sink);
-        new MetadataPlugin().PreRender(in ctx);
+        IPagePreRenderPlugin preRender = new MetadataPlugin();
+        preRender.PreRender(in ctx);
         await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).IsEqualTo(PageMarkdown);
     }
 }

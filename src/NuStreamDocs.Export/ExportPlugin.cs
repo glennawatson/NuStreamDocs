@@ -2,6 +2,8 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
+using System.Buffers.Text;
 using System.Collections.Concurrent;
 using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
@@ -12,6 +14,12 @@ namespace NuStreamDocs.Export;
 [System.Diagnostics.DebuggerDisplay("ExportPlugin: {Name}")]
 public sealed class ExportPlugin : IBuildConfigurePlugin, IPageScanPlugin, IBuildFinalizePlugin
 {
+    /// <summary>Maximum decimal digits in a positive chapter ordinal.</summary>
+    private const int OrdinalDigits = 10;
+
+    /// <summary>Maximum chapter hash count kept on the stack.</summary>
+    private const int StackHashCount = 256;
+
     /// <summary>Thread-safe per-build chapter queue.</summary>
     private readonly ConcurrentQueue<ExportPageEntry> _chapters = [];
 
@@ -79,6 +87,7 @@ public sealed class ExportPlugin : IBuildConfigurePlugin, IPageScanPlugin, IBuil
         }
 
         ExportPageEntry[] snapshot = [.. _chapters];
+        DisambiguateSectionIds(snapshot);
         Array.Sort(snapshot, CompareEntries);
 
         using var rental = PageBuilderPool.Rent();
@@ -103,5 +112,74 @@ public sealed class ExportPlugin : IBuildConfigurePlugin, IPageScanPlugin, IBuil
         }
 
         return string.CompareOrdinal(left.SortKey, right.SortKey);
+    }
+
+    /// <summary>Disambiguates equal normalized IDs in source-path order before creating links.</summary>
+    /// <param name="entries">Owned snapshot, subsequently sorted into reading order.</param>
+    private static void DisambiguateSectionIds(ExportPageEntry[] entries)
+    {
+        if (!HasRepeatedSectionHash(entries))
+        {
+            return;
+        }
+
+        Array.Sort(entries, static (left, right) =>
+        {
+            var order = left.SectionId.AsSpan().SequenceCompareTo(right.SectionId);
+            return order != 0 ? order : CompareEntries(left, right);
+        });
+
+        var first = 0;
+        Span<byte> ordinal = stackalloc byte[OrdinalDigits];
+        for (var i = 1; i < entries.Length; i++)
+        {
+            var id = entries[first].SectionId;
+            if (!entries[i].SectionId.AsSpan().SequenceEqual(id))
+            {
+                first = i;
+                continue;
+            }
+
+            // Normalization never produces consecutive dashes, so a numbered ID
+            // cannot collide with another chapter's unnumbered ID.
+            _ = Utf8Formatter.TryFormat(i - first + 1, ordinal, out var length);
+            entries[i] = entries[i] with { SectionId = Utf8Concat.Concat(id, "--"u8, ordinal[..length]) };
+        }
+    }
+
+    /// <summary>Rules out duplicate IDs without sorting the chapters when their hashes are distinct.</summary>
+    /// <param name="entries">Captured chapters.</param>
+    /// <returns>Whether any two IDs may be equal.</returns>
+    private static bool HasRepeatedSectionHash(ReadOnlySpan<ExportPageEntry> entries)
+    {
+        int[]? rented = null;
+        Span<int> hashes = entries.Length <= StackHashCount
+            ? stackalloc int[entries.Length]
+            : (rented = ArrayPool<int>.Shared.Rent(entries.Length)).AsSpan(0, entries.Length);
+        try
+        {
+            for (var i = 0; i < entries.Length; i++)
+            {
+                hashes[i] = ByteArrayComparer.Instance.GetHashCode(entries[i].SectionId);
+            }
+
+            hashes.Sort();
+            for (var i = 1; i < hashes.Length; i++)
+            {
+                if (hashes[i] == hashes[i - 1])
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<int>.Shared.Return(rented);
+            }
+        }
     }
 }

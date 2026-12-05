@@ -4,6 +4,7 @@
 
 using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Blog.Common;
+using NuStreamDocs.Tests;
 
 namespace NuStreamDocs.Feed.Tests;
 
@@ -79,14 +80,16 @@ public class FeedEmitterTests
     public async Task BothWritesBoth()
     {
         using FeedTempDir temp = new();
+        RecordingDiagnosticLogger logger = new();
         var written = FeedEmitter.WriteEnabledFormats(
             TestOptions(FeedFormats.Both),
             temp.Root,
             [TestPost()],
             TestTime,
             false,
-            NullLogger.Instance);
+            logger);
         await Assert.That(written).IsEqualTo(FeedFormats.Both);
+        await Assert.That(logger.Messages).Contains($"Writing Atom feed to {Path.Combine(temp.Root, AtomFile)}");
         await Assert.That(File.Exists(Path.Combine(temp.Root, RssFile))).IsTrue();
         await Assert.That(File.Exists(Path.Combine(temp.Root, AtomFile))).IsTrue();
     }

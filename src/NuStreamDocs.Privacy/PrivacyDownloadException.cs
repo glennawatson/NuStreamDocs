@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Globalization;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Privacy;
@@ -38,7 +39,7 @@ public sealed class PrivacyDownloadException : Exception
     /// <summary>Gets the URLs that failed to download.</summary>
     public string[] FailedUrls { get; }
 
-    /// <summary>Builds a human-readable summary of the failed downloads via <see cref="StringCompose"/> (one explicit allocation per branch).</summary>
+    /// <summary>Builds a message from the count and first failed URL.</summary>
     /// <param name="failedUrls">URLs that failed.</param>
     /// <returns>The exception message.</returns>
     private static string BuildMessage(string[] failedUrls) =>
@@ -46,9 +47,25 @@ public sealed class PrivacyDownloadException : Exception
         {
             0 => "Privacy plugin: no failed downloads.",
             1 => StringCompose.Concat("Privacy plugin: 1 external asset failed to download: ", failedUrls[0]),
-            _ => StringCompose.ConcatInt(
-                "Privacy plugin: ",
-                failedUrls.Length,
-                StringCompose.Concat(" external assets failed to download (first: ", failedUrls[0], ")"))
+            _ => BuildMultipleFailureMessage(failedUrls.Length, failedUrls[0])
         };
+
+    /// <summary>Formats the count and URL directly into the final message.</summary>
+    /// <param name="count">Number of failures.</param>
+    /// <param name="firstUrl">First failed URL.</param>
+    /// <returns>The formatted message.</returns>
+    private static string BuildMultipleFailureMessage(int count, string firstUrl)
+    {
+        const string Prefix = "Privacy plugin: ";
+        const string Detail = " external assets failed to download (first: ";
+        const int CountedPrefixCapacity = 32;
+        Span<char> countedPrefix = stackalloc char[CountedPrefixCapacity];
+        Prefix.AsSpan().CopyTo(countedPrefix);
+        _ = count.TryFormat(countedPrefix[Prefix.Length..], out var digits, provider: CultureInfo.InvariantCulture);
+
+        var formatted = countedPrefix[..(Prefix.Length + digits)];
+        return firstUrl.Length == 0
+            ? string.Concat(formatted, $"{Detail})")
+            : string.Concat(formatted, Detail, firstUrl, ")");
+    }
 }

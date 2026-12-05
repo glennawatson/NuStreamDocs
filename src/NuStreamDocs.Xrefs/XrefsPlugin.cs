@@ -157,12 +157,12 @@ public sealed class XrefsPlugin : IBuildConfigurePlugin, IBuildFinalizePlugin
 
         var payload = XrefMapReader.Read(bytes);
         var prefixBytes = ResolvePrefix(EncodeImportBaseUrl(import.BaseUrl), payload.BaseUrl);
-        AutorefsRegistry.PrepareForImport(Registry, payload.Entries.Length);
         for (var i = 0; i < payload.Entries.Length; i++)
         {
-            var (uid, href) = payload.Entries[i];
-            var combined = CombineBytes(prefixBytes, href);
-            AutorefsRegistry.RegisterOwnedReference(Registry, uid, combined);
+            ref var entry = ref payload.Entries[i];
+            entry.Href = CombineBytes(prefixBytes, entry.Href);
         }
+
+        Registry.RegisterOwnedPages(payload.Entries);
     }
 }

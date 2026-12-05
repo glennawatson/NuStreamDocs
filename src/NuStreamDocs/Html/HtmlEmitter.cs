@@ -368,6 +368,14 @@ public static class HtmlEmitter
         }
 
         var remaining = writer.GetSpan(sizeHint);
+        if (HasContiguousLineFeeds(source, blocks[index..end]))
+        {
+            source.Slice(blocks[index].Start, size - 1).CopyTo(remaining);
+            remaining[size - 1] = (byte)'\n';
+            writer.Advance(size);
+            return end - 1;
+        }
+
         for (var i = index; i < end; i++)
         {
             var block = blocks[i];
@@ -378,6 +386,25 @@ public static class HtmlEmitter
 
         writer.Advance(size);
         return end - 1;
+    }
+
+    /// <summary>Checks whether the gaps between the supplied raw lines are already normalized.</summary>
+    /// <param name="source">Original document bytes.</param>
+    /// <param name="lines">Nonempty sequence of raw HTML descriptors.</param>
+    /// <returns>True when the lines can be copied as one span.</returns>
+    private static bool HasContiguousLineFeeds(ReadOnlySpan<byte> source, ReadOnlySpan<BlockSpan> lines)
+    {
+        for (var i = 1; i < lines.Length; i++)
+        {
+            var previous = lines[i - 1];
+            var separator = previous.Start + previous.Length;
+            if (lines[i].Start != separator + 1 || source[separator] != (byte)'\n')
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Emits a standalone paragraph for content whose enclosing block is absent.</summary>

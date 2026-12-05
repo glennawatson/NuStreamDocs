@@ -16,6 +16,12 @@ internal static class GlossaryHtmlRewriter
     /// <summary>Reverse index of <c>/</c> in a self-closing <c>.../&gt;</c> tag.</summary>
     private const int SelfClosingSlashReverseOffset = 2;
 
+    /// <summary>One chain head for each possible initial UTF-8 byte.</summary>
+    private const int InitialByteCount = byte.MaxValue + 1;
+
+    /// <summary>Maximum number of term links kept on the stack alongside the chain heads.</summary>
+    private const int StackTermLimit = 128;
+
     /// <summary>Lowercase tag names whose text content must never be auto-linked.</summary>
     private static readonly byte[][] ForbiddenTagNames =
     [
@@ -48,7 +54,32 @@ internal static class GlossaryHtmlRewriter
         bool firstOccurrenceOnly,
         IBufferWriter<byte> output)
     {
-        var seen = firstOccurrenceOnly ? new bool[entries.Length] : null;
+        var length = checked(InitialByteCount + entries.Length);
+        int[]? rented = null;
+        Span<int> chains = entries.Length <= StackTermLimit
+            ? stackalloc int[length]
+            : (rented = ArrayPool<int>.Shared.Rent(length));
+        try
+        {
+            TermCandidates candidates = new(entries, chains, firstOccurrenceOnly);
+            RewriteHtml(html, glossaryBaseUrl, candidates, output);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<int>.Shared.Return(rented);
+            }
+        }
+    }
+
+    /// <summary>Rewrites eligible prose while preserving markup and excluded elements.</summary>
+    /// <param name="html">Rendered HTML.</param>
+    /// <param name="glossaryBaseUrl">Optional base URL for glossary links.</param>
+    /// <param name="candidates">Terms still eligible on this page.</param>
+    /// <param name="output">Destination buffer.</param>
+    private static void RewriteHtml(ReadOnlySpan<byte> html, ReadOnlySpan<byte> glossaryBaseUrl, in TermCandidates candidates, IBufferWriter<byte> output)
+    {
         var skipDepth = 0;
         var cursor = 0;
 
@@ -57,13 +88,13 @@ internal static class GlossaryHtmlRewriter
             var openTagOffset = html[cursor..].IndexOf((byte)'<');
             if (openTagOffset < 0)
             {
-                WriteSegment(html[cursor..], skipDepth > 0, entries, glossaryBaseUrl, seen, output);
+                WriteSegment(html[cursor..], skipDepth > 0, candidates, glossaryBaseUrl, output);
                 break;
             }
 
             if (openTagOffset > 0)
             {
-                WriteSegment(html.Slice(cursor, openTagOffset), skipDepth > 0, entries, glossaryBaseUrl, seen, output);
+                WriteSegment(html.Slice(cursor, openTagOffset), skipDepth > 0, candidates, glossaryBaseUrl, output);
                 cursor += openTagOffset;
             }
 
@@ -86,16 +117,14 @@ internal static class GlossaryHtmlRewriter
     /// <summary>Writes a text run, either verbatim (inside skipped tags) or scanning for whole-word glossary terms.</summary>
     /// <param name="text">Plain HTML text slice between tags.</param>
     /// <param name="skip">Whether currently inside a forbidden element.</param>
-    /// <param name="entries">Longest-first glossary entries.</param>
+    /// <param name="candidates">Terms still eligible on this page.</param>
     /// <param name="glossaryBaseUrl">Glossary base URL.</param>
-    /// <param name="seen">Optional per-page first-occurrence tracker.</param>
     /// <param name="output">Destination buffer.</param>
     private static void WriteSegment(
         ReadOnlySpan<byte> text,
         bool skip,
-        GlossaryEntry[] entries,
+        in TermCandidates candidates,
         ReadOnlySpan<byte> glossaryBaseUrl,
-        bool[]? seen,
         IBufferWriter<byte> output)
     {
         if (skip)
@@ -109,11 +138,11 @@ internal static class GlossaryHtmlRewriter
         while (idx < text.Length)
         {
             if ((idx == 0 || !IsWordByte(text[idx - 1]))
-                && TryMatchEntry(text, idx, entries, seen, out var matchIdx, out var matchLen))
+                && candidates.TryMatch(text[idx..], out var entry))
             {
                 output.Write(text.Slice(flushed, idx - flushed));
-                WriteAbbrElement(output, text.Slice(idx, matchLen), entries[matchIdx], glossaryBaseUrl);
-                idx += matchLen;
+                WriteAbbrElement(output, text.Slice(idx, entry.Term.Length), entry, glossaryBaseUrl);
+                idx += entry.Term.Length;
                 flushed = idx;
                 continue;
             }
@@ -125,61 +154,6 @@ internal static class GlossaryHtmlRewriter
         {
             output.Write(text[flushed..]);
         }
-    }
-
-    /// <summary>Attempts to match the longest eligible glossary entry at <paramref name="offset"/> ending on a word boundary.</summary>
-    /// <param name="text">Text slice.</param>
-    /// <param name="offset">Candidate start offset.</param>
-    /// <param name="entries">Longest-first glossary entries.</param>
-    /// <param name="seen">Optional per-page first-occurrence flags.</param>
-    /// <param name="matchIndex">Matched entry index.</param>
-    /// <param name="matchLength">Matched byte length.</param>
-    /// <returns><c>true</c> when a whole-word term matched.</returns>
-    private static bool TryMatchEntry(
-        ReadOnlySpan<byte> text,
-        int offset,
-        GlossaryEntry[] entries,
-        bool[]? seen,
-        out int matchIndex,
-        out int matchLength)
-    {
-        for (var i = 0; i < entries.Length; i++)
-        {
-            if (seen is not null && seen[i])
-            {
-                continue;
-            }
-
-            var term = entries[i].Term;
-            if (offset + term.Length > text.Length)
-            {
-                continue;
-            }
-
-            var end = offset + term.Length;
-            if (end < text.Length && IsWordByte(text[end]))
-            {
-                continue;
-            }
-
-            if (!AsciiEqualsIgnoreCase(text.Slice(offset, term.Length), term))
-            {
-                continue;
-            }
-
-            if (seen is not null)
-            {
-                seen[i] = true;
-            }
-
-            matchIndex = i;
-            matchLength = term.Length;
-            return true;
-        }
-
-        matchIndex = -1;
-        matchLength = 0;
-        return false;
     }
 
     /// <summary>Emits <c>&lt;abbr class="nd-glossary-term" tabindex="0" title="..."&gt;...&lt;/abbr&gt;</c>.</summary>
@@ -341,5 +315,76 @@ internal static class GlossaryHtmlRewriter
         }
 
         return true;
+    }
+
+    /// <summary>Indexes this page's eligible terms by their first byte without changing their priority.</summary>
+    private readonly ref struct TermCandidates
+    {
+        /// <summary>Entries in matching priority order.</summary>
+        private readonly GlossaryEntry[] _entries;
+
+        /// <summary>First entry per initial byte, followed by one next-entry index per term.</summary>
+        private readonly Span<int> _chains;
+
+        /// <summary>Whether matching removes the term from its chain.</summary>
+        private readonly bool _firstOnly;
+
+        /// <summary>Initializes a new instance of the <see cref="TermCandidates"/> struct.</summary>
+        /// <param name="entries">Longest-first glossary entries.</param>
+        /// <param name="chains">Page-local storage for heads and links.</param>
+        /// <param name="firstOnly">Whether to consume each term after its first match.</param>
+        public TermCandidates(GlossaryEntry[] entries, Span<int> chains, bool firstOnly)
+        {
+            _entries = entries;
+            _chains = chains;
+            _firstOnly = firstOnly;
+            chains[..InitialByteCount].Fill(-1);
+
+            // Prepending in reverse keeps the supplied order even for terms with a shared prefix.
+            for (var i = entries.Length - 1; i >= 0; i--)
+            {
+                var term = entries[i].Term;
+                if (term.Length == 0)
+                {
+                    continue;
+                }
+
+                var initial = AsciiByteHelpers.ToAsciiLowerByte(term[0]);
+                chains[InitialByteCount + i] = chains[initial];
+                chains[initial] = i;
+            }
+        }
+
+        /// <summary>Matches the first eligible whole term at the start of a nonempty run.</summary>
+        /// <param name="text">Text after a word boundary.</param>
+        /// <param name="entry">The matched entry, when present.</param>
+        /// <returns>Whether a term matched.</returns>
+        public bool TryMatch(ReadOnlySpan<byte> text, out GlossaryEntry entry)
+        {
+            var slot = (int)AsciiByteHelpers.ToAsciiLowerByte(text[0]);
+            for (var index = _chains[slot]; index >= 0; index = _chains[slot])
+            {
+                var nextSlot = InitialByteCount + index;
+                var candidate = _entries[index];
+                var term = candidate.Term;
+                if (term.Length <= text.Length
+                    && (term.Length == text.Length || !IsWordByte(text[term.Length]))
+                    && AsciiEqualsIgnoreCase(text[..term.Length], term))
+                {
+                    if (_firstOnly)
+                    {
+                        _chains[slot] = _chains[nextSlot];
+                    }
+
+                    entry = candidate;
+                    return true;
+                }
+
+                slot = nextSlot;
+            }
+
+            entry = default;
+            return false;
+        }
     }
 }
