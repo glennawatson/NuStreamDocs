@@ -128,10 +128,18 @@ catch (Exception error) when (error is IOException or UnauthorizedAccessExceptio
 static async Task<Dictionary<string, (double Time, long? Bytes)>> ReadRunAsync(string path, CancellationToken token)
 {
     Dictionary<string, (double Time, long? Bytes)> cases = [with(StringComparer.Ordinal)];
-    var files = File.Exists(path) ? [path] : Directory.GetFiles(path, "*-report-full*.json", SearchOption.AllDirectories);
+    var inputPath = Path.GetFullPath(path);
+    var selectedFile = new FileInfo(inputPath);
+
+    // A directory input selects its own reports, not files linked from elsewhere.
+    var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false, MatchType = MatchType.Win32 };
+    var files = selectedFile.Exists
+        ? [selectedFile]
+        : new DirectoryInfo(inputPath).EnumerateFiles("*-report-full*.json", options);
     foreach (var file in files)
     {
-        await using var input = File.OpenRead(file);
+        token.ThrowIfCancellationRequested();
+        await using var input = file.OpenRead();
         using var document = await JsonDocument.ParseAsync(input, cancellationToken: token);
         var root = document.RootElement;
         var host = root.GetProperty("HostEnvironmentInfo");

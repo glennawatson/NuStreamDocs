@@ -92,7 +92,8 @@ dotnet run --file benchmarks/tools/CompareBenchmarkRuns.cs -- ../artifacts/compa
 ```
 
 Each input may be one full BenchmarkDotNet JSON export or a directory containing
-one export per case. The tool matches cases, parameters, displayed job settings,
+one export per case. Directory scans include nested reports but skip symbolic links.
+The tool matches cases, parameters, displayed job settings,
 host runtime and processor. It rejects duplicate, failed or unmatched cases.
 It keeps each pair's median ns/op and bytes/op, reports median paired changes,
 and counts faster pairs. Negative changes mean less time or fewer bytes.
