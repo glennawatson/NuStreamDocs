@@ -20,4 +20,8 @@
     <InternalsVisibleTo Include="NuStreamDocs.Benchmarks"/>
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../NuStreamDocs.ContentLoader/Logging/ContentFetchLogging.cs" Link="Shared/ContentFetchLogging.cs"/>
+  </ItemGroup>
+
 </Project>

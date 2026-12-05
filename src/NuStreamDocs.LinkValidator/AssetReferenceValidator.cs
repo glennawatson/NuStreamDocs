@@ -17,9 +17,6 @@ namespace NuStreamDocs.LinkValidator;
 /// </summary>
 public static class AssetReferenceValidator
 {
-    /// <summary>Per-page scratch buffer size in bytes for materialized asset paths.</summary>
-    private const int ScratchBufferSize = 1024;
-
     /// <summary>Runs the validator and returns the full diagnostic set.</summary>
     /// <param name="corpus">The pre-built corpus.</param>
     /// <param name="parallelism">Maximum parallel page checks.</param>
@@ -30,7 +27,9 @@ public static class AssetReferenceValidator
         ValidationCorpus corpus,
         int parallelism,
         CancellationToken cancellationToken) =>
-        LinkValidationRun.ForEachPageAsync(corpus, parallelism, ValidatePage, cancellationToken);
+        LinkValidationRun.HasNoLinks(corpus, assets: true, parallelism, cancellationToken)
+            ? LinkValidationRun.EmptyResult
+            : LinkValidationRun.ForEachPageAsync(corpus, parallelism, ValidatePage, cancellationToken);
 
     /// <summary>Walks one page's asset references and reports any miss.</summary>
     /// <param name="corpus">Corpus.</param>
@@ -43,19 +42,9 @@ public static class AssetReferenceValidator
             return;
         }
 
-        var scratch = ArrayPool<byte>.Shared.Rent(ScratchBufferSize);
+        PageContext context = new(corpus, page, sink);
         try
         {
-            // Per-page dedup: an `<img>` referenced multiple times on the same page should fire
-            // exactly one diagnostic, not one per occurrence. Comparison is on the resolved
-            // (normalized) target so absolute and relative spellings of the same miss collapse.
-            // Pre-size the per-page Reported set to the asset count so the dedup HashSet never resizes.
-            PageContext context = new(
-                corpus,
-                page,
-                scratch,
-                sink,
-                [with(page.InternalAssets.Length, ByteArrayComparer.Instance)]);
             for (var i = 0; i < page.InternalAssets.Length; i++)
             {
                 context.ResolveAndReport(page.InternalAssets[i]);
@@ -63,26 +52,24 @@ public static class AssetReferenceValidator
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(scratch);
+            context.Dispose();
         }
     }
 
-    /// <summary>Per-page validation state. Bundles the five values the resolve / report path
-    /// would otherwise pass parameter-by-parameter so the helpers stay narrow.</summary>
-    /// <param name="Corpus">Validation corpus.</param>
-    /// <param name="Source">Source page being validated.</param>
-    /// <param name="Scratch">Caller-owned (pooled) scratch buffer for resolved bytes.</param>
-    /// <param name="Sink">Diagnostic accumulator.</param>
-    /// <param name="Reported">Per-page set of already-reported resolved targets.</param>
-    private readonly record struct PageContext(
-        ValidationCorpus Corpus,
-        PageLinks Source,
-        byte[] Scratch,
-        ConcurrentBag<LinkDiagnostic> Sink,
-        HashSet<byte[]> Reported)
+    /// <summary>Resolves and reports asset references on one page.</summary>
+    /// <param name="site">Validation site.</param>
+    /// <param name="source">Source page being validated.</param>
+    /// <param name="sink">Diagnostic accumulator.</param>
+    private ref struct PageContext(
+        ValidationCorpus site,
+        PageLinks source,
+        ConcurrentBag<LinkDiagnostic> sink)
     {
         /// <summary>Initial pooled-buffer capacity for the diagnostic-message byte-pipe; covers the per-page miss without growth.</summary>
         private const int InitialMessageCapacity = 192;
+
+        /// <summary>Initial capacity for normalized asset paths, in bytes.</summary>
+        private const int ScratchBufferSize = 1024;
 
         /// <summary>Hash byte separating an asset URL from any trailing fragment.</summary>
         private const byte HashByte = (byte)'#';
@@ -92,6 +79,23 @@ public static class AssetReferenceValidator
 
         /// <summary>Forward-slash byte used everywhere as the path separator.</summary>
         private const byte SlashByte = (byte)'/';
+
+        /// <summary>Length of the common directory prefix for this page's relative URLs.</summary>
+        private readonly int _sourceDirectoryLength = LastSlashIndex(source.PageUrl);
+
+        /// <summary>Resolved asset paths already reported on this page.</summary>
+        private ReportedLinkTargets _reported = new(source.InternalAssets.Length);
+
+        /// <summary>Reusable destination for the normalized URL.</summary>
+        private byte[] _scratch = ArrayPool<byte>.Shared.Rent(ScratchBufferSize);
+
+        /// <summary>Releases the page's diagnostic tracking storage.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Dispose()
+        {
+            _reported.Return();
+            ArrayPool<byte>.Shared.Return(_scratch);
+        }
 
         /// <summary>Resolves one asset reference against the corpus and reports any miss.</summary>
         /// <param name="rawAsset">Raw asset bytes from the page (with optional <c>#</c> / <c>?</c> tail).</param>
@@ -109,53 +113,27 @@ public static class AssetReferenceValidator
                 return;
             }
 
-            // Site-absolute path (`/images/foo.png`) → strip leading slashes and look up directly.
-            if (pathSpan[0] == SlashByte)
+            var directoryLength = pathSpan[0] == SlashByte ? 0 : _sourceDirectoryLength;
+            var capacity = checked(directoryLength + 1 + pathSpan.Length);
+            if (capacity > _scratch.Length)
             {
-                var trimmed = TrimLeadingSlashes(pathSpan);
-                if (Corpus.ContainsAsset(trimmed))
-                {
-                    return;
-                }
-
-                ReportOnce(rawAsset, trimmed);
-                return;
+                var replacement = ArrayPool<byte>.Shared.Rent(capacity);
+                ArrayPool<byte>.Shared.Return(_scratch);
+                _scratch = replacement;
             }
 
-            // Relative path — join against the source page's directory and normalize `..` / `.`.
-            var sourceDir = LastSlashIndex(Source.PageUrl);
-            var combinedLen = sourceDir + 1 + pathSpan.Length;
-            if (combinedLen > Scratch.Length)
+            var normalized = _scratch.AsSpan();
+            var prefix = Normalize(source.PageUrl.AsSpan(0, directoryLength), normalized, 0);
+            var written = Normalize(pathSpan, normalized, prefix);
+            var lastSegment = pathSpan[(pathSpan.LastIndexOf(SlashByte) + 1)..];
+            if (written > 0 && lastSegment is [] or [(byte)'.'] or [(byte)'.', (byte)'.'])
             {
-                ResolveOverflow(rawAsset, pathSpan);
-                return;
+                normalized[written] = SlashByte;
+                written++;
             }
 
-            var combined = Scratch.AsSpan(0, combinedLen);
-            if (sourceDir > 0)
-            {
-                Source.PageUrl.AsSpan(0, sourceDir).CopyTo(combined);
-                combined[sourceDir] = SlashByte;
-                pathSpan.CopyTo(combined[(sourceDir + 1)..]);
-            }
-            else
-            {
-                // Source page sits at the site root — the synthetic leading slash + offset is
-                // pointless overhead; just point `combined` at `pathSpan` directly.
-                combined = Scratch.AsSpan(0, pathSpan.Length);
-                pathSpan.CopyTo(combined);
-            }
-
-            var normalized = Scratch.AsSpan(combined.Length);
-            if (normalized.Length < combined.Length)
-            {
-                ResolveOverflow(rawAsset, pathSpan);
-                return;
-            }
-
-            var written = Normalize(combined, normalized);
             var resolved = normalized[..written];
-            if (Corpus.ContainsAsset(resolved))
+            if (site.ContainsAsset(resolved))
             {
                 return;
             }
@@ -172,20 +150,6 @@ public static class AssetReferenceValidator
             return cut < 0 ? span : span[..cut];
         }
 
-        /// <summary>Strips one or more leading <c>/</c> bytes from <paramref name="span"/>.</summary>
-        /// <param name="span">Path bytes that may start with one or more <c>/</c>.</param>
-        /// <returns>The slice with the leading slashes removed.</returns>
-        private static ReadOnlySpan<byte> TrimLeadingSlashes(ReadOnlySpan<byte> span)
-        {
-            var i = 0;
-            while (i < span.Length && span[i] == SlashByte)
-            {
-                i++;
-            }
-
-            return span[i..];
-        }
-
         /// <summary>Returns the offset of the last <c>/</c> in <paramref name="span"/>, or 0 when absent.</summary>
         /// <param name="span">Forward-slashed path bytes.</param>
         /// <returns>Offset of the last separator; 0 for root-level paths.</returns>
@@ -198,20 +162,13 @@ public static class AssetReferenceValidator
         /// <summary>Normalizes <c>..</c> / <c>.</c> path segments into <paramref name="destination"/>.</summary>
         /// <param name="source">Combined path bytes.</param>
         /// <param name="destination">Pre-sized output span.</param>
+        /// <param name="written">Length of the normalized prefix already in the destination.</param>
         /// <returns>Number of bytes written.</returns>
-        private static int Normalize(ReadOnlySpan<byte> source, in Span<byte> destination)
+        private static int Normalize(ReadOnlySpan<byte> source, in Span<byte> destination, int written)
         {
-            var written = 0;
-            var segmentStart = 0;
-            for (var i = 0; i <= source.Length; i++)
+            foreach (var range in source.Split(SlashByte))
             {
-                if (i < source.Length && source[i] != SlashByte)
-                {
-                    continue;
-                }
-
-                written = ApplySegment(source[segmentStart..i], destination, written);
-                segmentStart = i + 1;
+                written = ApplySegment(source[range], destination, written);
             }
 
             return written;
@@ -227,7 +184,7 @@ public static class AssetReferenceValidator
             switch (segment)
             {
                 case [(byte)'.', (byte)'.']:
-                    return PopParent(destination, written);
+                    return Math.Max(0, destination[..written].LastIndexOf(SlashByte));
                 case [(byte)'.'] or []:
                     return written;
             }
@@ -240,20 +197,6 @@ public static class AssetReferenceValidator
 
             segment.CopyTo(destination[written..]);
             return written + segment.Length;
-        }
-
-        /// <summary>Walks back one segment + its preceding separator, mirroring the <c>..</c> path semantics.</summary>
-        /// <param name="destination">Output buffer.</param>
-        /// <param name="written">Bytes written so far.</param>
-        /// <returns>New write position.</returns>
-        private static int PopParent(in Span<byte> destination, int written)
-        {
-            while (written > 0 && destination[written - 1] != SlashByte)
-            {
-                written--;
-            }
-
-            return written > 0 ? written - 1 : 0;
         }
 
         /// <summary>Builds the missing-asset diagnostic at the byte → ApiCompatString boundary.</summary>
@@ -278,47 +221,17 @@ public static class AssetReferenceValidator
                 Encoding.UTF8.GetString(writer.WrittenSpan));
         }
 
-        /// <summary>Heap-allocating fallback when the resolved asset path overflows the scratch buffer.</summary>
-        /// <param name="rawAsset">Raw asset bytes.</param>
-        /// <param name="pathSpan">Path slice (no fragment / query).</param>
-        private void ResolveOverflow(byte[] rawAsset, ReadOnlySpan<byte> pathSpan)
-        {
-            var sourceDir = LastSlashIndex(Source.PageUrl);
-            var combinedLen = sourceDir > 0 ? sourceDir + 1 + pathSpan.Length : pathSpan.Length;
-            var combined = new byte[combinedLen];
-            if (sourceDir > 0)
-            {
-                Source.PageUrl.AsSpan(0, sourceDir).CopyTo(combined);
-                combined[sourceDir] = SlashByte;
-                pathSpan.CopyTo(combined.AsSpan(sourceDir + 1));
-            }
-            else
-            {
-                pathSpan.CopyTo(combined);
-            }
-
-            var normalized = new byte[combinedLen];
-            var written = Normalize(combined, normalized);
-            var resolved = normalized.AsSpan(0, written);
-            if (Corpus.ContainsAsset(resolved))
-            {
-                return;
-            }
-
-            ReportOnce(rawAsset, resolved);
-        }
-
         /// <summary>Adds a diagnostic only when <paramref name="resolved"/> hasn't already been reported on this page.</summary>
         /// <param name="rawAsset">Original raw asset bytes.</param>
         /// <param name="resolved">Resolved asset path bytes.</param>
         private void ReportOnce(byte[] rawAsset, ReadOnlySpan<byte> resolved)
         {
-            if (!Reported.Add([.. resolved]))
+            if (!_reported.Add(resolved))
             {
                 return;
             }
 
-            Sink.Add(BuildDiagnostic(Source.PageUrl, rawAsset, resolved));
+            sink.Add(BuildDiagnostic(source.PageUrl, rawAsset, resolved));
         }
     }
 }

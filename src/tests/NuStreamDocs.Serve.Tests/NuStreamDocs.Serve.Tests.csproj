@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <PackageReference Include="CsCheck"/>
+    <Compile Include="..\NuStreamDocs.Tests\RecordingDiagnosticLogger.cs" Link="RecordingDiagnosticLogger.cs"/>
     <ProjectReference Include="..\..\NuStreamDocs.Serve\NuStreamDocs.Serve.csproj"/>
   </ItemGroup>
 

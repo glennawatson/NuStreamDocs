@@ -13,26 +13,17 @@ internal static class ApiIndexWriter
     /// <summary>Initial buffer capacity.</summary>
     private const int InitialBufferCapacity = 1024;
 
-    /// <summary>Subdirectory names that should not appear in the namespace index — the SourceDocParser emitter writes them as siblings of the package folders.</summary>
-    private static readonly byte[][] InfraDirectoryNamesUtf8 =
-    [
-        "lib"u8.ToArray(),
-        "refs"u8.ToArray(),
-        "cache"u8.ToArray(),
-        "_global"u8.ToArray()
-    ];
-
     /// <summary>Gets the default page title bytes used when the caller doesn't override it.</summary>
     private static ReadOnlySpan<byte> DefaultTitleBytes => "API Reference"u8;
 
     /// <summary>Renders the index page bytes for a caller-supplied namespace list.</summary>
-    /// <param name="namespaces">Ordered namespace folder names as UTF-8 byte arrays.</param>
+    /// <param name="namespaces">Ordered namespace landing-page links.</param>
     /// <param name="title">UTF-8 page title bytes; falls back to <c>API Reference</c> when empty.</param>
     /// <param name="introduction">Optional UTF-8 intro paragraph rendered between the title and the namespace list.</param>
     /// <param name="order">Optional <c>Order:</c> integer; emitted as a YAML frontmatter block at the top of the page when set.</param>
     /// <returns>The rendered UTF-8 page bytes, or an empty array when <paramref name="namespaces"/> is empty.</returns>
     internal static byte[] BuildBytes(
-        byte[][] namespaces,
+        NamespaceLink[] namespaces,
         ReadOnlySpan<byte> title,
         ReadOnlySpan<byte> introduction,
         int? order)
@@ -54,20 +45,35 @@ internal static class ApiIndexWriter
         return sink.WrittenSpan.ToArray();
     }
 
-    /// <summary>Returns true when <paramref name="name"/> is a known infrastructure folder that should not appear in the namespace index.</summary>
-    /// <param name="name">UTF-8 folder-name bytes (top-level segment of an emitted page path).</param>
-    /// <returns>True when the folder should be filtered out.</returns>
-    internal static bool IsInfraDirectory(ReadOnlySpan<byte> name)
+    /// <summary>Recognizes a namespace landing page from its emitted path and heading.</summary>
+    /// <param name="path">Forward-slashed path relative to the API output root.</param>
+    /// <param name="markdown">Emitted page contents.</param>
+    /// <param name="link">The displayed namespace and its source page.</param>
+    /// <returns>True for a namespace landing page, not a package or type page.</returns>
+    internal static bool TryGetNamespaceLink(in UrlPath path, byte[] markdown, out NamespaceLink link)
     {
-        for (var i = 0; i < InfraDirectoryNamesUtf8.Length; i++)
+        link = default;
+
+        // The emitter writes package/index.md and package/namespace/path/index.md.
+        var indexSuffix = "/index.md".AsSpan();
+        if (!path.EndsWith(indexSuffix) || !path.AsSpan()[..^indexSuffix.Length].Contains('/'))
         {
-            if (name.SequenceEqual(InfraDirectoryNamesUtf8[i]))
-            {
-                return true;
-            }
+            return false;
         }
 
-        return false;
+        var headingPrefix = "# "u8;
+        var headingSuffix = " namespace"u8;
+        var firstLineEnd = markdown.AsSpan().IndexOf((byte)'\n');
+        var firstLine = markdown.AsSpan(0, firstLineEnd < 0 ? markdown.Length : firstLineEnd);
+        var heading = firstLine.TrimEnd((byte)'\r');
+        var nameLength = heading.Length - headingPrefix.Length - headingSuffix.Length;
+        if (nameLength <= 0 || !heading.StartsWith(headingPrefix) || !heading.EndsWith(headingSuffix))
+        {
+            return false;
+        }
+
+        link = new(markdown.AsMemory(headingPrefix.Length, nameLength), path);
+        return true;
     }
 
     /// <summary>Writes a minimal YAML frontmatter block carrying just <c>Order: N</c>.</summary>
@@ -106,17 +112,22 @@ internal static class ApiIndexWriter
 
     /// <summary>Writes the <c>## Namespaces</c> section followed by one bullet per namespace.</summary>
     /// <param name="sink">UTF-8 sink.</param>
-    /// <param name="namespaces">Sorted namespace directory names as UTF-8 byte arrays.</param>
-    private static void WriteNamespaceList(IBufferWriter<byte> sink, byte[][] namespaces)
+    /// <param name="namespaces">Sorted namespace landing-page links.</param>
+    private static void WriteNamespaceList(IBufferWriter<byte> sink, NamespaceLink[] namespaces)
     {
         sink.Write("## Namespaces\n\n"u8);
         for (var i = 0; i < namespaces.Length; i++)
         {
             sink.Write("- [`"u8);
-            sink.Write(namespaces[i]);
+            sink.Write(namespaces[i].Name.Span);
             sink.Write("`]("u8);
-            sink.Write(namespaces[i]);
-            sink.Write("/)\n"u8);
+            Utf8StringWriter.Write(sink, namespaces[i].Path.Value);
+            sink.Write(")\n"u8);
         }
     }
+
+    /// <summary>A link to an emitted namespace landing page.</summary>
+    /// <param name="Name">UTF-8 namespace name as displayed by the emitter.</param>
+    /// <param name="Path">Source path relative to the API landing page.</param>
+    internal readonly record struct NamespaceLink(ReadOnlyMemory<byte> Name, UrlPath Path);
 }

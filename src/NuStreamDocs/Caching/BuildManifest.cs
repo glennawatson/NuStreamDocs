@@ -150,12 +150,26 @@ public sealed class BuildManifest
     /// <param name="updated">Right-sized array of entries to store.</param>
     public void Replace(ManifestEntry[] updated) => _entries = ManifestIndex.Build(updated);
 
-    /// <summary>Replaces the entries by draining <paramref name="updated"/> in a single pass.</summary>
-    /// <param name="updated">Concurrent queue of fresh entries; ownership transfers to the manifest.</param>
+    /// <summary>Replaces the entries from a snapshot of <paramref name="updated"/> without consuming the queue.</summary>
+    /// <param name="updated">Queue of fresh entries. The last entry for each path wins.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="updated"/> is null.</exception>
     public void Replace(ConcurrentQueue<ManifestEntry> updated)
     {
-        ManifestEntry[] snapshot = [.. updated];
-        _entries = ManifestIndex.Build(snapshot);
+        ArgumentNullException.ThrowIfNull(updated);
+        var count = updated.Count;
+        if (count == 0)
+        {
+            _entries = EmptyCollections.DictionaryFor<FilePath, ManifestEntry>();
+            return;
+        }
+
+        Dictionary<FilePath, ManifestEntry> indexed = [with(count)];
+        foreach (var entry in updated)
+        {
+            indexed[entry.RelativePath] = entry;
+        }
+
+        _entries = indexed;
     }
 
     /// <summary>Persists the manifest under <paramref name="outputRoot"/>.</summary>
@@ -172,47 +186,9 @@ public sealed class BuildManifest
     /// <param name="logger">Optional logger; pass <see langword="null"/> to silence diagnostics.</param>
     /// <returns>A task that completes when the file is written.</returns>
     /// <exception cref="ArgumentException">Thrown when <c>outputRoot.IsEmpty</c>.</exception>
-    public async Task SaveAsync(DirectoryPath outputRoot, CancellationToken cancellationToken, ILogger? logger)
-    {
-        if (outputRoot.IsEmpty)
-        {
-            throw new ArgumentException("Output root must be non-empty.", nameof(outputRoot));
-        }
-
-        _ = Directory.CreateDirectory(outputRoot);
-
-        var log = logger ?? NullLogger.Instance;
-        var path = Path.Combine(outputRoot, FileName);
-        await using var stream = File.Create(path);
-        await using Utf8JsonWriter writer = new(stream);
-        writer.WriteStartObject();
-        writer.WriteNumber("schema"u8, SchemaVersion);
-        writer.WriteBase64String("build"u8, _buildFingerprint);
-
-        writer.WritePropertyName("entries"u8);
-        writer.WriteStartArray();
-        foreach (var pair in _entries)
-        {
-            var entry = pair.Value;
-            writer.WriteStartObject();
-            writer.WriteString("path"u8, entry.RelativePath);
-            writer.WriteBase64String("hash"u8, entry.ContentHash);
-            writer.WriteNumber("len"u8, entry.OutputLengthBytes);
-            writer.WriteEndObject();
-        }
-
-        writer.WriteEndArray();
-        writer.WriteStartArray("outputs"u8);
-        for (var i = 0; i < _outputPaths.Length; i++)
-        {
-            writer.WriteStringValue(_outputPaths[i]);
-        }
-
-        writer.WriteEndArray();
-        writer.WriteEndObject();
-        await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
-        CachingLoggingHelper.LogManifestSaved(log, path, _entries.Count);
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task SaveAsync(DirectoryPath outputRoot, CancellationToken cancellationToken, ILogger? logger) =>
+        SaveAsync(outputRoot, cancellationToken, logger, null);
 
     /// <summary>Parses the manifest from a UTF-8 JSON byte buffer.</summary>
     /// <param name="utf8">UTF-8 JSON bytes.</param>
@@ -232,6 +208,68 @@ public sealed class BuildManifest
         return new(ReadEntries(entries, cancellationToken), buildFingerprint) { _outputPaths = outputPaths };
     }
 
+    /// <summary>Writes the indexed entries or the pipeline's completed pages in completion order.</summary>
+    /// <param name="outputRoot">Absolute output root.</param>
+    /// <param name="cancellationToken">Cancellation for writing the manifest.</param>
+    /// <param name="logger">Optional diagnostic logger.</param>
+    /// <param name="completedPages">Owned queue of unique entries after all workers have finished, or null to persist the index.</param>
+    /// <returns>A task that completes when the file is written.</returns>
+    /// <exception cref="ArgumentException">Thrown when <c>outputRoot.IsEmpty</c>.</exception>
+    internal async Task SaveAsync(
+        DirectoryPath outputRoot,
+        CancellationToken cancellationToken,
+        ILogger? logger,
+        ConcurrentQueue<ManifestEntry>? completedPages)
+    {
+        if (outputRoot.IsEmpty)
+        {
+            throw new ArgumentException("Output root must be non-empty.", nameof(outputRoot));
+        }
+
+        _ = Directory.CreateDirectory(outputRoot);
+
+        var log = logger ?? NullLogger.Instance;
+        var path = Path.Combine(outputRoot, FileName);
+        await using var stream = File.Create(path);
+        await using Utf8JsonWriter writer = new(stream);
+        writer.WriteStartObject();
+        writer.WriteNumber("schema"u8, SchemaVersion);
+        writer.WriteBase64String("build"u8, _buildFingerprint);
+
+        writer.WritePropertyName("entries"u8);
+        writer.WriteStartArray();
+        var count = 0;
+        if (completedPages is null)
+        {
+            foreach (var pair in _entries)
+            {
+                WriteEntry(writer, pair.Value);
+            }
+
+            count = _entries.Count;
+        }
+        else
+        {
+            while (completedPages.TryDequeue(out var entry))
+            {
+                WriteEntry(writer, entry);
+                count++;
+            }
+        }
+
+        writer.WriteEndArray();
+        writer.WriteStartArray("outputs"u8);
+        for (var i = 0; i < _outputPaths.Length; i++)
+        {
+            writer.WriteStringValue(_outputPaths[i]);
+        }
+
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+        CachingLoggingHelper.LogManifestSaved(log, path, count);
+    }
+
     /// <summary>Gets rendered paths recorded independently of cache validity.</summary>
     /// <returns>Output-relative paths owned by the preceding build.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -241,6 +279,18 @@ public sealed class BuildManifest
     /// <param name="paths">Output-relative paths.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void SetOutputPaths(FilePath[] paths) => _outputPaths = paths;
+
+    /// <summary>Writes the fields persisted for one rendered page.</summary>
+    /// <param name="writer">Manifest writer positioned inside the entries array.</param>
+    /// <param name="entry">Completed page.</param>
+    private static void WriteEntry(Utf8JsonWriter writer, in ManifestEntry entry)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("path"u8, entry.RelativePath);
+        writer.WriteBase64String("hash"u8, entry.ContentHash);
+        writer.WriteNumber("len"u8, entry.OutputLengthBytes);
+        writer.WriteEndObject();
+    }
 
     /// <summary>Recovers output candidates from manifests that recorded only source paths.</summary>
     /// <param name="manifest">The preceding build's manifest.</param>

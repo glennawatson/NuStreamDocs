@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Runtime.CompilerServices;
+using CsCheck;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -56,6 +57,62 @@ public class DocBuilderServeExtensionsTests
 
     /// <summary>Child marker proving the server stopped before its independent deadline.</summary>
     private const string InterruptHandled = "stopped";
+
+    /// <summary>Watching a generated page publishes its initial content, replaces it after a save, and stops after cancellation.</summary>
+    /// <param name="cancellationToken">Cancels the live build and watcher.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task GeneratedSavesReplaceTheServedPage(CancellationToken cancellationToken)
+    {
+        const int Examples = 8;
+        const int MaxLength = 20;
+        var text = Gen.String[Gen.Char['a', 'z'], 1, MaxLength];
+        return Gen.Select(text, text, Gen.Bool).SampleAsync(
+            async (slug, content, pretty) =>
+            {
+                using ServeWorkspace workspace = new();
+                var stem = $"topic-{slug}";
+                var source = Path.Combine(workspace.Input, $"{stem}.md");
+                var output = pretty
+                    ? Path.Combine(workspace.Output, stem, "index.html")
+                    : Path.Combine(workspace.Output, $"{stem}.html");
+                var initial = $"Before {content}";
+                var updated = $"After {content}";
+                await File.WriteAllTextAsync(source, initial, cancellationToken);
+                var builder = new DocBuilder().WithInput(workspace.Input).WithOutput(workspace.Output).UseDirectoryUrls(pretty);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(TimeSpan.FromSeconds(LifecycleTimeoutSeconds));
+                using var stopping = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+                ServeEventLogger logger = new();
+                var running = builder.WatchAndServeAsync(
+                    static options => options with { Port = 0, DebounceMs = DebounceMilliseconds, OpenBrowser = false, WatchOutput = false },
+                    logger,
+                    stopping.Token);
+                string before;
+                string after;
+                try
+                {
+                    await logger.WaitForAsync(StartedEvent, timeout.Token);
+                    before = await File.ReadAllTextAsync(output, timeout.Token);
+                    await SaveUntilEventAsync(source, updated, logger, RebuiltEvent, timeout.Token);
+                    after = await File.ReadAllTextAsync(output, timeout.Token);
+                }
+                finally
+                {
+                    await stopping.CancelAsync();
+                    await running;
+                }
+
+                return before.Contains(initial, StringComparison.Ordinal)
+                    && after.Contains(updated, StringComparison.Ordinal)
+                    && !after.Contains(initial, StringComparison.Ordinal)
+                    && logger.Saw(StoppingEvent);
+            },
+            seed: "0000007mYRGG",
+            iter: Examples,
+            threads: 1);
+    }
 
     /// <summary>The parameterless overload delegates into the pipeline and surfaces missing-input validation without leaking a background server.</summary>
     /// <returns>Async test.</returns>

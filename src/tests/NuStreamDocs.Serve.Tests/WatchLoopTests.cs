@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Threading.Channels;
+using CsCheck;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Common;
 
@@ -22,6 +23,46 @@ public class WatchLoopTests
 
     /// <summary>Ignored event timeout milliseconds.</summary>
     private const int IgnoredEventTimeoutMilliseconds = 800;
+
+    /// <summary>Bursts of watcher overflows require one full rebuild each, without duplicating notifications within a batch.</summary>
+    /// <param name="cancellationToken">Cancels watcher operations.</param>
+    /// <returns>The asynchronous watcher checks.</returns>
+    [Test]
+    public async Task GeneratedOverflowsCoalesceWithinEachBatch(CancellationToken cancellationToken)
+    {
+        const int Samples = 12;
+        const int MaximumBurst = 6;
+        const int MaximumBatches = 4;
+        await Gen.Int[1, MaximumBurst].Array[1, MaximumBatches].SampleAsync(
+            async counts =>
+            {
+                var dir = CreateTempDir();
+                try
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(BatchTimeoutSeconds));
+                    using WatchLoop watcher = new(dir, null, 1, null, NullLogger.Instance);
+                    await using var batches = watcher.WaitAsync(timeout.Token).GetAsyncEnumerator(timeout.Token);
+                    foreach (var count in counts)
+                    {
+                        for (var i = 0; i < count; i++)
+                        {
+                            WatchLoop.DispatchError(watcher, new(new InternalBufferOverflowException()));
+                        }
+
+                        await Assert.That(await batches.MoveNextAsync()).IsTrue();
+                        await Assert.That(batches.Current.Count).IsEqualTo(1);
+                        await Assert.That(batches.Current.Contains(WatchLoop.OverflowSentinel)).IsTrue();
+                    }
+                }
+                finally
+                {
+                    CleanupTempDir(dir);
+                }
+            },
+            iter: Samples,
+            threads: 1);
+    }
 
     /// <summary>Output filtering respects component boundaries rather than just a text prefix.</summary>
     /// <param name="path">Filesystem path to classify.</param>
@@ -181,7 +222,7 @@ public class WatchLoopTests
             timeout.CancelAfter(TimeSpan.FromSeconds(BatchTimeoutSeconds));
             using WatchLoop watcher = new(dir, null, DebounceMilliseconds, null, NullLogger.Instance);
             await using var batches = watcher.WaitAsync(timeout.Token).GetAsyncEnumerator(timeout.Token);
-            watcher.OnError(watcher, new(new InternalBufferOverflowException()));
+            WatchLoop.DispatchError(watcher, new(new InternalBufferOverflowException()));
 
             await Assert.That(await batches.MoveNextAsync()).IsTrue();
             await Assert.That(batches.Current.Contains(WatchLoop.OverflowSentinel)).IsTrue();

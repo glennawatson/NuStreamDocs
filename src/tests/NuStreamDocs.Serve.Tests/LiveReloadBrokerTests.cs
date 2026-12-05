@@ -3,12 +3,76 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Net.WebSockets;
+using CsCheck;
 
 namespace NuStreamDocs.Serve.Tests;
 
 /// <summary>Tests for the <see cref="LiveReloadBroker"/>.</summary>
 public class LiveReloadBrokerTests
 {
+    /// <summary>Disconnecting one generated subset never prevents live peers from receiving a reload.</summary>
+    /// <param name="cancellationToken">Cancels socket tracking.</param>
+    /// <returns>The asynchronous broker checks.</returns>
+    [Test]
+    public async Task GeneratedDisconnectsNotifyOnlyRemainingPeers(CancellationToken cancellationToken)
+    {
+        const int Samples = 32;
+        const int MaximumPeers = 8;
+        await Gen.Bool.Array[1, MaximumPeers].SampleAsync(
+            async close =>
+            {
+                var broker = new LiveReloadBroker();
+                var sockets = new ControlledReloadSocket[close.Length];
+                var tracked = new Task[close.Length];
+                var active = 0;
+                try
+                {
+                    for (var i = 0; i < close.Length; i++)
+                    {
+                        var socket = new ControlledReloadSocket();
+                        sockets[i] = socket;
+                        tracked[i] = broker.TrackAsync(socket, cancellationToken);
+                        if (close[i])
+                        {
+                            socket.CloseFromPeer();
+                            await tracked[i];
+                        }
+                        else
+                        {
+                            active++;
+                        }
+                    }
+
+                    await Assert.That(broker.ConnectedCount).IsEqualTo(active);
+                    await Assert.That(await broker.ReloadAllAsync()).IsEqualTo(active);
+                    for (var i = 0; i < close.Length; i++)
+                    {
+                        await Assert.That(sockets[i].SentBytes.AsSpan().SequenceEqual("reload"u8)).IsEqualTo(!close[i]);
+                    }
+                }
+                finally
+                {
+                    foreach (var socket in sockets)
+                    {
+                        socket?.CloseFromPeer();
+                    }
+
+                    for (var i = 0; i < sockets.Length; i++)
+                    {
+                        if (sockets[i] is not { } socket)
+                        {
+                            continue;
+                        }
+
+                        await tracked[i];
+                        socket.Dispose();
+                    }
+                }
+            },
+            iter: Samples,
+            threads: 1);
+    }
+
     /// <summary>Reload broadcasts only reach tracked clients, and closing a socket unregisters it.</summary>
     /// <param name="cancellationToken">Test cancellation token.</param>
     /// <returns>Async test.</returns>

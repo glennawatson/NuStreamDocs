@@ -3,13 +3,17 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using CsCheck;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.Logging;
+using NuStreamDocs.Building;
 using NuStreamDocs.Common;
+using NuStreamDocs.Links;
 using NuStreamDocs.Plugins;
 using SourceDocParser;
 
@@ -21,8 +25,158 @@ public sealed class CSharpApiGeneratorIntegrationTests
     /// <summary>Relative path of the optional synthetic API landing page.</summary>
     private const string IndexPath = "api/index.md";
 
+    /// <summary>File name of a rendered directory index.</summary>
+    private const string IndexFile = "index.html";
+
+    /// <summary>Namespace landing page emitted for the local assembly fixture.</summary>
+    private const string NamespaceIndexPath = "IntegrationFixture/Fixture/index.md";
+
     /// <summary>Type supplied by the fixture and expected in its API reference.</summary>
     private const string WidgetType = "Fixture.Widget";
+
+    /// <summary>Namespace pages ordered by display name, then by package route.</summary>
+    private static readonly (string Name, string Route, string TypeName)[] ExpectedNamespacePages =
+    [
+        ("Alpha.Nested", "ZetaPackage/Alpha/Nested", "NestedApi"),
+        ("Shared", "AlphaPackage/Shared", "AlphaApi"),
+        ("Shared", "ZetaPackage/Shared", "ZetaApi"),
+        ("Zulu", "AlphaPackage/Zulu", "LastApi")
+    ];
+
+    /// <summary>Generated discovery options control the catalog, page paths, and index metadata.</summary>
+    /// <param name="cancellationToken">Cancels compilation and discovery.</param>
+    /// <returns>The generated discovery checks.</returns>
+    [Test]
+    public async Task DiscoverAsync_GeneratedOptions_MatchesReferenceModel(CancellationToken cancellationToken)
+    {
+        const int Samples = 48;
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var options = await CompileLocalAssemblyAsync(directory.FullName, cancellationToken);
+            var pathSegments = Gen.OneOf("api", "référence", "backend-v2", "公開").Array[1, 3];
+            var modes = Gen.OneOf(CSharpApiGeneratorMode.Direct, CSharpApiGeneratorMode.EmitMarkdown);
+            var orders = Gen.Select(Gen.Bool, Gen.Int).Select(static (hasOrder, order) => hasOrder ? (int?)order : null);
+
+            await Gen.Select(pathSegments, modes, Gen.Bool, Gen.Bool, Gen.Bool, orders).SampleAsync(
+                async (segments, mode, emitIndex, hasTitle, hasIntro, order) =>
+                {
+                    var subdirectory = string.Join('/', segments);
+                    var generatedOptions = options with
+                    {
+                        Mode = mode,
+                        OutputMarkdownSubdirectory = subdirectory,
+                        EmitIndexPage = emitIndex,
+                        IndexTitle = hasTitle ? Encoding.UTF8.GetBytes($"Référence {segments[^1]}") : null,
+                        IndexIntroduction = hasIntro ? Encoding.UTF8.GetBytes($"Types de {segments[0]}") : null,
+                        IndexOrder = order
+                    };
+                    CSharpApiGeneratorPlugin plugin = new(generatedOptions);
+                    BuildDiscoverContext context = new(directory.FullName, directory.FullName, [], new());
+                    await plugin.DiscoverAsync(context, cancellationToken);
+
+                    var pages = new Dictionary<string, string>(StringComparer.Ordinal);
+                    await foreach (var page in context.SyntheticPages.DrainAsync(cancellationToken))
+                    {
+                        pages.Add(page.RelativePath.Value, Encoding.UTF8.GetString(page.MarkdownBytes));
+                    }
+
+                    if (mode is CSharpApiGeneratorMode.Direct)
+                    {
+                        var extraction = await Assert.That(plugin.LastExtraction).IsNotNull();
+                        await Assert.That(extraction.CanonicalTypes).HasSingleItem();
+                        await Assert.That(extraction.CanonicalTypes[0].FullName).IsEqualTo(WidgetType);
+                        await Assert.That(pages).IsEmpty();
+                        await Assert.That(plugin.SyntheticNavEntries).IsEmpty();
+                        return;
+                    }
+
+                    await CheckEmittedPagesAsync(plugin, generatedOptions, pages, cancellationToken);
+                },
+                seed: "0000007mYRGG",
+                iter: Samples,
+                threads: 1);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    /// <summary>A forced direct registration does not change the behavior of an ordinary registration sharing its options.</summary>
+    /// <param name="cancellationToken">Cancels compilation and both builds.</param>
+    /// <returns>The generated registration checks.</returns>
+    [Test]
+    public async Task GeneratedSharedRegistrationsKeepTheirOwnBuildMode(CancellationToken cancellationToken)
+    {
+        const int Samples = 16;
+        const int MaximumName = 18;
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var source = await CompileLocalAssemblyAsync(root.FullName, cancellationToken);
+            await Gen.Select(Gen.String[Gen.Char['a', 'z'], 1, MaximumName], Gen.Bool, Gen.Bool).SampleAsync(
+                async (name, emit, directFirst) =>
+                {
+                    var fixture = root.CreateSubdirectory(Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture));
+                    var docs = fixture.CreateSubdirectory("docs").FullName;
+                    var direct = Path.Combine(fixture.FullName, "direct");
+                    var normal = Path.Combine(fixture.FullName, "ordinary");
+                    var mode = emit ? CSharpApiGeneratorMode.EmitMarkdown : CSharpApiGeneratorMode.Direct;
+                    var options = source with { Mode = mode, OutputMarkdownSubdirectory = name, EmitIndexPage = true };
+                    var forced = new DocBuilder().WithInput(docs).WithOutput(direct).UseCSharpApiGeneratorDirect(options);
+                    var ordinary = new DocBuilder().WithInput(docs).WithOutput(normal).UseCSharpApiGenerator(options);
+                    var first = directFirst ? forced : ordinary;
+                    var second = directFirst ? ordinary : forced;
+                    _ = await first.BuildAsync(cancellationToken);
+                    _ = await second.BuildAsync(cancellationToken);
+                    await Assert.That(options.Mode).IsEqualTo(mode);
+                    await Assert.That(Directory.Exists(Path.Combine(direct, name))).IsFalse();
+                    await Assert.That(File.Exists(Path.Combine(normal, name, IndexFile))).IsEqualTo(emit);
+                },
+                iter: Samples,
+                threads: 1);
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    /// <summary>A forced direct registration does not change the behavior of an ordinary registration sharing its options.</summary>
+    /// <param name="mode">Mode selected by the caller.</param>
+    /// <param name="cancellationToken">Cancels compilation and discovery.</param>
+    /// <returns>The registration and output checks.</returns>
+    [Test]
+    [Arguments(CSharpApiGeneratorMode.EmitMarkdown)]
+    [Arguments(CSharpApiGeneratorMode.Direct)]
+    public async Task DirectRegistrationPreservesCallerMode(CSharpApiGeneratorMode mode, CancellationToken cancellationToken)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var source = await CompileLocalAssemblyAsync(directory.FullName, cancellationToken);
+            var options = source with { Mode = mode };
+            var input = directory.CreateSubdirectory("docs").FullName;
+            var direct = Path.Combine(directory.FullName, "direct");
+            var ordinary = Path.Combine(directory.FullName, "ordinary");
+            var logger = new InformationLogger();
+            var forced = new DocBuilder().WithInput(input).WithOutput(direct).UseCSharpApiGeneratorDirect(options);
+            var normal = new DocBuilder().WithInput(input).WithOutput(ordinary).UseCSharpApiGenerator(options, logger);
+            _ = await forced.BuildAsync(cancellationToken);
+            _ = await normal.BuildAsync(cancellationToken);
+
+            await Assert.That(options.Mode).IsEqualTo(mode);
+            await Assert.That(Directory.Exists(Path.Combine(direct, "api"))).IsFalse();
+            await Assert.That(File.Exists(Path.Combine(ordinary, "api", IndexFile))).IsEqualTo(mode is CSharpApiGeneratorMode.EmitMarkdown);
+            var expectedLog = mode is CSharpApiGeneratorMode.Direct ? "direct-extract starting" : "ApiGenerator starting";
+            await Assert.That(string.Join('\n', logger.Messages)).Contains(expectedLog);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
 
     /// <summary>A public type can be extracted and rendered through the installed parser packages.</summary>
     /// <param name="cancellationToken">Cancellation token supplied by the test runner.</param>
@@ -187,6 +341,115 @@ public sealed class CSharpApiGeneratorIntegrationTests
         }
     }
 
+    /// <summary>The API index sorts namespace links and preserves distinct packages with the same namespace.</summary>
+    /// <param name="directoryUrls">Whether links address directories or HTML files.</param>
+    /// <param name="cancellationToken">Cancels compilation, rendering, and output reads.</param>
+    /// <returns>The rendered index and destination checks.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task BuildAsync_SharedNamespaces_LinksEachPackageInOrder(bool directoryUrls, CancellationToken cancellationToken)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var alpha = await CompileLocalAssemblyAsync(
+                directory.FullName,
+                "AlphaPackage",
+                """
+                namespace Zulu { public sealed class LastApi { } }
+                namespace Shared { public sealed class AlphaApi { } }
+                """,
+                cancellationToken);
+            var zeta = await CompileLocalAssemblyAsync(
+                directory.FullName,
+                "ZetaPackage",
+                """
+                namespace Shared { public sealed class ZetaApi { } }
+                namespace Alpha.Nested { public sealed class NestedApi { } }
+                """,
+                cancellationToken);
+            var options = CSharpApiGeneratorOptions.From(zeta.Inputs[0], alpha.Inputs[0]);
+            var input = Directory.CreateDirectory(Path.Combine(directory.FullName, "docs")).FullName;
+            var output = Path.Combine(directory.FullName, "site");
+            _ = await new DocBuilder().WithInput(input).WithOutput(output)
+                .UseDirectoryUrls(directoryUrls).UseMarkdownLinks().UseCSharpApiGenerator(options)
+                .BuildAsync(cancellationToken);
+
+            var html = await File.ReadAllTextAsync(Path.Combine(output, "api", IndexFile), cancellationToken);
+            var previousLink = -1;
+            foreach (var (name, route, typeName) in ExpectedNamespacePages)
+            {
+                var href = directoryUrls ? $"{route}/" : $"{route}/index.html";
+                var link = html.IndexOf($"<a href=\"{href}\"><code>{name}</code></a>", StringComparison.Ordinal);
+                await Assert.That(link).IsGreaterThan(previousLink).Because($"{name} must link to {href} in namespace order");
+                previousLink = link;
+                var destination = await File.ReadAllTextAsync(Path.Combine(output, "api", route, IndexFile), cancellationToken);
+                await Assert.That(destination).Contains($"{name} namespace");
+                await Assert.That(destination).Contains(typeName);
+            }
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    /// <summary>Checks that emitted reference pages and their navigation agree with the fixture and options.</summary>
+    /// <param name="plugin">Plugin that published the navigation entries.</param>
+    /// <param name="options">Generated output settings.</param>
+    /// <param name="pages">Markdown by relative page path.</param>
+    /// <param name="cancellationToken">Cancels validation of the emitted pages.</param>
+    /// <returns>The page and navigation checks.</returns>
+    private static async Task CheckEmittedPagesAsync(
+        CSharpApiGeneratorPlugin plugin,
+        CSharpApiGeneratorOptions options,
+        Dictionary<string, string> pages,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await Assert.That(plugin.LastExtraction).IsNull();
+        var prefix = $"{options.OutputMarkdownSubdirectory.Value}/";
+        var hasWidgetPage = false;
+        foreach (var (path, markdown) in pages)
+        {
+            await Assert.That(path).StartsWith(prefix);
+            await Assert.That(path.Contains('\\')).IsFalse();
+            hasWidgetPage |= markdown.Contains(WidgetType, StringComparison.Ordinal)
+                && markdown.Contains("Returns the supplied value.", StringComparison.Ordinal);
+        }
+
+        await Assert.That(hasWidgetPage).IsTrue();
+        await Assert.That(pages.ContainsKey($"{prefix}{NamespaceIndexPath}")).IsTrue().Because(string.Join(", ", pages.Keys));
+        var title = options.IndexTitle is { } titleBytes ? Encoding.UTF8.GetString(titleBytes) : "API Reference";
+        var indexPath = $"{prefix}index.md";
+        var unmatchedPages = new HashSet<string>(pages.Keys, StringComparer.Ordinal);
+        foreach (var entry in plugin.SyntheticNavEntries)
+        {
+            var path = entry.RelativePath.Value;
+            await Assert.That(unmatchedPages.Remove(path)).IsTrue().Because($"each navigation entry must match one page: {path}");
+            if (path != indexPath)
+            {
+                continue;
+            }
+
+            await Assert.That(Encoding.UTF8.GetString(entry.Title ?? [])).IsEqualTo(title);
+            await Assert.That(entry.Order).IsEqualTo(options.IndexOrder);
+            await Assert.That(entry.Hidden).IsFalse();
+        }
+
+        await Assert.That(unmatchedPages).IsEmpty();
+        await Assert.That(pages.ContainsKey(indexPath)).IsEqualTo(options.EmitIndexPage);
+        if (!options.EmitIndexPage)
+        {
+            return;
+        }
+
+        var frontmatter = options.IndexOrder is { } order ? string.Create(CultureInfo.InvariantCulture, $"---\nOrder: {order}\n---\n\n") : string.Empty;
+        var intro = options.IndexIntroduction is { } introBytes ? $"{Encoding.UTF8.GetString(introBytes)}\n\n" : string.Empty;
+        await Assert.That(pages[indexPath]).IsEqualTo($"{frontmatter}# {title}\n\n{intro}## Namespaces\n\n- [`Fixture`]({NamespaceIndexPath})\n");
+    }
+
     /// <summary>Compiles a public type and its XML documentation without SourceLink data.</summary>
     /// <param name="directory">Directory to receive the assembly and documentation.</param>
     /// <param name="cancellationToken">Token that cancels compilation.</param>
@@ -200,23 +463,40 @@ public sealed class CSharpApiGeneratorIntegrationTests
     /// <param name="hasNamespace">Whether the fixture type is declared in a namespace.</param>
     /// <param name="cancellationToken">Token that cancels compilation.</param>
     /// <returns>Options pointing to the compiled local assembly.</returns>
-    private static async Task<CSharpApiGeneratorOptions> CompileLocalAssemblyAsync(DirectoryPath directory, bool hasNamespace, CancellationToken cancellationToken)
+    private static Task<CSharpApiGeneratorOptions> CompileLocalAssemblyAsync(DirectoryPath directory, bool hasNamespace, CancellationToken cancellationToken)
     {
-        var assemblyPath = directory.File("IntegrationFixture.dll");
-        DirectoryPath runtimeDirectory = new(RuntimeEnvironment.GetRuntimeDirectory());
         var sourceNamespace = hasNamespace ? "namespace Fixture;\n" : string.Empty;
-        var syntax = CSharpSyntaxTree.ParseText(
-            sourceNamespace + """
-            /// <summary>A documented type for the generator integration test.</summary>
-            public sealed class Widget
-            {
-                /// <summary>Returns the supplied value.</summary>
-                public int Echo(int value) => value;
-            }
-            """,
-            cancellationToken: cancellationToken);
-        var compilation = CSharpCompilation.Create(
+        return CompileLocalAssemblyAsync(
+            directory,
             "IntegrationFixture",
+            sourceNamespace + """
+                /// <summary>A documented type for the generator integration test.</summary>
+                public sealed class Widget
+                {
+                    /// <summary>Returns the supplied value.</summary>
+                    public int Echo(int value) => value;
+                }
+                """,
+            cancellationToken);
+    }
+
+    /// <summary>Compiles source into an assembly and accompanying XML documentation.</summary>
+    /// <param name="directory">Directory to receive the compiled inputs.</param>
+    /// <param name="assemblyName">Assembly identity and filename stem.</param>
+    /// <param name="source">C# text declaring the fixture types.</param>
+    /// <param name="cancellationToken">Cancels compilation.</param>
+    /// <returns>Options pointing to the compiled local assembly.</returns>
+    private static async Task<CSharpApiGeneratorOptions> CompileLocalAssemblyAsync(
+        DirectoryPath directory,
+        string assemblyName,
+        string source,
+        CancellationToken cancellationToken)
+    {
+        var assemblyPath = directory.File($"{assemblyName}.dll");
+        DirectoryPath runtimeDirectory = new(RuntimeEnvironment.GetRuntimeDirectory());
+        var syntax = CSharpSyntaxTree.ParseText(source, cancellationToken: cancellationToken);
+        var compilation = CSharpCompilation.Create(
+            assemblyName,
             [syntax],
             [MetadataReference.CreateFromFile(runtimeDirectory.File("System.Private.CoreLib.dll"))],
             new(OutputKind.DynamicallyLinkedLibrary));

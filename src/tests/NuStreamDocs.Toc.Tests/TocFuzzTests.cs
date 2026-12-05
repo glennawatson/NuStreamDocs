@@ -28,6 +28,39 @@ public class TocFuzzTests
     /// <summary>Theme placeholder for the rendered TOC.</summary>
     private const string Marker = "<!--@@toc@@-->";
 
+    /// <summary>Only real anchor boundaries and the real heading end affect a page's navigation.</summary>
+    /// <param name="kind">HTML construct that owns the markup-looking bytes.</param>
+    [Test]
+    [Arguments("comment")]
+    [Arguments("attribute")]
+    [Arguments("script")]
+    [Arguments("style")]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void EmbeddedMarkupCannotChangeNavigation(string kind) =>
+        Gen.Select(Gen.String[Gen.Char['a', 'z'], 1, NameLength], Gen.Int[1, LastLevel], Gen.Bool)
+            .Sample(
+                sample =>
+                {
+                    var (name, level, upper) = sample;
+                    var tag = (upper ? "H" : "h") + level;
+                    var card = $"<a href='outer'><a href='inner'>{MarkupExample(kind, "</a></a>")}<h2>Card</h2></a></a>";
+                    var prefix = $"<p>café</p>{card}{MarkupExample(kind, "<a href=x>")}";
+                    var inner = $"One {MarkupExample(kind, $"</{tag}><a>")}<em>{name}</em>";
+                    var source = $"{Marker}{prefix}<{tag}>{inner}</{tag}><h2>Last</h2>";
+                    var html = Encoding.UTF8.GetBytes(source);
+                    var output = new ArrayBufferWriter<byte>();
+                    var context = new PagePostRenderContext("navigation.md", default, html, output);
+                    new TocPlugin(TocOptions.Default with { MinLevel = 1 }).PostRender(in context);
+                    var rendered = Encoding.UTF8.GetString(output.WrittenSpan);
+                    return rendered.Contains($"class=\"md-nav__link\" href=\"#one-{name}\">One {name}</a>", StringComparison.Ordinal)
+                        && rendered.Contains("class=\"md-nav__link\" href=\"#last\">Last</a>", StringComparison.Ordinal)
+                        && rendered.Contains($"{prefix}<{tag} id=\"one-{name}\">{inner}<a class=\"headerlink\"", StringComparison.Ordinal)
+                        && !rendered.Contains("href=\"#card\"", StringComparison.Ordinal);
+                },
+                seed: Seed,
+                iter: Samples,
+                threads: 1);
+
     /// <summary>A quoted greater-than sign in nested markup does not enter the heading's decoded text or slug.</summary>
     [Test]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -98,4 +131,15 @@ public class TocFuzzTests
                 seed: Seed,
                 iter: Samples,
                 threads: 1);
+
+    /// <summary>Embeds a tag-shaped literal in an HTML construct where it is not markup.</summary>
+    /// <param name="kind">Form of the literal.</param>
+    /// <param name="literal">The misleading heading or anchor bytes.</param>
+    /// <returns>The authored element or comment.</returns>
+    private static string MarkupExample(string kind, string literal) => kind switch
+    {
+        "comment" => $"<!-- a > {literal} -->",
+        "attribute" => $"<span title='a > {literal}'></span>",
+        _ => $"<{kind}>example = '{literal}';</{kind}>",
+    };
 }

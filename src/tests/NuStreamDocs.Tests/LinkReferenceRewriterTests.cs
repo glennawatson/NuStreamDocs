@@ -4,6 +4,8 @@
 
 using System.Buffers;
 using System.Text;
+using CsCheck;
+using NuStreamDocs.Common;
 using NuStreamDocs.Markdown.Common;
 
 namespace NuStreamDocs.Tests;
@@ -11,6 +13,110 @@ namespace NuStreamDocs.Tests;
 /// <summary>Tests reference-link label normalization.</summary>
 public sealed class LinkReferenceRewriterTests
 {
+    /// <summary>Every rewrite interface resolves generated equivalent labels to the first visible definition.</summary>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public void GeneratedReferencesFollowTheFirstVisibleDefinition()
+    {
+        const int Samples = 128;
+        const int MaxPartLength = 16;
+        var word = Gen.String[Gen.Char['a', 'z'], 1, MaxPartLength];
+        Gen.Select(word, word, Gen.OneOf(" ", "   ", "\t"), Gen.OneOf(string.Empty, "title", "文档"), Gen.Bool)
+            .Sample(
+                static (left, right, space, title, image) =>
+                {
+                    var label = $"{left} {right}";
+                    var variant = $"{left.ToUpperInvariant()}{space}{right.ToUpperInvariant()}";
+                    var url = $"/{right}/{left}";
+                    var suffix = title.Length == 0 ? string.Empty : $" \"{title}\"";
+                    var marker = image ? "!" : string.Empty;
+                    var protectedText = $"`[{variant}]` [unknown]({url})\n```md\n[{label}]: /fake\n[{variant}]\n```\n";
+                    var source = $"{protectedText}{marker}[full][{variant}], {marker}[{variant}][], {marker}[{variant}] [unbound]\n[{label}]: {url}{suffix}\n[{variant}]: /ignored\n";
+                    var expected = $"{protectedText}{marker}[full]({url}{suffix}), {marker}[{variant}]({url}{suffix}), {marker}[{variant}]({url}{suffix}) [unbound]\n";
+                    var bytes = Encoding.UTF8.GetBytes(source);
+                    var expectedBytes = Encoding.UTF8.GetBytes(expected);
+                    ArrayBufferWriter<byte> writer = new();
+                    LinkReferenceRewriter.Rewrite(bytes, writer);
+                    PageBuilderRental rental = default;
+                    try
+                    {
+                        return writer.WrittenSpan.SequenceEqual(expectedBytes)
+                            && LinkReferenceRewriter.Rewrite(bytes).AsSpan().SequenceEqual(expectedBytes)
+                            && LinkReferenceRewriter.TryRewriteToRental(bytes, ref rental)
+                            && rental.Writer.WrittenSpan.SequenceEqual(expectedBytes);
+                    }
+                    finally
+                    {
+                        rental.Dispose();
+                    }
+                },
+                seed: "0000007mYRGG",
+                iter: Samples,
+                threads: 1);
+    }
+
+    /// <summary>Literal markers do not rent a writer or change a supplied writer.</summary>
+    /// <param name="source">Markdown without a usable reference definition.</param>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    [Arguments("Plain Markdown")]
+    [Arguments("Prose [guide]: /literal\n")]
+    [Arguments("~~~markdown\r\n[guide]: /literal\r\n~~~\r\n")]
+    public async Task LiteralMarkersLeaveTheRentalUntouched(string source)
+    {
+        var bytes = Encoding.UTF8.GetBytes(source);
+        PageBuilderRental empty = default;
+        var rentedForLiteral = LinkReferenceRewriter.TryRewriteToRental(bytes, ref empty);
+        var remainedEmpty = empty == default;
+        empty.Dispose();
+
+        var existing = PageBuilderPool.Rent();
+        try
+        {
+            var writer = existing.Writer;
+            writer.Write("prefix"u8);
+            var rewrote = LinkReferenceRewriter.TryRewriteToRental(bytes, ref existing);
+
+            await Assert.That(rentedForLiteral).IsFalse();
+            await Assert.That(remainedEmpty).IsTrue();
+            await Assert.That(rewrote).IsFalse();
+            await Assert.That(ReferenceEquals(existing.Writer, writer)).IsTrue();
+            await Assert.That(writer.WrittenSpan.SequenceEqual("prefix"u8)).IsTrue();
+        }
+        finally
+        {
+            existing.Dispose();
+        }
+    }
+
+    /// <summary>A usable definition appends to the supplied writer without replacing it.</summary>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    public async Task DefinitionsAppendToAnExistingRental()
+    {
+        var rental = PageBuilderPool.Rent();
+        try
+        {
+            var writer = rental.Writer;
+            writer.Write("prefix:"u8);
+            var rewrote = LinkReferenceRewriter.TryRewriteToRental("[one][guide]\n[guide]: /manual\n"u8, ref rental);
+
+            await Assert.That(rewrote).IsTrue();
+            await Assert.That(ReferenceEquals(rental.Writer, writer)).IsTrue();
+            await Assert.That(writer.WrittenSpan.SequenceEqual("prefix:[one](/manual)\n"u8)).IsTrue();
+        }
+        finally
+        {
+            rental.Dispose();
+        }
+    }
+
+    /// <summary>The writer overload requires a destination rather than taking a rental.</summary>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    public async Task WriterOverloadRequiresADestination() =>
+        await Assert.That(static () => LinkReferenceRewriter.Rewrite("[label]: /manual\n"u8, null!)).Throws<ArgumentNullException>();
+
     /// <summary>Distinct labels with the same hash keep their own definitions.</summary>
     /// <param name="collidingLabel">Non-equivalent label with the hash of <c>guide</c>.</param>
     /// <returns>The assertion task.</returns>

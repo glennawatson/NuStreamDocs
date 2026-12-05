@@ -95,7 +95,7 @@ internal static class CuratedNavBuilder
             return BuildSectionEntry(inputRoot, entry, useDirectoryUrls, logger);
         }
 
-        return entry.Path.Length is 0 ? null : BuildLeafEntry(inputRoot, entry, useDirectoryUrls);
+        return entry.Path is { Length: > 0 } ? BuildLeafEntry(inputRoot, entry, useDirectoryUrls) : null;
     }
 
     /// <summary>Builds a leaf page or external-link node.</summary>
@@ -146,8 +146,8 @@ internal static class CuratedNavBuilder
             children = trimmed;
         }
 
-        byte[] title = entry.Title.Length is 0 ? [] : [.. entry.Title];
-        FilePath indexPath = entry.Path.Length is 0 ? null : Encoding.UTF8.GetString(entry.Path);
+        byte[] title = entry.Title is { Length: > 0 } ? [.. entry.Title] : [];
+        FilePath indexPath = entry.Path is { Length: > 0 } ? Encoding.UTF8.GetString(entry.Path) : null;
         return new(title, indexPath, true, children, indexPath, useDirectoryUrls);
     }
 
@@ -159,7 +159,7 @@ internal static class CuratedNavBuilder
     /// <returns>Title bytes.</returns>
     private static byte[] ResolveTitle(in DirectoryPath inputRoot, in NavEntry entry, in FilePath path, bool isExternal)
     {
-        if (entry.Title.Length > 0)
+        if (entry.Title is { Length: > 0 })
         {
             return [.. entry.Title];
         }

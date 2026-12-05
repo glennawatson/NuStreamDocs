@@ -75,30 +75,29 @@ public sealed class AssetMinifyPlugin(ILogger logger) : IBuildFinalizePlugin
             return 0;
         }
 
-        var output = new ArrayBufferWriter<byte>(source.Length);
-        if (!TryMinify(kind, source, output) || output.WrittenCount >= source.Length)
+        var minified = Minify(kind, source);
+        if (minified.Length >= source.Length)
         {
             return 0;
         }
 
-        await File.WriteAllBytesAsync(path.Value, output.WrittenMemory, cancellationToken).ConfigureAwait(false);
-        return source.Length - output.WrittenCount;
+        await File.WriteAllBytesAsync(path.Value, minified, cancellationToken).ConfigureAwait(false);
+        return source.Length - minified.Length;
     }
 
     /// <summary>Runs the minifier for <paramref name="kind"/>.</summary>
     /// <param name="kind">Asset kind.</param>
     /// <param name="source">File bytes.</param>
-    /// <param name="output">Destination.</param>
-    /// <returns>True when <paramref name="output"/> holds a minified copy.</returns>
-    private static bool TryMinify(AssetKind kind, ReadOnlySpan<byte> source, ArrayBufferWriter<byte> output)
+    /// <returns>The minified bytes, or the original bytes for a script that cannot be minified.</returns>
+    private static ReadOnlyMemory<byte> Minify(AssetKind kind, byte[] source)
     {
-        if (kind is AssetKind.Script)
+        if (kind is AssetKind.Stylesheet)
         {
-            return JsLineMinifier.TryMinify(source, output);
+            return source.AsMemory(0, CssMinifier.Minify(source));
         }
 
-        CssMinifier.Minify(source, output);
-        return true;
+        var output = new ArrayBufferWriter<byte>(source.Length);
+        return JsLineMinifier.TryMinify(source, output) ? output.WrittenMemory : source;
     }
 
     /// <summary>Classifies <paramref name="path"/> by its file name.</summary>

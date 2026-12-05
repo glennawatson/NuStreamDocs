@@ -26,9 +26,6 @@ internal static class BibliographyRewriter
     /// <summary>Length of the <c>[@</c> opening sequence.</summary>
     private const int MarkerOpenLength = 2;
 
-    /// <summary>Bytes that may begin a marker.</summary>
-    private static readonly SearchValues<byte> OpenChar = SearchValues.Create("["u8);
-
     /// <summary>Gets the UTF-8 separator between the original source and the appended footnote / bibliography blocks.</summary>
     private static ReadOnlySpan<byte> SectionBreak => "\n\n"u8;
 
@@ -52,7 +49,7 @@ internal static class BibliographyRewriter
         MissingCitationCallback? missing,
         IBufferWriter<byte> writer)
     {
-        if (source.IsEmpty)
+        if (source.IndexOf("[@"u8) < 0)
         {
             return false;
         }
@@ -118,37 +115,30 @@ internal static class BibliographyRewriter
         var cursor = 0;
         while (cursor < source.Length)
         {
-            if (TrySkipCodeRegion(source, cursor, out var afterCode))
+            var rel = source[cursor..].IndexOfAny((byte)'[', (byte)'`', (byte)'~');
+            if (rel < 0)
+            {
+                Write(body, source[cursor..]);
+                return;
+            }
+
+            Write(body, source.Slice(cursor, rel));
+            cursor += rel;
+            if (source[cursor] is (byte)'[')
+            {
+                if (TryEmitMarker(source, cursor, body, ref state, out var afterMarker))
+                {
+                    cursor = afterMarker;
+                    continue;
+                }
+            }
+            else if (TrySkipCodeRegion(source, cursor, out var afterCode))
             {
                 Write(body, source[cursor..afterCode]);
                 cursor = afterCode;
                 continue;
             }
 
-            var rel = source[cursor..].IndexOfAny(OpenChar);
-            switch (rel)
-            {
-                case < 0:
-                    {
-                        Write(body, source[cursor..]);
-                        return;
-                    }
-
-                case > 0:
-                    {
-                        Write(body, source.Slice(cursor, rel));
-                        cursor += rel;
-                        break;
-                    }
-            }
-
-            if (TryEmitMarker(source, cursor, body, ref state, out var afterMarker))
-            {
-                cursor = afterMarker;
-                continue;
-            }
-
-            // Couldn't parse a marker — emit the bracket literally and resume.
             Write(body, source.Slice(cursor, 1));
             cursor++;
         }

@@ -13,6 +13,21 @@ public class Utf8HtmlScannerTests
     /// <summary>The attribute under inspection.</summary>
     private const string AttributeName = "id";
 
+    /// <summary>Only a complete opening heading tag supplies a level.</summary>
+    /// <param name="markup">Candidate tag bytes.</param>
+    /// <param name="expected">Expected level, or zero for non-headings.</param>
+    /// <returns>The public classification assertion.</returns>
+    [Test]
+    [Arguments("", 0)]
+    [Arguments("xh2>", 0)]
+    [Arguments("<h2 ", 0)]
+    [Arguments("<h2/>", 0)]
+    [Arguments("<header>", 0)]
+    [Arguments("<h0>", 0)]
+    [Arguments("<H6 title='caption'>", 6)]
+    public async Task ReadsLevelFromCompleteOpeningTag(string markup, int expected) =>
+        await Assert.That(Utf8HtmlScanner.GetHeadingLevel(Encoding.UTF8.GetBytes(markup))).IsEqualTo(expected);
+
     /// <summary>Does not report headings from incomplete tags or other element names.</summary>
     /// <param name="html">HTML fragment with no complete heading.</param>
     /// <returns>Async test.</returns>
@@ -24,6 +39,11 @@ public class Utf8HtmlScannerTests
     [Arguments("<h2 title='unfinished>")]
     [Arguments("<h2 title='finished'")]
     [Arguments("<h2 no-closing-angle")]
+    [Arguments("<!-- <h2 id='comment'> -->")]
+    [Arguments("<div title=\"<h1 id='example'>\"></div>")]
+    [Arguments("<script>const example = '<h3 id=code>';</script>")]
+    [Arguments("<STYLE>p::after { content: '<h1>'; }</STYLE>")]
+    [Arguments("<textarea><h2>example</textarea><title><h1></title>")]
     public async Task IncompleteAndNonheadingTagsAreNotReported(string html)
     {
         var found = Utf8HtmlScanner.TryFindNextHeadingOpen(Encoding.UTF8.GetBytes(html), 0, out var start, out var end, out var level);
@@ -40,6 +60,78 @@ public class Utf8HtmlScannerTests
         var found = Utf8HtmlScanner.TryFindNextHeadingOpen("<p><h6>caption"u8, 0, out var start, out var end, out var level);
         await Assert.That(found).IsTrue();
         await Assert.That((start, end, level)).IsEqualTo(("<p>"u8.Length, "<p><h6>"u8.Length, HeadingLevel));
+    }
+
+    /// <summary>A byte offset inside quoted or literal text does not turn the markup there into an actual heading.</summary>
+    /// <param name="prefix">Fragment containing a heading-like example.</param>
+    /// <returns>The offset and level checks.</returns>
+    [Test]
+    [Arguments("<div title='<h1>'></div>")]
+    [Arguments("<!-- <h1> -->")]
+    [Arguments("<script>var demo = '<h1>';</script>")]
+    public async Task StartingInsideMarkupSkipsToTheNextRealHeading(string prefix)
+    {
+        const int HeadingLevel = 4;
+        var source = Encoding.UTF8.GetBytes($"{prefix}<H4>actual</H4>");
+        var from = source.AsSpan().IndexOf("<h1>"u8);
+        var found = Utf8HtmlScanner.TryFindNextHeadingOpen(source, from, out var start, out var end, out var level);
+        await Assert.That(found).IsTrue();
+        await Assert.That((start, end, level)).IsEqualTo((prefix.Length, prefix.Length + "<H4>"u8.Length, HeadingLevel));
+    }
+
+    /// <summary>Returned markup ranges omit literal content while the cursor consumes it exactly once.</summary>
+    /// <returns>The cursor and range checks.</returns>
+    [Test]
+    public async Task TagCursorSkipsLiteralContentAndStopsAtTheEnd()
+    {
+        byte[] source = [.. "1 < 2<script type='x>y'><not-a-tag></script><broken<p>text</p><"u8];
+        var cursor = 0;
+        List<string> tags = [];
+        while (Utf8HtmlScanner.TryReadNextTag(source, ref cursor, out var start, out var end))
+        {
+            tags.Add(Encoding.UTF8.GetString(source.AsSpan(start, end - start)));
+        }
+
+        await Assert.That(tags.SequenceEqual(["<script type='x>y'>", "<p>", "</p>"])).IsTrue();
+        await Assert.That(cursor).IsEqualTo(source.Length);
+    }
+
+    /// <summary>Body insertion uses the real element and ignores examples in a quoted tag, comment or script.</summary>
+    /// <returns>The exact insertion offsets.</returns>
+    [Test]
+    public async Task FindsBodyOutsideExamples()
+    {
+        var prefix = "<span title='<body>'>text</span><!-- <body> --><script>'</other><body>'</script>"u8;
+        var body = "<BoDy class='x>y'>"u8;
+        byte[] html = [.. prefix, .. body, .. "visible</body>"u8];
+        var expected = (prefix.Length + "<BoDy"u8.Length, prefix.Length + body.Length - 1);
+        var found = Utf8HtmlScanner.TryFindBodyTag(html, out var attributes, out var closing);
+        await Assert.That(found).IsTrue();
+        await Assert.That((attributes, closing)).IsEqualTo(expected);
+    }
+
+    /// <summary>An unfinished literal element or comment cannot supply a body tag.</summary>
+    /// <param name="markup">Incomplete HTML.</param>
+    /// <returns>The failed lookup and offsets.</returns>
+    [Test]
+    [Arguments("<script>")]
+    [Arguments("<script>no closing tag")]
+    [Arguments("<script>example</script")]
+    [Arguments("<!-- <body>")]
+    public async Task MissingBodyHasNoInsertionPoint(string markup)
+    {
+        var found = Utf8HtmlScanner.TryFindBodyTag(Encoding.UTF8.GetBytes(markup), out var attributes, out var closing);
+        await Assert.That(found).IsFalse();
+        await Assert.That((attributes, closing)).IsEqualTo((0, 0));
+    }
+
+    /// <summary>A quoted angle is not a boundary in an ordinary tag.</summary>
+    /// <returns>The actual closing offset.</returns>
+    [Test]
+    public async Task TagEndSkipsQuotedAngle()
+    {
+        var expected = "a title='>'"u8.Length;
+        await Assert.That(Utf8HtmlScanner.FindTagEnd("a title='>'>text"u8)).IsEqualTo(expected);
     }
 
     /// <summary>Locates valid values and rejects incomplete or different attributes.</summary>

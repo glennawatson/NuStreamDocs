@@ -40,7 +40,7 @@ public sealed class HighlightPlugin : IPagePostRenderPlugin, IStaticAssetProvide
     /// <param name="options">Plugin options.</param>
     public HighlightPlugin(HighlightOptions options)
     {
-        _registry = LexerRegistry.Build(options.ExtraLexers);
+        _registry = options.ExtraLexers.Length == 0 ? LexerRegistry.Default : LexerRegistry.Build(options.ExtraLexers);
         _options = options;
     }
 

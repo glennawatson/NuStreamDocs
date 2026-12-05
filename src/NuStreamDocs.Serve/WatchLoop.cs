@@ -6,17 +6,27 @@ using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using NuStreamDocs.Common;
 using NuStreamDocs.Serve.Logging;
+using IOPath = System.IO.Path;
 
 namespace NuStreamDocs.Serve;
 
 /// <summary>Watches a directory and coalesces bursts of file-system events into debounced rebuild triggers.</summary>
-internal sealed class WatchLoop : IDisposable
+internal sealed class WatchLoop : FileSystemWatcher
 {
     /// <summary>Sentinel path surfaced to callers after an OS-buffer overflow so they can do a full rebuild.</summary>
     public const string OverflowSentinel = "<<watcher-overflow>>";
 
     /// <summary>OS-level event buffer in bytes.</summary>
     private const int InternalBufferBytes = 64 * 1024;
+
+    /// <summary>Routes path changes using the watcher supplied by the event.</summary>
+    private static readonly FileSystemEventHandler PathChanged = DispatchEvent;
+
+    /// <summary>Routes renames using their distinct event delegate type.</summary>
+    private static readonly RenamedEventHandler PathRenamed = DispatchEvent;
+
+    /// <summary>Routes watcher errors to their originating loop.</summary>
+    private static readonly ErrorEventHandler WatchError = DispatchError;
 
     /// <summary>Output directory whose events we ignore (so the build doesn't trigger itself).</summary>
     private readonly DirectoryPath? _ignoreRoot;
@@ -30,9 +40,6 @@ internal sealed class WatchLoop : IDisposable
     /// <summary>Unbounded channel of raw file-system events.</summary>
     private readonly Channel<FilePath> _events;
 
-    /// <summary>The underlying watcher; lifetime matches this loop.</summary>
-    private readonly FileSystemWatcher _watcher;
-
     /// <summary>Path-segment names whose presence anywhere in an event path skips the event.</summary>
     private readonly string[] _ignoredSegments;
 
@@ -43,42 +50,26 @@ internal sealed class WatchLoop : IDisposable
     /// <param name="ignoredSegments">Path-segment names whose presence anywhere in an event path skips the event; <c>null</c> or empty disables segment filtering.</param>
     /// <param name="logger">Logger.</param>
     public WatchLoop(DirectoryPath inputRoot, DirectoryPath? ignoreRoot, int debounceMs, string[]? ignoredSegments, ILogger logger)
+        : base(IOPath.GetFullPath(inputRoot.Value))
     {
-        DirectoryPath fullInput = Path.GetFullPath(inputRoot.Value);
         if (ignoreRoot is { } root)
         {
-            _ignoreRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root.Value));
+            _ignoreRoot = IOPath.TrimEndingDirectorySeparator(IOPath.GetFullPath(root.Value));
         }
 
         _debounceMs = debounceMs;
         _ignoredSegments = ignoredSegments ?? [];
         _logger = logger;
         _events = Channel.CreateUnbounded<FilePath>(new() { SingleReader = true, SingleWriter = false });
-        _watcher = new(fullInput)
-        {
-            IncludeSubdirectories = true,
-            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName,
-            InternalBufferSize = InternalBufferBytes,
-            EnableRaisingEvents = true,
-        };
-        _watcher.Changed += OnEvent;
-        _watcher.Created += OnEvent;
-        _watcher.Deleted += OnEvent;
-        _watcher.Renamed += OnEvent;
-        _watcher.Error += OnError;
-    }
-
-    /// <inheritdoc/>
-    public void Dispose()
-    {
-        _watcher.EnableRaisingEvents = false;
-        _watcher.Changed -= OnEvent;
-        _watcher.Created -= OnEvent;
-        _watcher.Deleted -= OnEvent;
-        _watcher.Renamed -= OnEvent;
-        _watcher.Error -= OnError;
-        _watcher.Dispose();
-        _ = _events.Writer.TryComplete();
+        IncludeSubdirectories = true;
+        NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName;
+        InternalBufferSize = InternalBufferBytes;
+        Changed += PathChanged;
+        Created += PathChanged;
+        Deleted += PathChanged;
+        Renamed += PathRenamed;
+        Error += WatchError;
+        EnableRaisingEvents = true;
     }
 
     /// <summary>Returns whether an absolute path is the given directory or one of its descendants.</summary>
@@ -87,7 +78,7 @@ internal sealed class WatchLoop : IDisposable
     /// <returns>Whether the directory contains the path.</returns>
     internal static bool IsWithinDirectory(ReadOnlySpan<char> path, ReadOnlySpan<char> directory) =>
         path.StartsWith(directory, StringComparison.Ordinal)
-        && (path.Length == directory.Length || Path.EndsInDirectorySeparator(directory) || IsSeparator(path[directory.Length]));
+        && (path.Length == directory.Length || IOPath.EndsInDirectorySeparator(directory) || IsSeparator(path[directory.Length]));
 
     /// <summary>Returns true when <paramref name="path"/> contains <paramref name="segment"/> bounded by directory separators (or path ends).</summary>
     /// <param name="path">Absolute path span.</param>
@@ -147,6 +138,16 @@ internal sealed class WatchLoop : IDisposable
         }
     }
 
+    /// <summary>Requests a full rebuild after a filesystem watcher error.</summary>
+    /// <param name="sender">Source of the error event.</param>
+    /// <param name="e">Watcher error.</param>
+    internal static void DispatchError(object sender, ErrorEventArgs e)
+    {
+        var watcher = (WatchLoop)sender;
+        ServeLoggingHelper.LogWatchError(watcher._logger, e.GetException());
+        _ = watcher._events.Writer.TryWrite(OverflowSentinel);
+    }
+
     /// <summary>Streams debounced rebuild signals; each yielded element carries the unique paths that changed in the window.</summary>
     /// <param name="cancellationToken">Cancellation token; cancellation gracefully ends the stream.</param>
     /// <returns>Async stream of debounced change-set tickets.</returns>
@@ -172,14 +173,21 @@ internal sealed class WatchLoop : IDisposable
         }
     }
 
-    /// <summary>Requests a full rebuild after a filesystem watcher error.</summary>
-    /// <param name="sender">Source of the error event.</param>
-    /// <param name="e">Watcher error.</param>
-    internal void OnError(object sender, ErrorEventArgs e)
+    /// <inheritdoc/>
+    protected override void Dispose(bool disposing)
     {
-        ServeLoggingHelper.LogWatchError(_logger, e.GetException());
-        _ = _events.Writer.TryWrite(OverflowSentinel);
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            _ = _events.Writer.TryComplete();
+        }
     }
+
+    /// <summary>Queues the change in the watcher that raised it.</summary>
+    /// <param name="sender">Watcher receiving the file change.</param>
+    /// <param name="e">File change.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void DispatchEvent(object sender, FileSystemEventArgs e) => ((WatchLoop)sender).OnEvent(e);
 
     /// <summary>True for either ASCII path separator.</summary>
     /// <param name="c">Candidate char.</param>
@@ -213,9 +221,8 @@ internal sealed class WatchLoop : IDisposable
     }
 
     /// <summary>Queues the path reported by a file or directory change.</summary>
-    /// <param name="sender">Sender.</param>
     /// <param name="e">Event args.</param>
-    private void OnEvent(object sender, FileSystemEventArgs e)
+    private void OnEvent(FileSystemEventArgs e)
     {
         if (ShouldIgnore(e.FullPath))
         {

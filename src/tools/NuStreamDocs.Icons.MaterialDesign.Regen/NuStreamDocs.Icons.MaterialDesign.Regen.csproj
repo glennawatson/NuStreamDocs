@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\NuStreamDocs.Icons.MaterialDesign\MdiNameBucket.cs" Link="MdiNameBucket.cs"/>
     <ProjectReference Include="..\..\NuStreamDocs.Common\NuStreamDocs.Common.csproj"/>
     <InternalsVisibleTo Include="NuStreamDocs.Icons.MaterialDesign.Tests"/>
     <InternalsVisibleTo Include="NuStreamDocs.Benchmarks"/>

@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Text;
+using CsCheck;
 using NuStreamDocs.Markdown;
 
 namespace NuStreamDocs.Tests;
@@ -11,11 +12,17 @@ namespace NuStreamDocs.Tests;
 /// <summary>Tab handling in line indentation, at the helper and renderer level.</summary>
 public class TabExpanderTests
 {
+    /// <summary>Gets the bytes that expose indentation, body, quote and line-boundary transitions.</summary>
+    private static ReadOnlySpan<byte> ModelAlphabet => "  \t\t>ab\r\n"u8;
+
     /// <summary>Source with no tab is reported as not needing expansion.</summary>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task NoTabNeedsNoExpansion() =>
-        await Assert.That(TabExpander.MayNeedExpansion("a\n    b"u8)).IsFalse();
+    public async Task NoTabNeedsNoExpansion()
+    {
+        _ = TabExpander.MeasureExpanded("a\n    b"u8, 0, out var needsExpansion);
+        await Assert.That(needsExpansion).IsFalse();
+    }
 
     /// <summary>A final line containing only indentation can be expanded without a line break.</summary>
     /// <returns>Async test.</returns>
@@ -116,14 +123,82 @@ public class TabExpanderTests
     public async Task TwoTabsAfterQuoteMarkerRenderAsCodeBlock() =>
         await Assert.That(Render("> a\n>\n>\t\tcode"u8)).IsEqualTo("<blockquote>\n<p>a</p>\n<pre><code>  code\n</code></pre>\n</blockquote>\n");
 
+    /// <summary>Small and pooled expansion produce identical code block formatting.</summary>
+    /// <param name="lines">Number of code lines in the source.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(128)]
+    [Arguments(1024)]
+    public async Task TabIndentedDocumentsRenderAllLines(int lines)
+    {
+        var markdown = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("\tcode\n", lines)));
+        var expected = $"<pre><code>{string.Concat(Enumerable.Repeat("code\n", lines))}</code></pre>\n";
+        await Assert.That(Render(markdown)).IsEqualTo(expected);
+    }
+
+    /// <summary>Finds precisely the expandable tabs in random mixtures of indentation, quote markers and body bytes.</summary>
+    [Test]
+    public void GeneratedTabExpansionMatchesByteModel()
+    {
+        const int MaximumBytes = 512;
+        const int Samples = 200;
+        Gen.Int[0, ModelAlphabet.Length - 1].Array[0, MaximumBytes].Sample(
+            MatchesExpansionModel,
+            seed: "0000007mYRGG",
+            iter: Samples,
+            threads: 1);
+    }
+
     /// <summary>Expands the indentation tabs of <paramref name="markdown"/>.</summary>
     /// <param name="markdown">UTF-8 markdown.</param>
     /// <returns>The expanded text.</returns>
     private static string Expand(ReadOnlySpan<byte> markdown)
     {
-        var expanded = new byte[TabExpander.MeasureExpanded(markdown)];
-        TabExpander.Expand(markdown, expanded);
+        var expanded = new byte[TabExpander.MeasureExpanded(markdown, 0, out _)];
+        TabExpander.Expand(markdown, 0, expanded);
         return Encoding.UTF8.GetString(expanded);
+    }
+
+    /// <summary>Compares both the reported change and the exact bytes with a per-byte indentation model.</summary>
+    /// <param name="symbols">Indexes into the test alphabet.</param>
+    /// <returns>Whether the production expansion matches the model.</returns>
+    private static bool MatchesExpansionModel(int[] symbols)
+    {
+        const int TabStop = 4;
+        var source = new byte[symbols.Length];
+        List<byte> expected = [];
+        var inIndent = true;
+        var column = 0;
+        var changed = false;
+        for (var i = 0; i < symbols.Length; i++)
+        {
+            var value = ModelAlphabet[symbols[i]];
+            source[i] = value;
+            if (inIndent && value is (byte)'\t')
+            {
+                var width = TabStop - (column % TabStop);
+                expected.AddRange(Enumerable.Repeat((byte)' ', width));
+                column += width;
+                changed = true;
+                continue;
+            }
+
+            expected.Add(value);
+            if (value is (byte)'\n')
+            {
+                column = 0;
+                inIndent = true;
+                continue;
+            }
+
+            column++;
+            inIndent &= value is (byte)' ' or (byte)'>';
+        }
+
+        var firstTab = Math.Max(0, source.AsSpan().IndexOf((byte)'\t'));
+        var actual = new byte[TabExpander.MeasureExpanded(source, firstTab, out var needsExpansion)];
+        TabExpander.Expand(source, firstTab, actual);
+        return needsExpansion == changed && expected.SequenceEqual(actual);
     }
 
     /// <summary>Renders <paramref name="markdown"/> to an HTML string.</summary>

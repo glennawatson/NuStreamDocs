@@ -26,6 +26,129 @@ public class LunrSearchPluginTests
     /// <summary>Names the emitted search index.</summary>
     private const string IndexFileName = "search_index.json";
 
+    /// <summary>Maximum generated word length for successive editions of a page.</summary>
+    private const int SearchTermLength = 15;
+
+    /// <summary>Number of generated search index rebuilds.</summary>
+    private const int RebuildSamples = 20;
+
+    /// <summary>Gets the JSON property for a search row's display title.</summary>
+    private static ReadOnlySpan<byte> TitleKey => "title"u8;
+
+    /// <summary>A rebuild indexes unchanged pages once, replaces edited terms and drops deleted pages.</summary>
+    /// <param name="cancellationToken">Cancels page and index I/O.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task GeneratedRebuildPublishesOnlyCurrentSearchDocuments(CancellationToken cancellationToken) =>
+        Gen.Select(Gen.String[Gen.Char['a', 'z'], 1, SearchTermLength], Gen.Bool).SampleAsync(
+            async (word, pretty) =>
+            {
+                using var fixture = TempBuildFixture.Create();
+                var edited = Path.Combine(fixture.Docs, "edited.md");
+                var removed = Path.Combine(fixture.Docs, "removed.md");
+                var index = Path.Combine(fixture.Site, "search", "search_index.json");
+                await File.WriteAllTextAsync(edited, $"# Old {word}\n\nObsolete text", cancellationToken);
+                await File.WriteAllTextAsync(removed, $"# Deleted {word}", cancellationToken);
+                await File.WriteAllTextAsync(Path.Combine(fixture.Docs, "stable.md"), $"# Stable {word}\n\nUnchanged text", cancellationToken);
+                var builder = new DocBuilder().WithInput(fixture.Docs).WithOutput(fixture.Site).UseDirectoryUrls(pretty).UseLunrSearch();
+                await builder.BuildAsync(cancellationToken);
+                await using (var first = File.OpenRead(index))
+                {
+                    using var previous = await JsonDocument.ParseAsync(first, cancellationToken: cancellationToken);
+                    HashSet<string?> titles = [with(StringComparer.Ordinal)];
+                    foreach (var row in previous.RootElement.GetProperty("docs"u8).EnumerateArray())
+                    {
+                        _ = titles.Add(row.GetProperty(TitleKey).GetString());
+                    }
+
+                    if (!titles.SetEquals([$"Old {word}", $"Deleted {word}", $"Stable {word}"]))
+                    {
+                        return false;
+                    }
+                }
+
+                File.Delete(removed);
+                await File.WriteAllTextAsync(edited, $"# New {word}\n\nFresh text", cancellationToken);
+                await builder.BuildAsync(cancellationToken);
+                await using var latest = File.OpenRead(index);
+                using var current = await JsonDocument.ParseAsync(latest, cancellationToken: cancellationToken);
+                var docs = current.RootElement.GetProperty("docs"u8);
+                var suffix = pretty ? "/" : ".html";
+                var foundEdit = false;
+                var foundStable = false;
+                foreach (var row in docs.EnumerateArray())
+                {
+                    foundEdit |= Matches(row, $"/edited{suffix}", $"New {word}", "Fresh text");
+                    foundStable |= Matches(row, $"/stable{suffix}", $"Stable {word}", "Unchanged text");
+                }
+
+                const int RemainingPages = 2;
+                return docs.GetArrayLength() == RemainingPages && foundEdit && foundStable;
+            },
+            seed: "0000007mYRGG",
+            iter: RebuildSamples,
+            threads: 1);
+
+    /// <summary>The built index maps each generated page's served route to its original title and visible prose.</summary>
+    /// <param name="cancellationToken">Cancels filesystem work and indexing.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task GeneratedSiteIndexMatchesPublishedRoutesAndPageContent(CancellationToken cancellationToken)
+    {
+        const int Samples = 24;
+        const int MaxWordLength = 16;
+        var word = Gen.String[Gen.Char['a', 'z'], 1, MaxWordLength];
+        return Gen.Select(word, word, Gen.Bool, Gen.OneOf("en", "fr", "de")).SampleAsync(
+            async (first, second, pretty, language) =>
+            {
+                using var fixture = TempBuildFixture.Create();
+                string[] parts = [first, second];
+                for (var i = 0; i < parts.Length; i++)
+                {
+                    var markdown = $"# Title {parts[i]}\n\nBody {i} {parts[i]}";
+                    await File.WriteAllTextAsync(Path.Combine(fixture.Docs, $"article-{i}.md"), markdown, cancellationToken);
+                }
+
+                await new DocBuilder().WithInput(fixture.Docs).WithOutput(fixture.Site).UseDirectoryUrls(pretty)
+                    .UseLunrSearch(options => options.WithLanguage(language)).BuildAsync(cancellationToken);
+                var index = Path.Combine(fixture.Site, SearchDirectory, IndexFileName);
+                await using var file = File.OpenRead(index);
+                using var json = await JsonDocument.ParseAsync(file, cancellationToken: cancellationToken);
+                var docs = json.RootElement.GetProperty("docs"u8);
+                if (docs.GetArrayLength() != parts.Length || json.RootElement.GetProperty("config"u8).GetProperty("lang"u8).GetString() != language)
+                {
+                    return false;
+                }
+
+                for (var i = 0; i < parts.Length; i++)
+                {
+                    var route = pretty ? $"/article-{i}/" : $"/article-{i}.html";
+                    var page = Path.Combine(fixture.Site, pretty ? $"article-{i}/index.html" : $"article-{i}.html");
+                    var matches = 0;
+                    foreach (var row in docs.EnumerateArray())
+                    {
+                        if (row.GetProperty("location"u8).GetString() == route && row.GetProperty(TitleKey).GetString() == $"Title {parts[i]}"
+                            && row.GetProperty("text"u8).GetString()!.Contains($"Body {i} {parts[i]}", StringComparison.Ordinal))
+                        {
+                            matches++;
+                        }
+                    }
+
+                    if (matches != 1 || !File.Exists(page))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            },
+            seed: "0000007mYRGG",
+            iter: Samples,
+            threads: 1);
+    }
+
     /// <summary>Default mode writes a single search_index.json with config + docs.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -49,7 +172,7 @@ public class LunrSearchPluginTests
 
         var docs = doc.RootElement.GetProperty("docs"u8);
         await Assert.That(docs.GetArrayLength()).IsEqualTo(1);
-        await Assert.That(docs[0].GetProperty("title"u8).GetString()).IsEqualTo("Page");
+        await Assert.That(docs[0].GetProperty(TitleKey).GetString()).IsEqualTo("Page");
     }
 
     /// <summary>Empty Scan input is skipped without adding a document.</summary>
@@ -250,6 +373,17 @@ public class LunrSearchPluginTests
         await brotli.CopyToAsync(recovered, cancellationToken);
         return recovered.GetBuffer().AsSpan(0, (int)recovered.Length).SequenceEqual(data);
     }
+
+    /// <summary>Matches a published route and its visible searchable content.</summary>
+    /// <param name="row">Decoded search record.</param>
+    /// <param name="route">Expected public route.</param>
+    /// <param name="title">Expected title.</param>
+    /// <param name="text">Expected body text.</param>
+    /// <returns>Whether the search record matches the page.</returns>
+    private static bool Matches(JsonElement row, string route, string title, string text) =>
+        row.GetProperty("location"u8).GetString() == route
+        && row.GetProperty(TitleKey).GetString() == title
+        && row.GetProperty("text"u8).GetString()!.Contains(text, StringComparison.Ordinal);
 
     /// <summary>Drives one Scan call against the plugin.</summary>
     /// <param name="plugin">Plugin under test.</param>

@@ -8,20 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="NuStreamDocs.Announcement"/>
-    <InternalsVisibleTo Include="NuStreamDocs.Autorefs"/>
-    <InternalsVisibleTo Include="NuStreamDocs.Csp"/>
-    <InternalsVisibleTo Include="NuStreamDocs.Export"/>
-    <InternalsVisibleTo Include="NuStreamDocs.ExternalLinks"/>
-    <InternalsVisibleTo Include="NuStreamDocs.Glossary"/>
-    <InternalsVisibleTo Include="NuStreamDocs.Lightbox"/>
-    <InternalsVisibleTo Include="NuStreamDocs.Optimize"/>
-    <InternalsVisibleTo Include="NuStreamDocs.ReadingTime"/>
-    <InternalsVisibleTo Include="NuStreamDocs.Search"/>
-    <InternalsVisibleTo Include="NuStreamDocs.Search.Pagefind"/>
     <InternalsVisibleTo Include="NuStreamDocs.Tests"/>
-    <InternalsVisibleTo Include="NuStreamDocs.Toc"/>
-    <InternalsVisibleTo Include="NuStreamDocs.Xrefs"/>
   </ItemGroup>
 
 </Project>

@@ -51,6 +51,27 @@ public class AssemblySourceCoverageTests
         await Assert.That(count).IsEqualTo(0);
     }
 
+    /// <summary>Resumes discovery when a source yields after an asynchronous wait.</summary>
+    /// <param name="cancellationToken">Token that cancels discovery.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task CompositeDiscovery_SuspendedSource_ResumesConsumer(CancellationToken cancellationToken)
+    {
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var composite = new CompositeAssemblySource([new SingleGroupSource(ready.Task)]);
+        await using var groups = composite.DiscoverAsync(cancellationToken).GetAsyncEnumerator(cancellationToken);
+
+        var move = groups.MoveNextAsync().AsTask();
+        var wasPending = !move.IsCompleted;
+        ready.SetResult();
+
+        var yieldedGroup = await move;
+        await Assert.That(wasPending).IsTrue();
+        await Assert.That(yieldedGroup).IsTrue();
+        await Assert.That(groups.Current.Tfm).IsEqualTo(SecondFramework);
+        await Assert.That(await groups.MoveNextAsync()).IsFalse();
+    }
+
     /// <summary>Forwards both sources in input order and disposes sources that own resources.</summary>
     /// <param name="stopEarly">Whether to stop discovery after the first available group.</param>
     /// <param name="cancellationToken">Token that cancels discovery.</param>
@@ -169,8 +190,12 @@ public class AssemblySourceCoverageTests
     }
 
     /// <summary>Returns one framework group and records disposal.</summary>
-    private sealed class SingleGroupSource : IAssemblySource, IDisposable
+    /// <param name="ready">Optional signal that controls when discovery can yield.</param>
+    private sealed class SingleGroupSource(Task? ready = null) : IAssemblySource, IDisposable
     {
+        /// <summary>Completes before the group can be yielded.</summary>
+        private readonly Task _ready = ready ?? Task.CompletedTask;
+
         /// <summary>Gets a value indicating whether the source was disposed.</summary>
         public bool IsDisposed { get; private set; }
 
@@ -182,8 +207,8 @@ public class AssemblySourceCoverageTests
         public async IAsyncEnumerable<AssemblyGroup> DiscoverAsync([EnumeratorCancellation] CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            await _ready.WaitAsync(cancellationToken).ConfigureAwait(false);
             yield return new AssemblyGroup(SecondFramework, [], []);
-            await Task.CompletedTask.ConfigureAwait(false);
         }
 
         /// <inheritdoc/>

@@ -26,9 +26,6 @@ internal static class HeadingScanner
     /// <summary>ASCII byte for the forward slash that begins a close tag.</summary>
     private const byte Slash = (byte)'/';
 
-    /// <summary>Length of a heading close tag <c>&lt;/hN&gt;</c>.</summary>
-    private const int CloseTagLength = 5;
-
     /// <summary>Index of the <c>/</c> byte inside a close-tag candidate.</summary>
     private const int CloseTagSlashOffset = 1;
 
@@ -66,28 +63,22 @@ internal static class HeadingScanner
         var count = 0;
         var cursor = 0;
         var anchorDepth = 0;
-        var anchorCursor = 0;
-        while (cursor < html.Length
-               && Utf8HtmlScanner.TryFindNextHeadingOpen(html, cursor, out var tagStart, out var tagEnd, out var level))
+        while (Utf8HtmlScanner.TryReadNextTag(html, ref cursor, out var tagStart, out var tagEnd))
         {
-            // Scan only the newly skipped bytes to track enclosing anchors.
-            anchorDepth = AdvanceAnchorDepth(html, anchorCursor, tagStart, anchorDepth);
-            anchorCursor = tagStart;
+            var openTag = html[tagStart..tagEnd];
+            var level = Utf8HtmlScanner.GetHeadingLevel(openTag);
+            if (level == 0 || anchorDepth > 0)
+            {
+                anchorDepth = ApplyAnchorTag(openTag[1..], anchorDepth);
+                continue;
+            }
 
-            var closeIdx = FindCloseTag(html, tagEnd, level);
+            var closeIdx = FindCloseTag(html, ref cursor, level, ref anchorDepth);
             if (closeIdx < 0)
             {
-                cursor = tagEnd;
                 continue;
             }
 
-            cursor = closeIdx + CloseTagLength;
-            if (anchorDepth > 0)
-            {
-                continue;
-            }
-
-            var openTag = html[tagStart..tagEnd];
             var (idLocal, idLen) = Utf8HtmlScanner.FindAttributeValue(openTag, "id"u8);
             var idAbsStart = idLen is 0 ? -1 : tagStart + idLocal;
             if (count == rental.Length)
@@ -123,140 +114,78 @@ internal static class HeadingScanner
     internal static void DecodeTextInto(ReadOnlySpan<byte> html, in Heading heading, IBufferWriter<byte> sink)
     {
         var inner = html[heading.TextStart..heading.TextEnd];
-        if (inner.IsEmpty)
+        var cursor = 0;
+        while (cursor < inner.Length)
         {
-            return;
+            HtmlEntityDecoder.DecodeInto(sink, ReadHeadingTextRun(inner, ref cursor));
         }
-
-        var runStart = 0;
-        var openRel = inner.IndexOf(OpenAngle);
-        while (openRel >= 0)
-        {
-            HtmlEntityDecoder.DecodeInto(sink, inner.Slice(runStart, openRel - runStart));
-            var tagTail = openRel + 1;
-            var closeRel = Utf8HtmlScanner.FindTagEnd(inner[tagTail..]);
-            if (closeRel < 0)
-            {
-                return;
-            }
-
-            runStart = tagTail + closeRel + 1;
-            var nextRel = inner[runStart..].IndexOf(OpenAngle);
-            openRel = nextRel < 0 ? -1 : runStart + nextRel;
-        }
-
-        HtmlEntityDecoder.DecodeInto(sink, inner[runStart..]);
     }
 
-    /// <summary>
-    /// Walks <paramref name="html"/> from <paramref name="from"/> to <paramref name="to"/> applying every
-    /// <c>&lt;a&gt;</c> open and <c>&lt;/a&gt;</c> close to <paramref name="depth"/>.
-    /// </summary>
-    /// <param name="html">Full snapshot.</param>
-    /// <param name="from">Inclusive start offset (where the previous walk left off).</param>
-    /// <param name="to">Exclusive end offset (current heading-tag start).</param>
-    /// <param name="depth">Current open-anchor depth before the walk.</param>
-    /// <returns>Updated open-anchor depth after consuming the slice.</returns>
-    private static int AdvanceAnchorDepth(ReadOnlySpan<byte> html, int from, int to, int depth)
+    /// <summary>Reads text before the next tag, dropping comments and non-display markup from the title.</summary>
+    /// <param name="inner">The heading's original inner HTML.</param>
+    /// <param name="cursor">Start of the run, advanced past the following tag or text-only element.</param>
+    /// <returns>Source text before the intervening markup.</returns>
+    internal static ReadOnlySpan<byte> ReadHeadingTextRun(ReadOnlySpan<byte> inner, ref int cursor)
     {
-        if (from >= to)
+        var start = cursor;
+        var markup = inner[start..].IndexOf(OpenAngle);
+        if (markup < 0)
         {
-            return depth;
+            cursor = inner.Length;
+            return inner[start..];
         }
 
-        var slice = html[from..to];
-        var p = 0;
-        while (p < slice.Length)
-        {
-            var rel = slice[p..].IndexOf(OpenAngle);
-            if (rel < 0)
-            {
-                break;
-            }
+        cursor = start + markup;
+        return Utf8HtmlScanner.TryReadNextTag(inner, ref cursor, out var tagStart, out _)
+            ? inner[start..tagStart]
+            : inner.Slice(start, markup);
+    }
 
-            var pos = p + rel;
-            depth = ApplyAnchorTagAt(slice, pos, depth);
-            p = pos + 1;
+    /// <summary>Adjusts the enclosing link depth for an actual tag encountered during the heading scan.</summary>
+    /// <param name="tag">Tag bytes after the opening bracket, including the closing bracket.</param>
+    /// <param name="depth">Previous enclosing link depth.</param>
+    /// <returns>The depth after this tag.</returns>
+    private static int ApplyAnchorTag(ReadOnlySpan<byte> tag, int depth)
+    {
+        if (tag[0] is Slash)
+        {
+            return IsAnchorName(tag[1..]) ? Math.Max(0, depth - 1) : depth;
         }
 
-        return depth;
+        return IsAnchorName(tag) ? depth + 1 : depth;
     }
 
-    /// <summary>Applies a single anchor open/close at <paramref name="pos"/> to <paramref name="depth"/>.</summary>
-    /// <param name="slice">Bytes being scanned.</param>
-    /// <param name="pos">Offset of the candidate <c>&lt;</c> byte.</param>
-    /// <param name="depth">Current open-anchor depth.</param>
-    /// <returns>Updated depth (incremented on <c>&lt;a&gt;</c>/<c>&lt;a …&gt;</c>, decremented on <c>&lt;/a&gt;</c>).</returns>
-    private static int ApplyAnchorTagAt(ReadOnlySpan<byte> slice, int pos, int depth)
-    {
-        if (IsAnchorClose(slice, pos))
-        {
-            return depth > 0 ? depth - 1 : 0;
-        }
-
-        return IsAnchorOpen(slice, pos) ? depth + 1 : depth;
-    }
-
-    /// <summary>True when <paramref name="pos"/> in <paramref name="slice"/> begins a <c>&lt;/a&gt;</c> close tag.</summary>
-    /// <param name="slice">Bytes being scanned.</param>
-    /// <param name="pos">Offset of the <c>&lt;</c> byte.</param>
-    /// <returns>True for a close-anchor tag.</returns>
-    private static bool IsAnchorClose(ReadOnlySpan<byte> slice, int pos)
-    {
-        const int SlashOffset = 1;
-        const int NameOffset = 2;
-        const int GtOffset = 3;
-        return pos + GtOffset < slice.Length
-               && slice[pos + SlashOffset] is Slash
-               && slice[pos + NameOffset] is (byte)'a' or (byte)'A'
-               && slice[pos + GtOffset] is CloseAngle;
-    }
-
-    /// <summary>True when <paramref name="pos"/> in <paramref name="slice"/> begins a <c>&lt;a&gt;</c> or <c>&lt;a …</c> open tag.</summary>
-    /// <param name="slice">Bytes being scanned.</param>
-    /// <param name="pos">Offset of the <c>&lt;</c> byte.</param>
-    /// <returns>True for an open-anchor tag.</returns>
-    private static bool IsAnchorOpen(ReadOnlySpan<byte> slice, int pos)
-    {
-        const int NameOffset = 1;
-        const int TerminatorOffset = 2;
-        return pos + TerminatorOffset < slice.Length
-               && slice[pos + NameOffset] is (byte)'a' or (byte)'A'
-               && slice[pos + TerminatorOffset] is (byte)' ' or (byte)'\t' or (byte)'\n' or (byte)'\r' or CloseAngle;
-    }
+    /// <summary>Recognizes an anchor name in an opening or closing tag, rather than an anchor-prefixed element.</summary>
+    /// <param name="tag">Tag bytes starting at its name and including its closing bracket.</param>
+    /// <returns>True for an anchor.</returns>
+    private static bool IsAnchorName(ReadOnlySpan<byte> tag) =>
+        tag[0] is (byte)'a' or (byte)'A' && (tag[1] is CloseAngle || AsciiByteHelpers.IsAsciiWhitespace(tag[1]));
 
     /// <summary>Finds the next <c>&lt;/hN&gt;</c> close tag.</summary>
     /// <param name="html">Full snapshot.</param>
-    /// <param name="from">Search-start offset.</param>
+    /// <param name="cursor">The first byte of the heading body, advanced past the end tag on success.</param>
     /// <param name="level">Expected heading level.</param>
+    /// <param name="anchorDepth">Enclosing anchor depth, updated on success.</param>
     /// <returns>Offset of the close-tag <c>&lt;</c>, or -1 if none.</returns>
-    private static int FindCloseTag(ReadOnlySpan<byte> html, int from, int level)
+    private static int FindCloseTag(ReadOnlySpan<byte> html, ref int cursor, int level, ref int anchorDepth)
     {
-        var cursor = from;
+        var from = cursor;
+        var depth = anchorDepth;
         var levelByte = (byte)('0' + level);
-        while (cursor < html.Length)
+        while (Utf8HtmlScanner.TryReadNextTag(html, ref from, out var pos, out var closeEnd))
         {
-            var rel = html[cursor..].IndexOf(OpenAngle);
-            if (rel < 0)
-            {
-                return -1;
-            }
-
-            var pos = cursor + rel;
-            if (pos + CloseTagGtOffset >= html.Length)
-            {
-                return -1;
-            }
-
-            if (html[pos + CloseTagSlashOffset] is Slash
+            if (closeEnd - pos > CloseTagGtOffset
+                && html[pos + CloseTagSlashOffset] is Slash
                 && html[pos + CloseTagHOffset] is (byte)'h' or (byte)'H'
                 && html[pos + CloseTagLevelOffset] == levelByte
-                && html[pos + CloseTagGtOffset] is CloseAngle)
+                && (html[pos + CloseTagGtOffset] is CloseAngle || AsciiByteHelpers.IsAsciiWhitespace(html[pos + CloseTagGtOffset])))
             {
+                cursor = from;
+                anchorDepth = depth;
                 return pos;
             }
 
-            cursor = pos + 1;
+            depth = ApplyAnchorTag(html[(pos + 1)..closeEnd], depth);
         }
 
         return -1;

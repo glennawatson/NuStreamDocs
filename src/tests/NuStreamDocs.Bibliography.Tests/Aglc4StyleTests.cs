@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Text;
+using CsCheck;
 using NuStreamDocs.Bibliography.Model;
 using NuStreamDocs.Bibliography.Styles.Aglc4;
 
@@ -32,6 +33,29 @@ public class Aglc4StyleTests
 
     /// <summary>Chapter title used for fallback type and locator assertions.</summary>
     private const string SampleTitle = "Public Archives";
+
+    /// <summary>Book citations invert only the first personal author in bibliography order, never in footnotes.</summary>
+    /// <returns>The generated citation checks.</returns>
+    [Test]
+    public async Task GeneratedBookCitationsKeepAuthorsInTheirOwnContext()
+    {
+        const int Samples = 64;
+        const int MaximumWord = 18;
+        var word = Gen.String[Gen.Char['a', 'z'], 1, MaximumWord];
+        await Gen.Select(word, word, word, Gen.Bool).SampleAsync(
+            static async (first, last, institution, corporate) =>
+            {
+                var named = PersonName.Of(first, last);
+                var group = PersonName.Institutional(institution);
+                var catalog = corporate ? $"{institution} and {first} {last}" : $"{last}, {first} and {institution}";
+                var footnote = corporate ? $"{institution} and {first} {last}" : $"{first} {last} and {institution}";
+                var entry = CreateEntry(EntryType.Book, SampleTitle) with { Authors = corporate ? [group, named] : [named, group] };
+                await Assert.That(RenderBibliography(entry)).IsEqualTo($"{catalog}, *{SampleTitle}*");
+                await Assert.That(RenderFootnote(entry)).IsEqualTo($"{footnote}, *{SampleTitle}*");
+            },
+            iter: Samples,
+            threads: 1);
+    }
 
     /// <summary>Book bibliographies invert the author; footnotes keep the author's name in its usual order.</summary>
     /// <returns>Async test.</returns>

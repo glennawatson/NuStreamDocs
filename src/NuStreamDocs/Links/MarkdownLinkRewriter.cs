@@ -105,14 +105,14 @@ internal static class MarkdownLinkRewriter
         }
 
         var cursor = 0;
-        while (cursor < html.Length)
+        while (true)
         {
             var hrefRel = html[cursor..].IndexOf(HrefStub);
             var srcRel = html[cursor..].IndexOf(SrcStub);
             if (hrefRel < 0 && srcRel < 0)
             {
                 writer.Write(html[cursor..]);
-                break;
+                return;
             }
 
             // Pick whichever attribute appears first; treat -1 as +infinity so the other side wins.
@@ -127,11 +127,13 @@ internal static class MarkdownLinkRewriter
             if (quoteRel < 0)
             {
                 writer.Write(html[attrStart..]);
-                break;
+                return;
             }
 
             var attrEnd = attrStart + quoteRel;
             EmitUrl(html[attrStart..attrEnd], writer, useDirectoryUrls, prependParent);
+
+            // Leave the closing quote for the next copied run.
             cursor = attrEnd;
         }
     }

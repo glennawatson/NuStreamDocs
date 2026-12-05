@@ -1,0 +1,1634 @@
+{
+  "registrations": {
+    "shippingAssemblies": 77,
+    "originalCases": 727,
+    "addedCases": 6,
+    "totalCasesPerFramework": 733
+  },
+  "scope": "Representative principal workflows. The original benchmark is from checkpoint AA, before the six additions. A production entry is evidence only during its benchmark window, not in setup or teardown.",
+  "csCheckScope": "Each named CsCheck test passed under Microsoft.Testing.Platform on .NET 10 and 11. The assertion describes an observable result, not a method hit. This is a feature map, not an exhaustive list of properties, input combinations, or proof of C# line or branch coverage.",
+  "externalScope": "Separate browser and native checks are not MTP, managed code coverage, or registered benchmark cases. Browser checks use a locally served site. Comment themes are observed at the frame boundary and analytics at a recording callback, not a live service.",
+  "measurement": "BenchmarkDotNet 0.16.0-preview.2, Release, in-process emit, pinned Intel Core Ultra 5 250K Plus, Fedora x64. .NET 10.0.15 and 11.0.0. Five requested warmups and nine requested measurement iterations; sample SD describes accepted iterations. Single-invocation filesystem and watcher measurements can vary substantially. No speedup is claimed.",
+  "modules": [
+    {
+      "assembly": "NuStreamDocs",
+      "originalBenchmark": {
+        "method": "BuildPipelineBenchmarks.Baseline",
+        "productionEntry": "NuStreamDocs.Building.DocBuilder::BuildAsync",
+        "behavior": "Discover, render and publish Markdown pages."
+      },
+      "csCheck": [
+        {
+          "test": "BoundedCacheTests.CompactKeepsOnlyFreshEntries",
+          "asserts": "Aged entries are removed even when hits place them ahead of fresh entries."
+        },
+        {
+          "test": "BuildManifestParseTests.LastValidEntryWins",
+          "asserts": "Generated duplicate entries keep the most recent bytes for each path."
+        },
+        {
+          "test": "MarkdownRendererTests.GeneratedHeadingDocumentsMatchTheirModel",
+          "asserts": "Documents rendered with stack or cached block storage preserve the expected HTML with LF and CRLF source lines."
+        },
+        {
+          "test": "PluginContractTests.BuildAsync_PhaseContextsPreserveRootsAndRegistrations",
+          "asserts": "Each build phase receives the configured roots and every plugin in registration order, independent of execution priority."
+        },
+        {
+          "test": "SyntheticPageSinkTests.GeneratedCancelledDrainsPreserveIndependentStreams",
+          "asserts": "A streamed cancellation publishes the expected prefix and subsequent enumeration reconstructs the model."
+        },
+        {
+          "test": "TabExpanderTests.GeneratedTabExpansionMatchesByteModel",
+          "asserts": "Only indentation and leading quote-marker tabs expand; body bytes, line endings, and the reported change match an independent byte model."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Analytics",
+      "originalBenchmark": {
+        "method": "AnalyticsBenchmarks.WritePageHead",
+        "productionEntry": "NuStreamDocs.Analytics.AnalyticsPlugin::WriteHeadExtra",
+        "behavior": "Construct the configured analytics provider's emitted script markup."
+      },
+      "csCheck": [
+        {
+          "test": "AnalyticsFuzzTests.ProviderMarkupPreservesConfiguredId",
+          "asserts": "Generators span every supported provider and its distinct head output."
+        },
+        {
+          "test": "AnalyticsFuzzTests.GoogleProxyKeepsQueryAndFragment",
+          "asserts": "A GA measurement ID goes in the proxy URL query, before any fragment and alongside other parameters."
+        },
+        {
+          "test": "AnalyticsFuzzTests.GeneratedPinnedScriptsPreserveDigestAndOriginPolicy",
+          "asserts": "Local and remote script attributes track actual digest bytes, algorithm and origin."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Announcement",
+      "originalBenchmark": {
+        "method": "PageWidgetsBenchmarks.AnnouncementOverride",
+        "productionEntry": "NuStreamDocs.Announcement.AnnouncementPlugin::PostRender",
+        "behavior": "Apply a per-page notice instead of the site-wide banner."
+      },
+      "csCheck": [
+        {
+          "test": "AnnouncementBarTests.BodySearchMatchesTheMarkupModel",
+          "asserts": "Comment text, raw text, and attribute values cannot stand in for the page body."
+        },
+        {
+          "test": "AnnouncementRecordContractTests.CopyingDismissibilityChangesOnlyTheRenderedCloseControl",
+          "asserts": "A copied announcement changes dismissibility without replacing the rendered text or mutating the source options."
+        },
+        {
+          "test": "NavigationWidgetContractTests.GeneratedNavigationPagesCarryTheirOwnWidgetInputs",
+          "asserts": "A generated ID reaches both pages only for a dismissible bar."
+        }
+      ],
+      "browserCheck": "Storage persisted across reload and did not hide an independent edition with equal announcement text."
+    },
+    {
+      "assembly": "NuStreamDocs.Arithmatex",
+      "originalBenchmark": {
+        "method": "ArithmatexBenchmarks.Rewrite",
+        "productionEntry": "NuStreamDocs.Arithmatex.ArithmatexRewriter::Rewrite",
+        "behavior": "Render inline and display mathematics in page Markdown."
+      },
+      "csCheck": [
+        {
+          "test": "ArithmatexPluginTests.PreRender_GeneratedMath_PreservesTexTextAndCode",
+          "asserts": "Both math wrappers deliver the original TeX as HTML text, while code is copied literally."
+        },
+        {
+          "test": "ArithmatexPluginTests.PreRender_GeneratedDollarEscapes_KeepsLiteralDollarsInsideAndOutsideMath",
+          "asserts": "Literal dollar signs do not terminate otherwise valid mathematics."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Arithmatex.MathJax",
+      "originalBenchmark": {
+        "method": "MathJaxPluginBenchmarks.WriteHead",
+        "productionEntry": "NuStreamDocs.Arithmatex.MathJax.MathJaxPlugin::WriteHeadExtra",
+        "behavior": "Publish the configured MathJax runtime tag."
+      },
+      "csCheck": [
+        {
+          "test": "MathJaxPluginTests.WriteHeadExtra_GeneratedOptions_KeepsScriptAndAttributeBoundaries",
+          "asserts": "JavaScript regex options round-trip as literal values and the loader URL stays in its attribute."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Audit",
+      "originalBenchmark": {
+        "method": "AuditBenchmarks.Audit",
+        "productionEntry": "NuStreamDocs.Audit.PageAuditor::Audit",
+        "behavior": "Inspect an actual document for accessibility and performance findings."
+      },
+      "csCheck": [
+        {
+          "test": "AuditFuzzTests.RuleTogglesFilterOnlyMatchingFindings",
+          "asserts": "Independent image, form, heading, and script mistakes are reported unless their own rule is disabled."
+        },
+        {
+          "test": "AuditFuzzTests.RefreshTextIsNotRedirectMetadata",
+          "asserts": "Redirect stubs are skipped, while ordinary pages that mention refresh markup are still audited."
+        },
+        {
+          "test": "SiteAuditContractTests.GeneratedSiteFindingsRemainOrderedInEitherMode",
+          "asserts": "Site-wide findings across pages have the expected order and strict/advisory final disposition."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Autorefs",
+      "originalBenchmark": {
+        "method": "AutorefsRewriterBenchmarks.RewriteAll",
+        "productionEntry": "NuStreamDocs.Autorefs.AutorefsRewriter::RewriteAll",
+        "behavior": "Resolve collected references across actual generated pages."
+      },
+      "csCheck": [
+        {
+          "test": "AutorefsFuzzTests.RegistryOverwritePreservesEncodedTarget",
+          "asserts": "Registry replacement and both resolve APIs agree on whether a fragment is used."
+        },
+        {
+          "test": "AutorefsFuzzTests.MarkdownLinksResolveWithoutChangingDefinitionsOrCode",
+          "asserts": "Only the generated ordinary reference rewrites; definitions, code and counts remain intact."
+        },
+        {
+          "test": "AutorefsPluginLifecycleTests.GeneratedMissingReferencesIdentifyTheReferencingPage",
+          "asserts": "A real site build reports the referencing page and preserves the expected rendered destination."
+        },
+        {
+          "test": "AutorefsFuzzTests.MarkupExamplesNeverRegisterAsTargets",
+          "asserts": "Only genuine heading or anchor tags contribute targets; comments, quoted pseudo-tags and raw text do not."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Bibliography",
+      "originalBenchmark": {
+        "method": "BibliographyBenchmarks.MarkerHeavyResolve",
+        "productionEntry": "NuStreamDocs.Bibliography.BibliographyRewriter::TryEmitMarker",
+        "behavior": "Render citations in a document with real bibliography markers."
+      },
+      "csCheck": [
+        {
+          "test": "BibliographyFuzzTests.CslRecordsPreserveAuthorDateAndEscapedTitle",
+          "asserts": "A CSL book's date, UTF-8 title and personal or institutional author survive database lookup and formatting."
+        },
+        {
+          "test": "BibliographyFuzzTests.CitationRewritePreservesSourceOrderAndPinpoints",
+          "asserts": "Multi-citation order, pinpoints, code literals and the missing-citation callback are kept distinct."
+        },
+        {
+          "test": "Aglc4StyleTests.GeneratedBookCitationsKeepAuthorsInTheirOwnContext",
+          "asserts": "Personal and institutional author identities and ordering survive rendering in the correct footnote and bibliography forms."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Blog",
+      "originalBenchmark": {
+        "method": "WyamBlogDiscoveryBenchmarks.DiscoverPostsAsync",
+        "productionEntry": "NuStreamDocs.Blog.WyamBlogPlugin::DiscoverAsync",
+        "behavior": "Discover date-named source posts and generate blog content."
+      },
+      "csCheck": [
+        {
+          "test": "WyamBlogPluginLifecycleTests.RediscoveryReplacesPostsButKeepsSection",
+          "asserts": "Each discovery publishes only its own posts and leaves the prior navigation intact."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Blog.Common",
+      "originalBenchmark": {
+        "method": "BlogContentGeneratorBenchmarks.Generate",
+        "productionEntry": "NuStreamDocs.Blog.Common.BlogContentGenerator::Generate",
+        "behavior": "Build common index and archive pages from actual blog records."
+      },
+      "csCheck": [
+        {
+          "test": "BlogModelFuzzTests.FrontmatterFieldsAndBody",
+          "asserts": "Generated frontmatter preserves model fields and the exact start of the body."
+        },
+        {
+          "test": "BlogModelFuzzTests.NavigationListMatchesOrderedFileNames",
+          "asserts": "Navigation lists preserve Unicode filenames and the caller-supplied post order."
+        },
+        {
+          "test": "BlogContentGeneratorTests.GeneratedCancelledSectionsLeaveTheSinkIntact",
+          "asserts": "Pre-existing sink pages survive cancellation, then retry emits the configured sections."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Blog.MkDocs",
+      "originalBenchmark": {
+        "method": "MkDocsBlogDiscoveryBenchmarks.DiscoverPostsAsync",
+        "productionEntry": "NuStreamDocs.Blog.MkDocs.MkDocsBlogPlugin::DiscoverAsync",
+        "behavior": "Discover frontmatter-driven posts and build the registered pages."
+      },
+      "csCheck": [
+        {
+          "test": "MkDocsBlogPluginTests.DiscoverAsync_GeneratedPosts_KeepDateOrderAndArchivePolicy",
+          "asserts": "Discovery preserves date order and publishes category archives only when enabled."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.CSharpApiGenerator",
+      "originalBenchmark": {
+        "method": "CSharpApiGeneratorBenchmarks.DiscoverAndDrain",
+        "productionEntry": "NuStreamDocs.CSharpApiGenerator.CSharpApiGeneratorPlugin::DiscoverAsync",
+        "behavior": "Discover and materialize actual API reference pages through the loader."
+      },
+      "csCheck": [
+        {
+          "test": "ApiIndexWriterTests.IndexPageMatchesTheNavigationModel",
+          "asserts": "Generated index pages preserve ordered namespace links, UTF-8 text, and optional metadata."
+        },
+        {
+          "test": "CSharpApiGeneratorIntegrationTests.DiscoverAsync_GeneratedOptions_MatchesReferenceModel",
+          "asserts": "Generated discovery options control the catalog, page paths, and index metadata."
+        },
+        {
+          "test": "CSharpApiGeneratorIntegrationTests.GeneratedSharedRegistrationsKeepTheirOwnBuildMode",
+          "asserts": "The same generator serves direct and ordinary registrations independently across randomized build ordering."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Comments",
+      "originalBenchmark": {
+        "method": "PageWidgetsBenchmarks.CommentsEnabled",
+        "productionEntry": "NuStreamDocs.Comments.CommentsPlugin::PostRender",
+        "behavior": "Insert the configured comment widget into an enabled article."
+      },
+      "csCheck": [
+        {
+          "test": "CommentsModelFuzzTests.PostRenderCombinesSiteAndPageOptions",
+          "asserts": "Page override and site default decide whether correctly encoded settings are emitted."
+        },
+        {
+          "test": "ThemeBuildModelFuzzTests.PerPagePluginsStayScopedUnderEitherTheme",
+          "asserts": "Both themes preserve page-local options and write links to matching local assets."
+        },
+        {
+          "test": "NavigationWidgetContractTests.GeneratedNavigationPagesCarryTheirOwnWidgetInputs",
+          "asserts": "Two generated pages vary in section presence and provider options."
+        }
+      ],
+      "browserCheck": "The real client binds one loader and rethemes the frame boundary on light/dark changes and after soft navigation."
+    },
+    {
+      "assembly": "NuStreamDocs.Common",
+      "originalBenchmark": {
+        "method": "CommonHelperBenchmarks.Utf8StringWriter_String",
+        "productionEntry": "NuStreamDocs.Common.Utf8StringWriter::Write",
+        "behavior": "Write UTF-8 data from the actual shared helper."
+      },
+      "csCheck": [
+        {
+          "test": "CommonModelFuzzTests.StringCompositionPreservesFragmentsAndOwnsItsResult",
+          "asserts": "Two to five fragments preserve every character and never return a caller's nonempty fragment."
+        },
+        {
+          "test": "CommonModelFuzzTests.RelativeFilesPreserveNamesAndDirectoryOrder",
+          "asserts": "Relative paths preserve the component order and use forward slashes on every platform."
+        },
+        {
+          "test": "Utf8LineReaderTests.GeneratedForwardOnlyReadsPreserveLineBoundaries",
+          "asserts": "A generated forward-only UTF-8 stream returns the reference-model lines through short and long refills."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Components",
+      "originalBenchmark": {
+        "method": "ComponentExpansionBenchmarks.Expand",
+        "productionEntry": "NuStreamDocs.Components.CardWriter::WriteBadge",
+        "behavior": "Expand authored component blocks into page content."
+      },
+      "csCheck": [
+        {
+          "test": "ComponentModelFuzzTests.FencedBlocksAreNotRewritten",
+          "asserts": "Fence contents round-trip, even when they look exactly like a supported component."
+        },
+        {
+          "test": "ComponentModelFuzzTests.NestedChildrenKeepTheirOrder",
+          "asserts": "Nested cards or timeline entries render in source order with their own attributes."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Config.DocFx",
+      "originalBenchmark": {
+        "method": "DocFxTocReaderBenchmarks.ReadTree",
+        "productionEntry": "NuStreamDocs.Config.DocFx.DocFxTocReader::ReadTree",
+        "behavior": "Parse nested DocFX navigation into a tree."
+      },
+      "csCheck": [
+        {
+          "test": "DocFxTocModelFuzzTests.FlatEntriesMatchTheGeneratedSequence",
+          "asserts": "Leaf pages and external URLs preserve input order and UTF-8 titles."
+        },
+        {
+          "test": "DocFxTocModelFuzzTests.NestedEntriesResolveAgainstTheirOwnFiles",
+          "asserts": "File and directory includes resolve relative leaves, and inline sections keep their children."
+        },
+        {
+          "test": "TocCycleContractTests.GeneratedBackEdgesPreserveIndependentSubtrees",
+          "asserts": "Back edges in generated include graphs do not remove independent sibling navigation."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Config.MkDocs",
+      "originalBenchmark": {
+        "method": "SiteConfigReaderBenchmarks.ReadMkDocs",
+        "productionEntry": "NuStreamDocs.Config.MkDocs.MkDocsConfigReader::Read",
+        "behavior": "Read a MkDocs site configuration."
+      },
+      "csCheck": [
+        {
+          "test": "MkDocsConfigModelFuzzTests.ReadsAndAppliesGeneratedMetadata",
+          "asserts": "Both reader overloads and the builder consume the same generated site settings."
+        },
+        {
+          "test": "MkDocsConfigModelFuzzTests.NavigationKeepsGeneratedHierarchyAndOrder",
+          "asserts": "Curated navigation preserves entry kinds, titles, paths and source order."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Config.Zensical",
+      "originalBenchmark": {
+        "method": "SiteConfigReaderBenchmarks.ReadZensical",
+        "productionEntry": "NuStreamDocs.Config.Zensical.ZensicalConfigReader::Read",
+        "behavior": "Convert TOML to a site configuration."
+      },
+      "csCheck": [
+        {
+          "test": "ZensicalConfigModelFuzzTests.ReadsAndAppliesGeneratedMetadata",
+          "asserts": "Generated site metadata is loaded from both reader shapes and applied to the builder."
+        },
+        {
+          "test": "ZensicalConfigModelFuzzTests.NestedOptionsKeepValueKindsAndTableBoundaries",
+          "asserts": "Dotted tables preserve typed values without swallowing a following independent table."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.ContentLoader",
+      "originalBenchmark": {
+        "method": "ContentLoaderBenchmarks.JsonMap",
+        "productionEntry": "NuStreamDocs.ContentLoader.JsonContentMapper::Map",
+        "behavior": "Map input records to routed page Markdown."
+      },
+      "csCheck": [
+        {
+          "test": "LoaderTests.FileLoader_GeneratedJsonScalarsAndBody_UseDecodedValues",
+          "asserts": "Decoded JSON string and scalar fields produce the same routes, regardless of escape representation."
+        },
+        {
+          "test": "LoaderTests.RawDocumentLoader_GeneratedRemotePages_PreservesRoutesAndOrder",
+          "asserts": "Raw document loading retains input order, assigned routes, and exact remote Markdown bytes."
+        },
+        {
+          "test": "LoaderTests.GeneratedHttpRequestsDoNotChangeTheCallersClient",
+          "asserts": "Checks the actual request method, data, headers and error path, without mutating or disposing the caller's client."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.ContentLoader.Feed",
+      "originalBenchmark": {
+        "method": "ContentLoaderBenchmarks.AtomRead",
+        "productionEntry": "NuStreamDocs.ContentLoader.Feed.RssAtomReader::Read",
+        "behavior": "Consume the Atom document into feed items; FeedRenderBenchmarks separately builds their Markdown pages."
+      },
+      "csCheck": [
+        {
+          "test": "FeedModelFuzzTests.FeedItemsAndPagesMatchTheGeneratedModel",
+          "asserts": "Structured items preserve document order, alternate links, content priority, and collision-free routes."
+        },
+        {
+          "test": "FeedContentLoaderTests.GeneratedFeedRequestsUseOnlyTheirSuppliedTransport",
+          "asserts": "Success/failure statuses, contents and isolation follow the independently supplied clients across rebuilds."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.ContentLoader.GitHub",
+      "originalBenchmark": {
+        "method": "ContentLoaderBenchmarks.GitHubTreeRead",
+        "productionEntry": "NuStreamDocs.ContentLoader.GitHub.GitHubTreeReader::Read",
+        "behavior": "Discover paths in a GitHub repository tree."
+      },
+      "csCheck": [
+        {
+          "test": "GitHubContentLoaderTests.GeneratedTreeNamesKeepTheirUrlComponentAndLocalRoute",
+          "asserts": "Only Markdown blobs in the source directory are fetched, with file bytes and names preserved."
+        },
+        {
+          "test": "GitHubContentLoaderTests.GeneratedGitHubReleasesMapTagsFrontmatterAndBody",
+          "asserts": "Release pages keep tag-based routes and each body's own title and content."
+        },
+        {
+          "test": "GitHubContentLoaderTests.GeneratedAccessTokensStayOnTheirOwnFailedRequest",
+          "asserts": "The failure path preserves caller ownership and confines each bearer token to its own requests."
+        }
+      ],
+      "addedBenchmark": {
+        "method": "GitHubReleasePageBenchmarks.LoadReleases",
+        "productionEntries": [
+          "NuStreamDocs.ContentLoader.GitHub.GitHubReleasesContentLoader::LoadAsync",
+          "NuStreamDocs.ContentLoader.JsonContentMapper::Map"
+        ],
+        "behavior": "Request the releases API using a caller-owned local transport; map stable and preview notes into distinct routed Markdown pages. No external network latency.",
+        "measurements": [
+          {
+            "net10.0": {
+              "meanUs": 1.649,
+              "sdUs": 0.035,
+              "bytesPerOperation": 4320
+            },
+            "net11.0": {
+              "meanUs": 1.545,
+              "sdUs": 0.007,
+              "bytesPerOperation": 4256
+            }
+          }
+        ]
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.ContentLoader.OpenApi",
+      "originalBenchmark": {
+        "method": "ContentLoaderBenchmarks.OpenApiBuild",
+        "productionEntry": "NuStreamDocs.ContentLoader.OpenApi.OpenApiPageBuilder::Build",
+        "behavior": "Convert an OpenAPI specification into reference pages."
+      },
+      "csCheck": [
+        {
+          "test": "OpenApiFuzzTests.Build_EquivalentEncodings_PreservePageBytes",
+          "asserts": "Equivalent key encodings and field order produce the same page and operation headings."
+        },
+        {
+          "test": "OpenApiFuzzTests.Build_InvalidTail_RejectsDocument",
+          "asserts": "A complete operations object is insufficient when the rest of the document is malformed."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.ContentLoader.Schemas",
+      "originalBenchmark": {
+        "method": "SchemaLoaderBenchmarks.JsonSchema",
+        "productionEntry": "NuStreamDocs.ContentLoader.Schemas.JsonSchemaContentLoader::LoadAsync",
+        "behavior": "Load schema source and produce generated pages; separate cases cover SDL and AsyncAPI."
+      },
+      "csCheck": [
+        {
+          "test": "SchemaContentModelFuzzTests.JsonSchemaAndYamlRenderTheSamePropertyModel",
+          "asserts": "Equivalent JSON and YAML retain the same property requirements, default, and definition."
+        },
+        {
+          "test": "SchemaContentModelFuzzTests.GraphQlFieldsAndEnumsRetainTheDeclaredModel",
+          "asserts": "GraphQL declarations preserve type shape, member order, and descriptions."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Csp",
+      "originalBenchmark": {
+        "method": "CspBenchmarks.InsertPolicy",
+        "productionEntry": "NuStreamDocs.Csp.CspPlugin::PostRender",
+        "behavior": "Compute and write the effective page CSP."
+      },
+      "csCheck": [
+        {
+          "test": "CspFuzzTests.HashAndTransportOptionsGiveExpectedPolicy",
+          "asserts": "Policy hashes cover the actual UTF-8 bodies and are independent for scripts and styles."
+        },
+        {
+          "test": "CspFuzzTests.MetaPolicyIsAfterQuotedOpeners",
+          "asserts": "The meta policy does not split a quoted head or charset attribute at a greater-than sign."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Emoji",
+      "originalBenchmark": {
+        "method": "EmojiBenchmarks.RewriteMarkdown",
+        "productionEntry": "NuStreamDocs.Emoji.EmojiRewriter::Rewrite",
+        "behavior": "Replace authored emoji shortcodes."
+      },
+      "csCheck": [
+        {
+          "test": "EmojiPluginTests.PreRenderMatchesTheMarkdownModel",
+          "asserts": "Generated Markdown expands only known shortcodes outside fenced and inline code."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Export",
+      "originalBenchmark": {
+        "method": "PrintExportBenchmarks.CollectAndWrite",
+        "productionEntry": "NuStreamDocs.Export.ExportPlugin::FinalizeAsync",
+        "behavior": "Collect chapters and write the print export."
+      },
+      "csCheck": [
+        {
+          "test": "ExportFuzzTests.CollidingChapterAnchorsKeepBothRoutes",
+          "asserts": "Distinct chapter routes with the same normalized text keep distinct, stable link targets."
+        },
+        {
+          "test": "ExportFuzzTests.QuotedAngleDoesNotLeakIntoChapter",
+          "asserts": "Article or body extraction starts after the real closing angle, not a quoted attribute value."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.ExternalLinks",
+      "originalBenchmark": {
+        "method": "ExternalLinksBenchmarks.RewriteMixedLinks",
+        "productionEntry": "NuStreamDocs.ExternalLinks.ExternalLinksPlugin::PostRender",
+        "behavior": "Apply external-link handling to a mixed set of URLs."
+      },
+      "csCheck": [
+        {
+          "test": "ExternalLinksFuzzTests.UrlAuthorityClassification",
+          "asserts": "URLs retain their host spelling; only exact host matches are internal, ignoring ASCII case."
+        },
+        {
+          "test": "ExternalLinksFuzzTests.OptionControlledAnchorOutput",
+          "asserts": "Configured link attributes, escaping and class skips survive a complete rewrite and a second pass."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Feed",
+      "originalBenchmark": {
+        "method": "FeedWriterBenchmarks.Rss",
+        "productionEntry": "NuStreamDocs.Feed.FeedWriter::WriteRss",
+        "behavior": "Write real RSS items; the companion case writes Atom."
+      },
+      "csCheck": [
+        {
+          "test": "FeedPluginTests.Finalize_GeneratedPosts_WritesOrderedEntriesWithServedUrls",
+          "asserts": "RSS and Atom take the newest posts up to the cap and link to their actual route shape."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Feedback",
+      "originalBenchmark": {
+        "method": "PageWidgetsBenchmarks.FeedbackWithLink",
+        "productionEntry": "NuStreamDocs.Feedback.FeedbackPlugin::PostRender",
+        "behavior": "Publish both feedback choices and the configured response template."
+      },
+      "csCheck": [
+        {
+          "test": "FeedbackFuzzTests.WidgetOptionsAreEscapedByContext",
+          "asserts": "A site's text remains data in the intended text or attribute context after rendering."
+        },
+        {
+          "test": "FeedbackFuzzTests.FrontmatterOptOutDoesNotAlterArticle",
+          "asserts": "Only the supported false values in the page frontmatter disable the widget."
+        },
+        {
+          "test": "NavigationWidgetContractTests.GeneratedNavigationPagesCarryTheirOwnWidgetInputs",
+          "asserts": "Only enabled pages publish both vote values and the generated URL template."
+        }
+      ],
+      "browserCheck": "Votes disable controls, personalize negative links and send the right page and payload to a recording analytics callback."
+    },
+    {
+      "assembly": "NuStreamDocs.Fonts",
+      "originalBenchmark": {
+        "method": "LocalFontBenchmarks.ConfigureLocalFonts",
+        "productionEntry": "NuStreamDocs.Fonts.FontsPlugin::ConfigureAsync",
+        "behavior": "Configure and publish local fonts; the head-links case exercises the matching browser declaration."
+      },
+      "csCheck": [
+        {
+          "test": "FontModelFuzzTests.SfntAndWoff2RecoverTheOriginalMetrics",
+          "asserts": "Same generated metrics survive the two offline containers."
+        },
+        {
+          "test": "FontModelFuzzTests.FallbackMetricsPreserveTheGeneratedFaceDimensions",
+          "asserts": "CSS metric overrides reproduce the generated font's line geometry after applying the system face's size adjustment."
+        },
+        {
+          "test": "FontDownloadCacheTests.GeneratedRemoteFacesRemainAvailableOffline",
+          "asserts": "Distinct query variants persist distinct fetched bytes; a fresh offline instance recovers each one without the network."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.GitInfo",
+      "originalBenchmark": {
+        "method": "GitLogBenchmarks.Parse",
+        "productionEntry": "NuStreamDocs.GitInfo.GitLogParser::ParseLog",
+        "behavior": "Parse history for per-page dates and contributors."
+      },
+      "csCheck": [
+        {
+          "test": "GitInfoPluginTests.GeneratedHistory_MergesOverridesAndMatchesEscapedSitemapLocations",
+          "asserts": "History, overrides, and deduplicated contributors agree with the sitemap and rendered page."
+        },
+        {
+          "test": "GitInfoRecordContractTests.OnlyEnabledMetadataFieldsAreRendered",
+          "asserts": "Rendering a copied metadata record displays the chosen date and only the enabled contributors."
+        }
+      ],
+      "addedBenchmark": {
+        "method": "GitLogBenchmarks.RenderHistory",
+        "productionEntries": [
+          "NuStreamDocs.GitInfo.GitInfoHtmlRewriter::WriteFooter",
+          "NuStreamDocs.GitInfo.GitInfoHtmlRewriter::WriteMetaTag"
+        ],
+        "behavior": "Render a revision meta tag and a contributor footer for each distinct page in a parsed history, including one shared page. Subprocess startup and parsing are outside this window.",
+        "measurements": [
+          {
+            "parameters": "CommitCount=8",
+            "net10.0": {
+              "meanUs": 0.578,
+              "sdUs": 0.002,
+              "bytesPerOperation": 0
+            },
+            "net11.0": {
+              "meanUs": 0.528,
+              "sdUs": 0.002,
+              "bytesPerOperation": 0
+            }
+          },
+          {
+            "parameters": "CommitCount=128",
+            "net10.0": {
+              "meanUs": 7.918,
+              "sdUs": 0.029,
+              "bytesPerOperation": 0
+            },
+            "net11.0": {
+              "meanUs": 7.472,
+              "sdUs": 0.194,
+              "bytesPerOperation": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Glossary",
+      "originalBenchmark": {
+        "method": "GlossaryBenchmarks.LinkTerms",
+        "productionEntry": "NuStreamDocs.Glossary.GlossaryPlugin::PostRender",
+        "behavior": "Link matching glossary terms on a real input document."
+      },
+      "csCheck": [
+        {
+          "test": "GlossaryFuzzTests.SharedInitialsPreserveMatchingPriority",
+          "asserts": "Shared initials retain longest-first priority and only consume terms actually linked on this page."
+        },
+        {
+          "test": "GlossaryFuzzTests.FileMergesPreserveIndexOrdering",
+          "asserts": "YAML and JSON entries override programmatic definitions, then order by page and matching needs."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Highlight",
+      "originalBenchmark": {
+        "method": "HighlightFenceBenchmarks.Annotated",
+        "productionEntry": "NuStreamDocs.Highlight.HighlightPlugin::EmitBlock",
+        "behavior": "Render syntax-highlighted and annotated code."
+      },
+      "csCheck": [
+        {
+          "test": "CodeAnnotationsTests.AdjacentEscapedFencesKeepTheirOwnTitlesAndCode",
+          "asserts": "Adjacent fences preserve each title, body, and directive when all need scratch space."
+        },
+        {
+          "test": "HighlightFuzzTests.AllLexersEmitAnExactBytePartition",
+          "asserts": "Every lexer partitions arbitrary bytes without dropping, duplicating or overrunning input."
+        },
+        {
+          "test": "RstHttpGlslLexerTests.GeneratedHttpMessagesClassifyRequestAndResponseLines",
+          "asserts": "Requests, response codes and header names/values receive the independently expected token categories."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.I18n",
+      "originalBenchmark": {
+        "method": "LocaleSiteBenchmarks.LocalizePage",
+        "productionEntry": "NuStreamDocs.I18n.I18nPlugin::PostRender",
+        "behavior": "Publish page-local alternate locales; companion methods discover routes and enrich the sitemap."
+      },
+      "csCheck": [
+        {
+          "test": "I18nIntegrationTests.GeneratedLocaleRoutes_SitemapAndHtmlAgreeOnAlternates",
+          "asserts": "Prefix and suffix translations share canonical alternate URLs in both HTML and escaped sitemap XML."
+        },
+        {
+          "test": "I18nRecordContractTests.ReplacingALocaleKeepsThePreviousDisplayName",
+          "asserts": "Locale replacement is case-insensitive, owns the supplied display bytes and leaves earlier options untouched."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Icons.FontAwesome",
+      "originalBenchmark": {
+        "method": "FontAwesomeHeadBenchmarks.WriteStylesheetLink",
+        "productionEntry": "NuStreamDocs.Icons.FontAwesome.FontAwesomePlugin::WriteHeadExtra",
+        "behavior": "Produce the configured icon stylesheet declaration."
+      },
+      "csCheck": [
+        {
+          "test": "FontAwesomeFuzzTests.LocalStylesheetOptionsAppendExactlyTheModeledAttributes",
+          "asserts": "Checks that the stylesheet and each optional attribute can be omitted independently."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Icons.Material",
+      "originalBenchmark": {
+        "method": "MaterialIconStylesheetBenchmarks.WriteSelectedFamily",
+        "productionEntry": "NuStreamDocs.Icons.Material.MaterialIconsPlugin::WriteHeadExtra",
+        "behavior": "Emit the correct Material font-family stylesheet."
+      },
+      "csCheck": [
+        {
+          "test": "MaterialIconsFuzzTests.StylesheetOptionsSelectTheExactHeadAndPreserveUrlOwnership",
+          "asserts": "Models built-in and site-local URLs, preconnect ordering, and ownership of returned byte arrays."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Icons.MaterialDesign",
+      "originalBenchmark": {
+        "method": "IconShortcodeBenchmarks.MdiResolverDirect",
+        "productionEntry": "NuStreamDocs.Icons.MaterialDesign.MdiIconResolver::TryResolve",
+        "behavior": "Resolve an actual icon and write its SVG."
+      },
+      "csCheck": [
+        {
+          "test": "MdiIconModelFuzzTests.EmbeddedResolverWritesExactSvgAndLeavesMissUntouched",
+          "asserts": "Checks that embedded hits emit a complete SVG and misses do not change an occupied sink."
+        },
+        {
+          "test": "MdiIconModelFuzzTests.MissingNamesAcrossLengthBucketsLeaveOutputUnchanged",
+          "asserts": "An invalid icon name of any catalog length leaves the caller's output unchanged."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Images",
+      "originalBenchmark": {
+        "method": "ImagePageBenchmarks.ProbeAndRewriteImages",
+        "productionEntry": "NuStreamDocs.Images.ImagesPlugin::PostRender",
+        "behavior": "Inspect referenced images and rewrite page markup."
+      },
+      "csCheck": [
+        {
+          "test": "ImageModelFuzzTests.HeaderDecodersRecoverGeneratedDimensions",
+          "asserts": "Binary formats preserve independent nonzero dimensions and reject a missing payload byte."
+        },
+        {
+          "test": "ImageModelFuzzTests.SvgLengthsIgnoreXmlWhitespace",
+          "asserts": "SVG dimensions survive layout whitespace and either XML quote character."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Keys",
+      "originalBenchmark": {
+        "method": "KeysBenchmarks.Rewrite",
+        "productionEntry": "NuStreamDocs.Keys.KeysPlugin::PreRender",
+        "behavior": "Convert keyboard sequences to styled key markup."
+      },
+      "csCheck": [
+        {
+          "test": "KeysPluginModelTests.PreRender_GeneratedShortcuts_RendersKeysButPreservesCode",
+          "asserts": "Known aliases use their canonical display; custom keys preserve their label as text."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Layouts",
+      "originalBenchmark": {
+        "method": "LayoutsRenderBenchmarks.Render_Warm_WithCache",
+        "productionEntry": "NuStreamDocs.Layouts.LayoutRenderer::Render",
+        "behavior": "Render cached page layouts; cold and uncached cases are also registered."
+      },
+      "csCheck": [
+        {
+          "test": "LayoutModelFuzzTests.CachedLayoutUsesCurrentPageValues",
+          "asserts": "Cached templates render the current page’s variables and preserve the legacy title fallback."
+        },
+        {
+          "test": "LayoutModelFuzzTests.IncludeAndSuperKeepTheirPlaceInTheOutput",
+          "asserts": "Block overrides, the parent default, and an included fragment see the same page."
+        },
+        {
+          "test": "LayoutsPluginTests.GeneratedTemplateEditsReplaceTheCachedEdition",
+          "asserts": "The same builder uses each new disk template edition, not its stale cached predecessor."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Lightbox",
+      "originalBenchmark": {
+        "method": "LightboxBenchmarks.RewritePage",
+        "productionEntry": "NuStreamDocs.Lightbox.LightboxPlugin::PostRender",
+        "behavior": "Wrap eligible images without taking ownership of existing links."
+      },
+      "csCheck": [
+        {
+          "test": "LightboxModelFuzzTests.ImagePairsPreserveTheirOriginalLinkOwnership",
+          "asserts": "Every standalone screenshot is wrapped and existing links stay unchanged."
+        },
+        {
+          "test": "LightboxModelFuzzTests.QuotedAnglesAndAttributeLookalikesStayInsideTheirTags",
+          "asserts": "Only real tag boundaries and real source attributes determine where a wrapper goes."
+        },
+        {
+          "test": "NavigationWidgetContractTests.GeneratedNavigationPagesCarryTheirOwnWidgetInputs",
+          "asserts": "Generated selector matches the emitted image anchor and initialization."
+        }
+      ],
+      "browserCheck": "The actual pinned GLightbox opens the image, closes on Escape, and opens a second page's image after soft navigation."
+    },
+    {
+      "assembly": "NuStreamDocs.LinkValidator",
+      "originalBenchmark": {
+        "method": "LinkValidationTargetsBenchmarks.ValidateLinks",
+        "productionEntry": "NuStreamDocs.LinkValidator.InternalLinkValidator::ValidateAsync",
+        "behavior": "Validate actual site targets and emit diagnostics."
+      },
+      "csCheck": [
+        {
+          "test": "ExternalLinkValidatorTests.StatusCodesFollowTheHttpSuccessClass",
+          "asserts": "Only the HTTP success class passes validation, including unnamed status values."
+        },
+        {
+          "test": "LinkValidatorFuzzTests.ScannedInventoryPreservesGeneratedLinks",
+          "asserts": "Scanning preserves source order in each link category and finds the expected anchors."
+        },
+        {
+          "test": "ExternalLinkValidatorTests.GeneratedRetryBudgetsMatchTransportAttempts",
+          "asserts": "Transient HTTP status sequences cause exactly the configured attempts."
+        },
+        {
+          "test": "LinkValidatorPluginLifecycleTests.GeneratedBrokenTargetsFollowTheBuildDisposition",
+          "asserts": "A broken site target produces the finding or build failure required by the selected mode."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Llms",
+      "originalBenchmark": {
+        "method": "LlmsSiteBenchmarks.CollectAndWrite",
+        "productionEntry": "NuStreamDocs.Llms.LlmsPlugin::FinalizeAsync",
+        "behavior": "Publish machine-readable site documentation files."
+      },
+      "csCheck": [
+        {
+          "test": "LlmsPluginTests.Finalize_GeneratedFenceExamples_IndexesOnlyRealHeadingsAndProse",
+          "asserts": "Code examples cannot become index titles or summaries even when they contain fence-like lines."
+        },
+        {
+          "test": "LlmsRecordContractTests.SummaryOverloadsRespectCallerOwnership",
+          "asserts": "Array and span overloads agree on their initial bytes, but only the array overload retains the caller's buffer."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Macros",
+      "originalBenchmark": {
+        "method": "MacrosBenchmarks.MarkerHeavyResolve",
+        "productionEntry": "NuStreamDocs.Macros.MacrosPlugin::ResolveVariable",
+        "behavior": "Resolve macros inside authored page content."
+      },
+      "csCheck": [
+        {
+          "test": "MacrosScannerTests.MacroExpansionMatchesTheMarkdownModel",
+          "asserts": "Generated prose expands known names once without changing code or unresolved names."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.MagicLink",
+      "originalBenchmark": {
+        "method": "MagicLinkBenchmarks.CombinedRxuiShape",
+        "productionEntry": "NuStreamDocs.MagicLink.MagicLinkRewriter::Rewrite",
+        "behavior": "Resolve multiple supported shorthand link forms."
+      },
+      "csCheck": [
+        {
+          "test": "MagicLinkFuzzTests.AutolinksAndProtectedMarkdown",
+          "asserts": "Supported URLs wrap once without absorbing surrounding punctuation or changing protected Markdown."
+        },
+        {
+          "test": "MagicLinkFuzzTests.ConfiguredReferencesPreserveContext",
+          "asserts": "Issue and mention options work independently without changing protected or embedded references."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Markdown.Common",
+      "originalBenchmark": {
+        "method": "MarkdownBlockAndInlineBenchmarks.ReferenceLinks",
+        "productionEntry": "NuStreamDocs.Markdown.Common.LinkReferenceRewriter::EmitInlineLink",
+        "behavior": "Resolve shared Markdown reference definitions and emit real inline links."
+      },
+      "csCheck": [
+        {
+          "test": "LinkReferenceRewriterTests.GeneratedReferencesFollowTheFirstVisibleDefinition",
+          "asserts": "Both rewrite interfaces resolve generated equivalent labels to the first definition without changing code or undefined links."
+        },
+        {
+          "test": "CodeAwareRewriterTests.CandidateScanMatchesOriginalLoop",
+          "asserts": "The candidate scan matches the original loop on mixed text, markers, and code."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.MarkdownExtensions",
+      "originalBenchmark": {
+        "method": "BuildPipelineBenchmarks.WithMarkdownExtensions",
+        "productionEntry": "NuStreamDocs.MarkdownExtensions.Tables.TablesPlugin::PreRender",
+        "behavior": "Apply registered Markdown extensions in real builds."
+      },
+      "csCheck": [
+        {
+          "test": "MarkdownExtensionFuzzTests.GeneratedSiteRespectsExtensionRegistration",
+          "asserts": "Selective and bundled builder registrations only expand their own syntax outside code spans."
+        },
+        {
+          "test": "MarkdownExtensionFuzzTests.AttrList_QuoteEntities_PreserveOutsideTextAndRewriteHeading",
+          "asserts": "Checks that all quote spellings preserve surrounding text and decode only in attribute lists."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Mermaid",
+      "originalBenchmark": {
+        "method": "PostRenderBenchmarks.Mermaid",
+        "productionEntry": "NuStreamDocs.Mermaid.MermaidRetagger::Retag",
+        "behavior": "Retag authored diagram fences on the real post-render path."
+      },
+      "csCheck": [
+        {
+          "test": "MermaidModelFuzzTests.RetaggingOnlyChangesCompleteMermaidWrappers",
+          "asserts": "Default Mermaid fences are retagged without changing the already-escaped diagram body."
+        },
+        {
+          "test": "MermaidModelFuzzTests.CustomFenceProtectsItsDiagramText",
+          "asserts": "Direct fence content remains literal text inside the HTML element."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Metadata",
+      "originalBenchmark": {
+        "method": "MetadataBenchmarks.MergePageMetadata",
+        "productionEntry": "NuStreamDocs.Metadata.MetadataPlugin::PreRender",
+        "behavior": "Merge configured site and page frontmatter before Markdown rendering."
+      },
+      "csCheck": [
+        {
+          "test": "MetadataPluginModelTests.PreRender_GeneratedHierarchy_KeepsTheClosestValuesAndSeparateKeys",
+          "asserts": "Page, sidecar, and nearest directory win in that order, even without a final line break."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Nav",
+      "originalBenchmark": {
+        "method": "NavRenderBenchmarks.RenderFull",
+        "productionEntry": "NuStreamDocs.Nav.NavPlugin::RenderNav",
+        "behavior": "Render the configured navigation tree."
+      },
+      "csCheck": [
+        {
+          "test": "NavModelTests.CuratedSectionsKeepAuthoredStructure",
+          "asserts": "Generated indexed sections map to contiguous breadth-first ranges without changing sibling order or Unicode titles."
+        },
+        {
+          "test": "NavModelTests.OpenNavRespectsAuthoredOrder",
+          "asserts": "Open navigation uses authored .pages order and labels instead of filesystem enumeration order."
+        },
+        {
+          "test": "NavPluginCoverageTests.GeneratedCancelledRefreshRetainsTheLastPublishedTree",
+          "asserts": "A cancelled refresh preserves the prior publication; the next successful refresh replaces it with its own tree."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Optimize",
+      "originalBenchmark": {
+        "method": "HtmlMinificationBenchmarks.Minify",
+        "productionEntry": "NuStreamDocs.Optimize.HtmlMinifier::Minify",
+        "behavior": "Minify HTML; the stylesheet benchmark runs real CSS file finalization."
+      },
+      "csCheck": [
+        {
+          "test": "AssetMinifierTests.GeneratedAssets_KeepCssTokensAndJavaScriptLineBoundaries",
+          "asserts": "CSS keeps semantic spaces and JavaScript keeps code line boundaries or declines template literal input."
+        },
+        {
+          "test": "AssetMinifierTests.CompactionPreservesSelectorSpacing",
+          "asserts": "Compacting a slice preserves descendant selectors across comments and leaves neighbouring bytes alone."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Playgrounds",
+      "originalBenchmark": {
+        "method": "PlaygroundWidgetBenchmarks.Rewrite",
+        "productionEntry": "NuStreamDocs.Playgrounds.PlaygroundsPlugin::PostRender",
+        "behavior": "Generate interactive playground markup from code content."
+      },
+      "csCheck": [
+        {
+          "test": "PlaygroundModelFuzzTests.ProvidersKeepTheirEmbedContract",
+          "asserts": "Provider-specific embeds preserve title text and honor an explicit override."
+        },
+        {
+          "test": "PlaygroundModelFuzzTests.ParsedRequestMatchesTheGeneratedSpec",
+          "asserts": "Generated method, URL, headers and body survive the HTTP parser."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Privacy",
+      "originalBenchmark": {
+        "method": "PrivacyUrlScanBenchmarks.RewriteAcceptAll",
+        "productionEntry": "NuStreamDocs.Privacy.ExternalUrlScanner::Rewrite",
+        "behavior": "Rewrite eligible external resource references."
+      },
+      "csCheck": [
+        {
+          "test": "PrivacyFuzzTests.PostRender_GeneratedAssetMarkup_AuditAndRewriteUseSameUrl",
+          "asserts": "Verifies that four asset forms agree on filtering, retained URLs, and rewritten bytes."
+        },
+        {
+          "test": "PrivacyFuzzTests.IsMatch_GeneratedPatterns_AgreesWithReference",
+          "asserts": "Compares generated anchored glob matches to a table of matching prefixes."
+        },
+        {
+          "test": "PrivacyPluginLifecycleTests.GeneratedRetriesFillThePersistentAssetCache",
+          "asserts": "A failed remote request followed by success caches the correct bytes, usable offline in a fresh site output."
+        }
+      ],
+      "addedBenchmark": {
+        "method": "PrivacyCachePublicationBenchmarks.PublishCachedAsset",
+        "productionEntries": [
+          "NuStreamDocs.Privacy.ExternalAssetDownloader::TryPublishFromCache"
+        ],
+        "behavior": "Copy cached bytes to a fresh local output and write the audit manifest. No live origin.",
+        "measurements": [
+          {
+            "net10.0": {
+              "meanUs": 285.711,
+              "sdUs": 34.094,
+              "bytesPerOperation": 19536
+            },
+            "net11.0": {
+              "meanUs": 91.626,
+              "sdUs": 1.018,
+              "bytesPerOperation": 19352
+            }
+          }
+        ]
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.ReadingTime",
+      "originalBenchmark": {
+        "method": "ReadingTimeBenchmarks.EstimateFromMarkdown",
+        "productionEntry": "NuStreamDocs.ReadingTime.ReadingTimePlugin::PostRender",
+        "behavior": "Calculate and render the article reading estimate."
+      },
+      "csCheck": [
+        {
+          "test": "ReadingTimeModelFuzzTests.CountsProseButNotFencesOrPunctuation",
+          "asserts": "Frontmatter and fenced text do not contribute to a generated word count."
+        },
+        {
+          "test": "ReadingTimeModelFuzzTests.EstimateAndOverrideFollowThePageModel",
+          "asserts": "Minute estimates round up, with a custom rate, explicit override, or hidden output."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Redirects",
+      "originalBenchmark": {
+        "method": "RedirectsBenchmarks.ScanAndFinalize",
+        "productionEntry": "NuStreamDocs.Redirects.RedirectsPlugin::FinalizeAsync",
+        "behavior": "Collect redirects and publish host deployment files."
+      },
+      "csCheck": [
+        {
+          "test": "RedirectsFuzzTests.RulesPreserveOrderSemanticsAndOptions",
+          "asserts": "Generated rules keep their HTTP status and their intended target regardless of input ordering."
+        },
+        {
+          "test": "RedirectsFuzzTests.FrontmatterAliasesMapToExpectedRoutes",
+          "asserts": "Configured routes take precedence over duplicate aliases; remaining aliases target the page's served URL."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Search",
+      "originalBenchmark": {
+        "method": "SearchIndexFinalizationBenchmarks.Borrowed",
+        "productionEntry": "NuStreamDocs.Search.SearchPluginBase::FinalizeAsync",
+        "behavior": "Filter and sort documents and finalize the engine through the borrowed-span contract."
+      },
+      "csCheck": [
+        {
+          "test": "HtmlTextExtractorTests.IndexedTextMatchesTheVisibleDocumentModel",
+          "asserts": "Mixed-case headings, either attribute quote, and inline descendants round-trip their visible Unicode text."
+        },
+        {
+          "test": "HtmlTextExtractorTests.ProseAndHeadingsNormalizeWhitespaceAcrossLongRuns",
+          "asserts": "Adjacent whitespace collapses to one space without changing long words in headings or body text."
+        },
+        {
+          "test": "LunrSearchPluginTests.GeneratedRebuildPublishesOnlyCurrentSearchDocuments",
+          "asserts": "Successive builds remove deleted documents and update surviving entries in the real published index."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Search.Lunr",
+      "originalBenchmark": {
+        "method": "LunrIndexWriterBenchmarks.Write",
+        "productionEntry": "NuStreamDocs.Search.Lunr.LunrIndexWriter::Write",
+        "behavior": "Serialize a populated Lunr index."
+      },
+      "csCheck": [
+        {
+          "test": "LunrIndexWriterTests.GeneratedIndexPreservesOrderAndText",
+          "asserts": "Generated input round-trips the document and stopword model across JSON batches."
+        },
+        {
+          "test": "LunrIndexWriterTests.GeneratedLargeFieldsMatchWholeStringJson",
+          "asserts": "Large values match the byte output of writing each JSON string in one operation."
+        },
+        {
+          "test": "SearchDeploymentContractTests.GeneratedSearchShellsResolveTheirPublishedFiles",
+          "asserts": "Root/nested flat/pretty routes and custom index paths resolve to the actual artifact."
+        }
+      ],
+      "browserCheck": "The exact word platypus returns the matching title and the returned route serves the published page."
+    },
+    {
+      "assembly": "NuStreamDocs.Search.Pagefind",
+      "originalBenchmark": {
+        "method": "SearchPluginHeadExtraBenchmarks.PagefindHeadBare",
+        "productionEntry": "NuStreamDocs.Search.Pagefind.PagefindSearchPlugin::WriteEngineHeadExtra",
+        "behavior": "Publish engine-specific search configuration in the HTML head."
+      },
+      "csCheck": [
+        {
+          "test": "PagefindCliModelFuzzTests.RunAsync_GeneratedExitStatus_MatchesOutcome",
+          "asserts": "Exit status controls success or failure after both streams have been consumed."
+        },
+        {
+          "test": "PagefindCliModelFuzzTests.RunAsync_GeneratedStartupFailure_RespectsRunAndStrictOptions",
+          "asserts": "Startup errors are reported or propagated according to strict mode."
+        },
+        {
+          "test": "PagefindDeploymentModelTests.GeneratedPagefindBuildUsesTheSelectedPagesAndDeploymentRoot",
+          "asserts": "The rendered head points to the actual deployed assets, and only selected pages remain indexable."
+        }
+      ],
+      "browserCheck": "The deployed client fetched its worker, WASM and index under the project prefix and returned the matching published page for platypus.",
+      "externalIndexCheck": {
+        "engine": "Pagefind 1.6.0",
+        "assertion": "Two included pages, one excluded page and one search shard per fresh site. Seven actual indexer processes per framework; medians include the first process.",
+        "net10MedianMs": 7,
+        "net11MedianMs": 6.773
+      },
+      "addedBenchmark": {
+        "method": "PagefindSitePreparationBenchmarks.PrepareForIndexing",
+        "productionEntries": [
+          "NuStreamDocs.Search.Pagefind.PagefindIgnoreInjector::InjectAsync",
+          "NuStreamDocs.Search.Pagefind.PagefindSearchPlugin::OnIndexWrittenAsync"
+        ],
+        "behavior": "Finalize a real output tree: mark only excluded HTML while preserving the included guide. The registered benchmark does not launch the external indexer.",
+        "measurements": [
+          {
+            "net10.0": {
+              "meanUs": 39.964,
+              "sdUs": 2.899,
+              "bytesPerOperation": 3456
+            },
+            "net11.0": {
+              "meanUs": 41.148,
+              "sdUs": 2.776,
+              "bytesPerOperation": 2248
+            }
+          }
+        ]
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Search.Sqlite",
+      "originalBenchmark": {
+        "method": "SqliteIndexBenchmarks.Write",
+        "productionEntry": "NuStreamDocs.Search.Sqlite.SqliteEngine::Write",
+        "behavior": "Create the real SQLite FTS search database."
+      },
+      "csCheck": [
+        {
+          "test": "SqliteIndexWriterTests.GeneratedSiteDatabaseSelectsTheMatchingPublishedPage",
+          "asserts": "Full-text queries on a published database find each generated page and include its metadata only when configured."
+        },
+        {
+          "test": "SqliteIndexWriterTests.ExcerptUsesTheLastCompleteUnicodeScalar",
+          "asserts": "A byte limit on a single word preserves all complete Unicode scalars and no partial scalar."
+        },
+        {
+          "test": "SearchDeploymentContractTests.GeneratedSearchShellsResolveTheirPublishedFiles",
+          "asserts": "The generated index/worker loader configuration resolves to real assets."
+        }
+      ],
+      "browserCheck": "Worker/WASM loaded, database range requests succeeded, and a bound full-text query returned the actual served result."
+    },
+    {
+      "assembly": "NuStreamDocs.Serve",
+      "originalBenchmark": {
+        "method": "ServeResponseBenchmarks.TransformAsync",
+        "productionEntry": "NuStreamDocs.Serve.HtmlInjectionMiddleware::InvokeAsync",
+        "behavior": "Serve HTML with the development reload script inserted."
+      },
+      "csCheck": [
+        {
+          "test": "DocBuilderServeExtensionsTests.GeneratedSavesReplaceTheServedPage",
+          "asserts": "Watching a generated page publishes its initial content, replaces it after a save, and stops after cancellation."
+        },
+        {
+          "test": "ServeModelTests.WatcherFiltersOnlyWholePathSegments",
+          "asserts": "Checks the watcher filter without creating a native watcher."
+        },
+        {
+          "test": "WatchLoopTests.GeneratedOverflowsCoalesceWithinEachBatch",
+          "asserts": "A generated watcher overflow schedules one full rebuild per batch."
+        },
+        {
+          "test": "LiveReloadBrokerTests.GeneratedDisconnectsNotifyOnlyRemainingPeers",
+          "asserts": "After a generated subset disconnects, only surviving WebSockets receive the broadcast."
+        }
+      ],
+      "addedBenchmark": {
+        "method": "WatchedPageBuildBenchmarks.EditAndRebuildAsync",
+        "productionEntries": [
+          "NuStreamDocs.Building.DocBuilder::BuildAsync",
+          "NuStreamDocs.Serve.WatchLoop::DrainDebounceWindowAsync"
+        ],
+        "behavior": "Save a changed page, wait for the real watcher and 2 ms debounce, rebuild and publish with the same builder.",
+        "measurements": [
+          {
+            "net10.0": {
+              "meanUs": 2334.002,
+              "sdUs": 99.875,
+              "bytesPerOperation": 91421
+            },
+            "net11.0": {
+              "meanUs": 2309.614,
+              "sdUs": 11.286,
+              "bytesPerOperation": 54762
+            }
+          }
+        ]
+      }
+    },
+    {
+      "assembly": "NuStreamDocs.Sitemap",
+      "originalBenchmark": {
+        "method": "SitemapBenchmarks.ScanAndFinalize",
+        "productionEntry": "NuStreamDocs.Sitemap.SitemapPlugin::FinalizeAsync",
+        "behavior": "Collect pages and write sitemap.xml and robots.txt."
+      },
+      "csCheck": [
+        {
+          "test": "RedirectsPluginTests.Finalize_GeneratedAliasAndConfig_ResolvesDestinationAndEscapesQueries",
+          "asserts": "Alias forms normalize to stable output paths while a configured redirect wins on conflict."
+        },
+        {
+          "test": "SitemapPluginTests.Finalize_GeneratedRoutes_WritesSortedLocationsAndRobots",
+          "asserts": "Both files use the same base URL and sitemap locations follow the configured route shape."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.SmartSymbols",
+      "originalBenchmark": {
+        "method": "InlineRewriterBenchmarks.SmartSymbols",
+        "productionEntry": "NuStreamDocs.SmartSymbols.SmartSymbolsRewriter::Rewrite",
+        "behavior": "Substitute typography in real Markdown text."
+      },
+      "csCheck": [
+        {
+          "test": "SmartSymbolsModelFuzzTests.GeneratedTokenSequencesMatchTheMappingTable",
+          "asserts": "Mixed tokens preserve their order and prefer whole arrows over shorter prefixes."
+        },
+        {
+          "test": "SmartSymbolsModelFuzzTests.BoundedTokensRespectBothNeighbors",
+          "asserts": "Fractions and care-of need boundaries on both sides, not just one side."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Snippets",
+      "originalBenchmark": {
+        "method": "SnippetsBenchmarks.SectionInclude",
+        "productionEntry": "NuStreamDocs.Snippets.SnippetsRewriter::Rewrite",
+        "behavior": "Resolve file-backed section includes into Markdown."
+      },
+      "csCheck": [
+        {
+          "test": "SnippetsPluginTests.PreRender_GeneratedSectionsAndAppend_KeepOnlyTheRequestedContent",
+          "asserts": "Named sections contain prose mentioning the end marker, expand nested files, and respect auto-append opt-out."
+        },
+        {
+          "test": "SnippetsRewriterTests.GeneratedIncludeCyclesKeepIndependentSiblings",
+          "asserts": "An edge back to an ancestor does not remove independent includes; the resulting text preserves the expected order."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Social",
+      "originalBenchmark": {
+        "method": "SocialCardsBenchmarks.BuildCardsAsync",
+        "productionEntry": "NuStreamDocs.Social.SocialPlugin::FinalizeAsync",
+        "behavior": "Build and publish actual social cards."
+      },
+      "csCheck": [
+        {
+          "test": "SocialModelFuzzTests.DescriptionMatchesRuneBasedModel",
+          "asserts": "Markdown punctuation is removed and truncation preserves UTF-8 rune boundaries."
+        },
+        {
+          "test": "SocialModelFuzzTests.HeadTagsAndStructuredDataAgree",
+          "asserts": "Generated inputs and settings control emitted head tags and decoded structured metadata."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.SphinxInventory",
+      "originalBenchmark": {
+        "method": "SphinxInventoryBenchmarks.FinalizeEmit",
+        "productionEntry": "NuStreamDocs.SphinxInventory.SphinxInventoryWriter::Write",
+        "behavior": "Publish a compressed inter-project objects inventory."
+      },
+      "csCheck": [
+        {
+          "test": "SphinxInventoryWriterTests.InventoryRoundTripsGeneratedUnicodeEntries",
+          "asserts": "Compares the complete decompressed inventory with a simple text model over UTF-8 entries."
+        },
+        {
+          "test": "SphinxInventoryWriterTests.GeneratedBuilderInventoriesUseTheRegisteredRegistryAndOptions",
+          "asserts": "The registered builder exports the selected registry and options under its output root."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.SuperFences",
+      "originalBenchmark": {
+        "method": "SuperFencesDispatchBenchmarks.DispatchAllRegistered",
+        "productionEntry": "NuStreamDocs.SuperFences.SuperFencesDispatcher::DispatchInto",
+        "behavior": "Dispatch a mixed page through registered fence renderers."
+      },
+      "csCheck": [
+        {
+          "test": "SuperFencesModelFuzzTests.DispatchMatchesGeneratedBlockSequence",
+          "asserts": "Configured handlers decode once and affect only recognized complete blocks."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.TableSort",
+      "originalBenchmark": {
+        "method": "TableSortBenchmarks.PruneUnusedAssets",
+        "productionEntry": "NuStreamDocs.TableSort.TableSortPlugin::PostRender",
+        "behavior": "Inspect tables and remove unneeded client resources from a page."
+      },
+      "csCheck": [
+        {
+          "test": "TableSortPluginTests.PostRender_GeneratedTableClass_MatchesTheAttributeValue",
+          "asserts": "An opt-in table keeps its assets even when its configured class needs HTML escaping."
+        },
+        {
+          "test": "NavigationWidgetContractTests.GeneratedNavigationPagesCarryTheirOwnWidgetInputs",
+          "asserts": "The configured table and selector coexist in the generated HTML."
+        }
+      ],
+      "browserCheck": "Actual numeric row order and aria-sort toggle on both pages."
+    },
+    {
+      "assembly": "NuStreamDocs.Tags",
+      "originalBenchmark": {
+        "method": "TagsPluginBenchmarks.Discover",
+        "productionEntry": "NuStreamDocs.Tags.TagsPlugin::DiscoverAsync",
+        "behavior": "Collect tags and generate tag listings from actual Markdown."
+      },
+      "csCheck": [
+        {
+          "test": "TagsPluginTests.DiscoverAsync_GeneratedQuotedTags_ListsTheSamePagesInOrder",
+          "asserts": "Quoted tags containing commas stay intact across YAML forms and generated route modes."
+        },
+        {
+          "test": "TagsRecordContractTests.LandingFilenameAndListingLinksAgree",
+          "asserts": "A configured landing filename is used by the build and both directions of navigation."
+        },
+        {
+          "test": "TagsFrontmatterReaderTests.GeneratedTagListsMatchTheirDeclarations",
+          "asserts": "Inline and block lists preserve declared nonempty values, byte ownership and the body start with LF or CRLF."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Templating",
+      "originalBenchmark": {
+        "method": "ThemeWrapBenchmarks.Wrap",
+        "productionEntry": "NuStreamDocs.Templating.Template::Render",
+        "behavior": "Render a real theme shell using the shared template engine."
+      },
+      "csCheck": [
+        {
+          "test": "TemplateModelFuzzTests.VariablesPreserveRawValuesAndEscapeHtml",
+          "asserts": "Escape, raw, and absent variables agree with independently assembled HTML."
+        },
+        {
+          "test": "TemplateModelFuzzTests.NestedSectionsFollowTheirLocalScopes",
+          "asserts": "Nested sections preserve item order, distinguish empty lists, and shadow or recover parent scalars."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Theme.Common",
+      "originalBenchmark": {
+        "method": "ThemeWrapBenchmarks.Wrap",
+        "productionEntry": "NuStreamDocs.Theme.Common.ThemePluginBase",
+        "behavior": "Apply the shared theme renderer to a page and wrap its body."
+      },
+      "csCheck": [
+        {
+          "test": "ThemeCommonModelTests.ResourceName_MatchesSegmentTranslation",
+          "asserts": "MSBuild substitutions apply only to directory parts, not to the final filename or namespace."
+        },
+        {
+          "test": "ThemeCommonModelTests.LoadStaticAssets_RetainsPathsAndData",
+          "asserts": "The asset registry snapshots each distinct source path with its original bytes."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Theme.Material",
+      "originalBenchmark": {
+        "method": "ThemeWrapBenchmarks.Wrap",
+        "productionEntry": "NuStreamDocs.Theme.Material.MaterialTheme::get_Page",
+        "behavior": "Render the selected Material layout through inherited ThemePluginBase.PostRender."
+      },
+      "csCheck": [
+        {
+          "test": "CanonicalUrlTests.GeneratedRoutesAgreeWithCanonicalMetadata",
+          "asserts": "Canonical and Open Graph URLs name the emitted page for generated deployment prefixes, filename shapes, and route modes."
+        },
+        {
+          "test": "MaterialThemeTests.GeneratedExtraAssetsMatchTheRenderedHead",
+          "asserts": "The rendered head and published assets honor CSS and script registrations, source bytes, and script kind."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Theme.Material3",
+      "originalBenchmark": {
+        "method": "ThemeWrapBenchmarks.WrapMaterial3",
+        "productionEntry": "NuStreamDocs.Theme.Material3.Material3Theme::get_Page",
+        "behavior": "Render the selected Material 3 layout through inherited ThemePluginBase.PostRender."
+      },
+      "csCheck": [
+        {
+          "test": "Material3ThemeModelFuzzTests.ShellResolvesAssetsAndCanonicalRoutes",
+          "asserts": "Assets and canonical URLs agree with the page layout and selected asset source."
+        },
+        {
+          "test": "Material3ThemeModelFuzzTests.ShellRendersTheConfiguredChrome",
+          "asserts": "Configured logo sizes, footer text and runtime options are reflected in markup."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Toc",
+      "originalBenchmark": {
+        "method": "TocBenchmarks.OnRenderPage",
+        "productionEntry": "NuStreamDocs.Toc.TocPlugin::PostRender",
+        "behavior": "Find headings, create permalinks and render the navigation fragment."
+      },
+      "csCheck": [
+        {
+          "test": "TocFuzzTests.NestedAttributesDoNotLeakIntoHeadingText",
+          "asserts": "A quoted greater-than sign in nested markup does not enter the heading's decoded text or slug."
+        },
+        {
+          "test": "TocFuzzTests.OptionsFilterFragmentButKeepHeadingIds",
+          "asserts": "Level filters preserve permalink targets and render identically into a fitted writer."
+        },
+        {
+          "test": "TocFuzzTests.EmbeddedMarkupCannotChangeNavigation",
+          "asserts": "Comments, quoted markup and raw text cannot truncate a heading or change which real anchor owns it."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Transitions",
+      "originalBenchmark": {
+        "method": "TransitionsBenchmarks.WriteHeadExtra",
+        "productionEntry": "NuStreamDocs.Transitions.TransitionsPlugin::WriteHeadExtra",
+        "behavior": "Publish the browser router declaration and its configuration, not browser execution."
+      },
+      "csCheck": [
+        {
+          "test": "TransitionsPluginTests.RouterConfigMatchesTheOptionsModel",
+          "asserts": "Generated browser configuration round-trips enabled selectors, strategy, animation, and delay."
+        },
+        {
+          "test": "NavigationWidgetContractTests.GeneratedNavigationPagesCarryTheirOwnWidgetInputs",
+          "asserts": "Both served pages have the content region and router configuration."
+        }
+      ],
+      "browserCheck": "A second navigation supersedes the blocked first one, back restores the prior route, and missing-region HTML triggers full navigation."
+    },
+    {
+      "assembly": "NuStreamDocs.Versions",
+      "originalBenchmark": {
+        "method": "VersionsManifestBenchmarks.Replace",
+        "productionEntry": "NuStreamDocs.Versions.VersionsManifest::Upsert",
+        "behavior": "Update the effective versions selector manifest; separate cases read, append and write."
+      },
+      "csCheck": [
+        {
+          "test": "VersionsModelFuzzTests.ManifestsRoundTripEscapedAliases",
+          "asserts": "Preserves UTF-8 aliases and punctuation across the JSON wire format."
+        },
+        {
+          "test": "VersionsModelFuzzTests.UpsertPreservesAllOtherEntryPositions",
+          "asserts": "Upsert changes only the matching version or appends a new one."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Videos",
+      "originalBenchmark": {
+        "method": "VideoBenchmarks.RewriteMultiProviderPage",
+        "productionEntry": "NuStreamDocs.Videos.VideoRewriter::Rewrite",
+        "behavior": "Convert authored multi-provider URLs to the correct embed markup."
+      },
+      "csCheck": [
+        {
+          "test": "VideoModelFuzzTests.ProviderFlagsDetermineAcceptedUrls",
+          "asserts": "Valid forms for each enabled provider are rejected when its provider is disabled."
+        },
+        {
+          "test": "VideoModelFuzzTests.YoutubeTimestampMatchesCheckedClockModel",
+          "asserts": "YouTube duration fields are combined without wrapping to an unrelated timestamp."
+        }
+      ]
+    },
+    {
+      "assembly": "NuStreamDocs.Xrefs",
+      "originalBenchmark": {
+        "method": "XrefCatalogBenchmarks.ImportCatalog",
+        "productionEntry": "NuStreamDocs.Xrefs.XrefMapReader::Read",
+        "behavior": "Import external references; the export case writes the actual catalog."
+      },
+      "csCheck": [
+        {
+          "test": "XrefsPluginModelTests.LocalCatalog_GeneratedEntries_UsesOverrideAndExportsSortedReferences",
+          "asserts": "Relative hrefs join the chosen base at a single separator and export in UID order."
+        },
+        {
+          "test": "XrefsPluginModelTests.LocalCatalog_LargeBatch_UpdatesDuplicatesAndPreservesSiteAnchors",
+          "asserts": "Large generated imports update duplicate UIDs without losing unrelated site anchors."
+        },
+        {
+          "test": "XrefsPluginCoverageTests.GeneratedRemoteCatalogsPublishOnlySuccessfulImports",
+          "asserts": "Two loopback servers return different statuses; only the successful target publishes, independent of import order, and cancellation preserves the pre-existing entry."
+        }
+      ]
+    }
+  ]
+}

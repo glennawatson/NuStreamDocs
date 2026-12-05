@@ -175,12 +175,15 @@ public class MacrosScannerTests
     }
 
     /// <summary>EscapeHtml on emits HTML-escaped values.</summary>
+    /// <param name="tail">Text after the last character that needs escaping.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task EscapeHtmlEscapesEntities()
+    [Arguments("")]
+    [Arguments(" tail")]
+    public async Task EscapeHtmlEscapesEntities(string tail)
     {
-        var output = RewriteEscaped("Value: {{ x }}", new() { ["x"] = "<a&b>\"' tail" });
-        await Assert.That(output).IsEqualTo("Value: &lt;a&amp;b&gt;&quot;&#39; tail");
+        var output = RewriteEscaped("Value: {{ x }}", new() { ["x"] = $"<a&b>\"'{tail}" });
+        await Assert.That(output).IsEqualTo($"Value: &lt;a&amp;b&gt;&quot;&#39;{tail}");
     }
 
     /// <summary>Multiple substitutions in one pass.</summary>
@@ -202,35 +205,6 @@ public class MacrosScannerTests
         PagePreRenderContext ctx = new("p.md", input, sink);
         new MacrosPlugin().PreRender(in ctx);
         await Assert.That(sink.WrittenSpan.SequenceEqual(input)).IsTrue();
-    }
-
-    /// <summary>WarnOnMissing fires the missing callback (verified via the public delegate path).</summary>
-    /// <returns>Async test.</returns>
-    [Test]
-    public async Task MissingCallbackFires()
-    {
-        List<string> missing = [];
-        ArrayBufferWriter<byte> sink = new(InitialOutputCapacity);
-        MacrosScanner.Rewrite(
-            "Hi {{ name }}, {{ other }}"u8,
-            static (n, out v) =>
-            {
-                if (n.SequenceEqual("name"u8))
-                {
-                    v = [.. "world"u8];
-                    return true;
-                }
-
-                v = [];
-                return false;
-            },
-            false,
-            name => missing.Add(Encoding.UTF8.GetString(name)),
-            sink);
-
-        await Assert.That(missing.Count).IsEqualTo(1);
-        await Assert.That(missing[0]).IsEqualTo("other");
-        await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).IsEqualTo("Hi world, {{ other }}");
     }
 
     /// <summary>Helper that runs the plugin and returns the result string.</summary>

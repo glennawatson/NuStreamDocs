@@ -142,6 +142,47 @@ public class HtmlEscapeTests
         await Assert.That(charSink.WrittenSpan.SequenceEqual(byteSink.WrittenSpan)).IsTrue();
     }
 
+    /// <summary>UTF-16 and UTF-8 text use the same entity rules, including around replacement characters.</summary>
+    /// <param name="cancellationToken">Cancellation for the generated examples.</param>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void TextEncodingsMatchEntityModel(CancellationToken cancellationToken)
+    {
+        const int MaximumFragments = 32;
+        (string Text, string Expected)[] fragments =
+        [
+            ("A", "A"), ("é😀", "é😀"), ("\uD800", "\uFFFD"), ("&frac12;", "&frac12;"), ("&#xF0;", "&#xF0;"),
+            ("&#X;", "&amp;#X;"), ("&#19;", "&#19;"), ("&a", "&amp;a"), ("&é;", "&amp;é;"),
+            ("&&amp;", "&amp;&amp;"), ("<>\"", "&lt;&gt;&quot;"),
+        ];
+        Gen.Int[0, fragments.Length - 1].Array[0, MaximumFragments].Sample(
+            choices =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                StringBuilder input = new();
+                StringBuilder model = new();
+                foreach (var choice in choices)
+                {
+                    _ = input.Append(fragments[choice].Text).Append(' ');
+                    _ = model.Append(fragments[choice].Expected).Append(' ');
+                }
+
+                var text = input.ToString();
+                var expected = Encoding.UTF8.GetBytes(model.ToString());
+                ArrayBufferWriter<byte> chars = new();
+                ArrayBufferWriter<byte> bytes = new();
+                var forwarded = new ForwardingByteWriter(new ArrayBufferWriter<byte>());
+                HtmlEscape.EscapeText(text.AsSpan(), chars);
+                HtmlEscape.EscapeText(text.AsSpan(), forwarded);
+                HtmlEscape.EscapeText(Encoding.UTF8.GetBytes(text), bytes);
+                return chars.WrittenSpan.SequenceEqual(expected) && forwarded.WrittenSpan.SequenceEqual(expected)
+                    && bytes.WrittenSpan.SequenceEqual(expected);
+            },
+            seed: "0000007mYRGG",
+            iter: EscapeSamples,
+            threads: 1);
+    }
+
     /// <summary>UTF-16 escaping writes only the supplied content, including Unicode immediately after an entity.</summary>
     /// <param name="source">UTF-16 text.</param>
     /// <param name="expected">Expected escaped text.</param>
@@ -150,10 +191,24 @@ public class HtmlEscapeTests
     [Arguments("", "")]
     [Arguments("é😀日本語", "é😀日本語")]
     [Arguments("<é😀", "&lt;é😀")]
+    [Arguments("a &frac12; &#65; &#x41; &bad &< é", "a &frac12; &#65; &#x41; &amp;bad &amp;&lt; é")]
+    [Arguments("&#; &#X; &#x1fZ; &é; &&amp; &#", "&amp;#; &amp;#X; &amp;#x1fZ; &amp;é; &amp;&amp; &amp;#")]
     public async Task EscapeTextCharsPreservesUnescapedUnicodeRuns(string source, string expected)
     {
         ArrayBufferWriter<byte> sink = new();
         HtmlEscape.EscapeText(source.AsSpan(), sink);
         await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).IsEqualTo(expected);
+    }
+
+    /// <summary>A buffer large enough for the characters but too short for UTF-8 grows without publishing a partial run.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task Utf8GrowthCommitsUnicodeRunOnce()
+    {
+        const string Text = "日😀";
+        ArrayBufferWriter<byte> sink = new(Text.Length + 1);
+        sink.Write(":"u8);
+        HtmlEscape.EscapeText(Text.AsSpan(), sink);
+        await Assert.That(sink.WrittenSpan.SequenceEqual(":日😀"u8)).IsTrue();
     }
 }

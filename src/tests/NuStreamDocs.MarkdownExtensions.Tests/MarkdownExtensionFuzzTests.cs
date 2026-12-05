@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using CsCheck;
+using NuStreamDocs.Building;
 using NuStreamDocs.Common;
 using NuStreamDocs.MarkdownExtensions.Abbr;
 using NuStreamDocs.MarkdownExtensions.Admonitions;
@@ -49,6 +50,60 @@ public class MarkdownExtensionFuzzTests
     /// <param name="source">Page input.</param>
     /// <param name="output">Output destination.</param>
     private delegate void RewriteInto(ReadOnlySpan<byte> source, IBufferWriter<byte> output);
+
+    /// <summary>Selective and bundled builder registrations only expand their own syntax outside code spans.</summary>
+    /// <param name="cancellationToken">Cancels the build and page reads.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task GeneratedSiteRespectsExtensionRegistration(CancellationToken cancellationToken)
+    {
+        const int BuildSamples = 24;
+        return Gen.Select(Gen.String[Gen.Char['a', 'z'], 1, MaximumLabelLength], Gen.Bool, Gen.Bool, Gen.Bool).SampleAsync(
+            async (word, bundle, mark, superscript) =>
+            {
+                var directory = Directory.CreateTempSubdirectory();
+                try
+                {
+                    var input = directory.CreateSubdirectory("docs");
+                    var output = Path.Combine(directory.FullName, "site");
+                    var builder = new DocBuilder().WithInput(input.FullName).WithOutput(output);
+                    if (bundle)
+                    {
+                        _ = builder.UseCommonMarkdownExtensions();
+                    }
+                    else
+                    {
+                        if (mark)
+                        {
+                            _ = builder.UseMark();
+                        }
+
+                        if (superscript)
+                        {
+                            _ = builder.UseCaretTilde();
+                        }
+                    }
+
+                    var literal = $"=={word}== ^{word}^";
+                    var source = $"Outside =={word}== and ^{word}^.\n\nInside `{literal}`.";
+                    await File.WriteAllTextAsync(Path.Combine(input.FullName, "index.md"), source, cancellationToken);
+                    await builder.BuildAsync(cancellationToken);
+                    var html = await File.ReadAllTextAsync(Path.Combine(output, "index.html"), cancellationToken);
+                    var first = bundle || mark ? $"<mark>{word}</mark>" : $"=={word}==";
+                    var second = bundle || superscript ? $"<sup>{word}</sup>" : $"^{word}^";
+                    return html.Contains($"Outside {first} and {second}.", StringComparison.Ordinal)
+                        && html.Contains($"Inside <code>{literal}</code>.", StringComparison.Ordinal);
+                }
+                finally
+                {
+                    directory.Delete(true);
+                }
+            },
+            seed: Seed,
+            iter: BuildSamples,
+            threads: 1);
+    }
 
     /// <summary>Checks that all quote spellings preserve surrounding text and decode only in attribute lists.</summary>
     /// <param name="cancellationToken">Cancellation for the generated cases.</param>
@@ -145,7 +200,11 @@ public class MarkdownExtensionFuzzTests
                     var (label, tildeFence) = sample;
                     var fence = tildeFence ? "~~~" : "```";
                     var code = $"`=={label}== {{++{label}++}}`\n{fence}\n=={label}== {{++{label}++}}\n{fence}\n";
-                    return Rewrite($"{code}=={label}==", MarkRewriter.Rewrite) == $"{code}<mark>{label}</mark>"
+                    var marked = $"{code}=={label}==";
+                    var plugin = new MarkPlugin();
+                    return !plugin.NeedsRewrite(Encoding.UTF8.GetBytes(code))
+                        && plugin.NeedsRewrite(Encoding.UTF8.GetBytes(marked))
+                        && Rewrite(marked, MarkRewriter.Rewrite) == $"{code}<mark>{label}</mark>"
                         && Rewrite($"{code}{{++{label}++}}", CriticMarkupRewriter.Rewrite) == $"{code}<ins>{label}</ins>";
                 },
                 seed: Seed,

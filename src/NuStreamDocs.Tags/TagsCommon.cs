@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Text;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Tags;
@@ -26,17 +27,18 @@ internal static class TagsCommon
 
     /// <summary>Lowercases <paramref name="tag"/> and replaces non-alphanumeric ASCII runs with single hyphens for use as a filename.</summary>
     /// <param name="tag">UTF-8 tag display bytes.</param>
+    /// <param name="indexFile">Landing filename reserved for the all-tags page.</param>
     /// <returns>UTF-8 filesystem-safe slug bytes; <c>"tag"</c> when the input has no slug-safe bytes.</returns>
-    internal static byte[] SlugifyTag(ReadOnlySpan<byte> tag)
+    internal static byte[] SlugifyTag(ReadOnlySpan<byte> tag, ReadOnlySpan<char> indexFile = default)
     {
-        if (tag.IsEmpty)
-        {
-            return [.. "tag"u8];
-        }
-
         var stack = tag.Length <= StackSlugLimit ? stackalloc byte[tag.Length] : new byte[tag.Length];
         var written = SlugifyInto(tag, stack);
-        return written is 0 ? [.. "tag"u8] : stack[..written].ToArray();
+        var slug = written is 0 ? "tag"u8 : stack[..written];
+
+        // Ordinary tag slugs never contain an underscore, so this cannot steal another tag's path.
+        return Ascii.EqualsIgnoreCase(slug, Path.GetFileNameWithoutExtension(indexFile))
+            ? [(byte)'_', .. slug]
+            : slug.ToArray();
     }
 
     /// <summary>Builds a slug filename from the slug and extension.</summary>

@@ -33,6 +33,12 @@ public class HtmlEscapeBenchmarks
     /// <summary>Pre-built buffer where every line contains escapable bytes.</summary>
     private byte[] _heavy = [];
 
+    /// <summary>Clean UTF-16 source shared by the warm and fresh writer cases.</summary>
+    private string _cleanChars = string.Empty;
+
+    /// <summary>UTF-16 source with literal punctuation.</summary>
+    private string _heavyChars = string.Empty;
+
     /// <summary>Reused writer for the clean-payload benchmark — constructed once so the per-invocation measurement reflects the actual escape path, not an LOH-bound writer alloc.</summary>
     private ArrayBufferWriter<byte> _cleanWriter = null!;
 
@@ -51,8 +57,10 @@ public class HtmlEscapeBenchmarks
             _ = heavy.Append("Tom & Jerry <said> \"hi\" 'there' & 'again' >> end\n");
         }
 
-        _clean = Encoding.UTF8.GetBytes(clean.ToString());
-        _heavy = Encoding.UTF8.GetBytes(heavy.ToString());
+        _cleanChars = clean.ToString();
+        _heavyChars = heavy.ToString();
+        _clean = Encoding.UTF8.GetBytes(_cleanChars);
+        _heavy = Encoding.UTF8.GetBytes(_heavyChars);
         _cleanWriter = new(_clean.Length);
         _heavyWriter = new(_heavy.Length * HeavyExpansionFactor);
     }
@@ -75,6 +83,36 @@ public class HtmlEscapeBenchmarks
         _heavyWriter.ResetWrittenCount();
         HtmlEscape.EscapeText(_heavy, _heavyWriter);
         return _heavyWriter.WrittenCount;
+    }
+
+    /// <summary>Encodes clean UTF-16 text into an existing UTF-8 buffer.</summary>
+    /// <returns>Bytes written.</returns>
+    [Benchmark]
+    public int CleanChars()
+    {
+        _cleanWriter.ResetWrittenCount();
+        HtmlEscape.EscapeText(_cleanChars.AsSpan(), _cleanWriter);
+        return _cleanWriter.WrittenCount;
+    }
+
+    /// <summary>Escapes punctuation-heavy UTF-16 text into an existing UTF-8 buffer.</summary>
+    /// <returns>Bytes written.</returns>
+    [Benchmark]
+    public int HeavyChars()
+    {
+        _heavyWriter.ResetWrittenCount();
+        HtmlEscape.EscapeText(_heavyChars.AsSpan(), _heavyWriter);
+        return _heavyWriter.WrittenCount;
+    }
+
+    /// <summary>Includes the backing buffer required for a new UTF-8 output.</summary>
+    /// <returns>Bytes written.</returns>
+    [Benchmark]
+    public int CleanCharsFreshWriter()
+    {
+        ArrayBufferWriter<byte> output = new();
+        HtmlEscape.EscapeText(_cleanChars.AsSpan(), output);
+        return output.WrittenCount;
     }
 
     /// <summary>Attribute-escape pass over the clean payload — only <c>&amp;</c>/<c>"</c> trigger replacement, so this measures the IndexOfAny fast path against a smaller search-set.</summary>

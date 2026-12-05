@@ -36,7 +36,7 @@ public static class BlogContentGenerator
         ILogger logger,
         in BlogGenerationOptions options,
         SyntheticPageSink sink,
-        in CancellationToken cancellationToken) => GenerateAsync(logger, options, sink, [], cancellationToken);
+        in CancellationToken cancellationToken) => GenerateWithSectionEntriesAsync(logger, options, sink, [], cancellationToken);
 
     /// <summary>Generates pages and appends post navigation to its existing section entries.</summary>
     /// <param name="logger">Logger for diagnostics.</param>
@@ -45,7 +45,7 @@ public static class BlogContentGenerator
     /// <param name="sectionEntries">Entries to place ahead of the generated post entries.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Combined navigation entries, or the section entries alone when no posts are found.</returns>
-    internal static ValueTask<SyntheticNavEntry[]> GenerateAsync(
+    public static ValueTask<SyntheticNavEntry[]> GenerateWithSectionEntriesAsync(
         ILogger logger,
         in BlogGenerationOptions options,
         SyntheticPageSink sink,

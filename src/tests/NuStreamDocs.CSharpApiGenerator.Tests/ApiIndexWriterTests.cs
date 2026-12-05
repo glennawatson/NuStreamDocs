@@ -9,7 +9,7 @@ using CsCheck;
 
 namespace NuStreamDocs.CSharpApiGenerator.Tests;
 
-/// <summary>Pins <see cref="ApiIndexWriter.BuildBytes"/> on the rendered shape and the <see cref="ApiIndexWriter.IsInfraDirectory"/> infra-name filter.</summary>
+/// <summary>Tests namespace landing-page detection and the generated API index.</summary>
 public class ApiIndexWriterTests
 {
     /// <summary>Index Order used by the test cases.</summary>
@@ -27,7 +27,7 @@ public class ApiIndexWriterTests
                     cancellationToken.ThrowIfCancellationRequested();
                     var title = hasTitle ? "API Café" : string.Empty;
                     var introduction = hasIntroduction ? "Types de données" : string.Empty;
-                    var namespaces = new byte[labels.Length][];
+                    var namespaces = new ApiIndexWriter.NamespaceLink[labels.Length];
                     var expected = new StringBuilder();
                     if (labels.Length is not 0)
                     {
@@ -46,8 +46,9 @@ public class ApiIndexWriterTests
                         for (var i = 0; i < labels.Length; i++)
                         {
                             var name = $"Documentation.Café.N{labels[i]}";
-                            namespaces[i] = Encoding.UTF8.GetBytes(name);
-                            _ = expected.Append("- [`").Append(name).Append("`](").Append(name).Append("/)\n");
+                            var path = $"Package/Documentation/Café/N{labels[i]}/index.md";
+                            namespaces[i] = new(Encoding.UTF8.GetBytes(name), path);
+                            _ = expected.Append("- [`").Append(name).Append("`](").Append(path).Append(")\n");
                         }
                     }
 
@@ -73,26 +74,26 @@ public class ApiIndexWriterTests
     [Test]
     public async Task BuildBytesEmitsDefaultTitleAndNamespaceBullets()
     {
-        byte[][] namespaces =
+        ApiIndexWriter.NamespaceLink[] namespaces =
         [
-            "Akavache"u8.ToArray(),
-            "ReactiveUI"u8.ToArray(),
-            "Splat"u8.ToArray()
+            new("Sample.Z"u8.ToArray(), "Package/Sample/Z/index.md"),
+            new("Sample.Y"u8.ToArray(), "Package/Sample/Y/index.md"),
+            new("Sample.X"u8.ToArray(), "Package/Sample/X/index.md")
         ];
 
         var contents = Encoding.UTF8.GetString(ApiIndexWriter.BuildBytes(namespaces, [], [], null));
 
         await Assert.That(contents).StartsWith("# API Reference\n\n");
         await Assert.That(contents).Contains("## Namespaces\n\n");
-        await Assert.That(contents).Contains("- [`Akavache`](Akavache/)");
-        await Assert.That(contents).Contains("- [`ReactiveUI`](ReactiveUI/)");
-        await Assert.That(contents).Contains("- [`Splat`](Splat/)");
+        await Assert.That(contents).Contains("- [`Sample.Z`](Package/Sample/Z/index.md)");
+        await Assert.That(contents).Contains("- [`Sample.Y`](Package/Sample/Y/index.md)");
+        await Assert.That(contents).Contains("- [`Sample.X`](Package/Sample/X/index.md)");
 
-        var akavacheIdx = contents.IndexOf("Akavache`", StringComparison.Ordinal);
-        var reactiveIdx = contents.IndexOf("ReactiveUI`", StringComparison.Ordinal);
-        var splatIdx = contents.IndexOf("Splat`", StringComparison.Ordinal);
-        await Assert.That(akavacheIdx).IsLessThan(reactiveIdx);
-        await Assert.That(reactiveIdx).IsLessThan(splatIdx);
+        var first = contents.IndexOf("Sample.Z`", StringComparison.Ordinal);
+        var second = contents.IndexOf("Sample.Y`", StringComparison.Ordinal);
+        var third = contents.IndexOf("Sample.X`", StringComparison.Ordinal);
+        await Assert.That(first).IsLessThan(second);
+        await Assert.That(second).IsLessThan(third);
     }
 
     /// <summary>Custom title and intro bytes are emitted between the heading and the namespace list.</summary>
@@ -100,7 +101,7 @@ public class ApiIndexWriterTests
     [Test]
     public async Task BuildBytesHonoursCustomTitleAndIntro()
     {
-        byte[][] namespaces = ["Foo.Bar"u8.ToArray()];
+        ApiIndexWriter.NamespaceLink[] namespaces = [new("Foo.Bar"u8.ToArray(), "Package/Foo/Bar/index.md")];
         var contents =
             Encoding.UTF8.GetString(
                 ApiIndexWriter.BuildBytes(
@@ -111,7 +112,7 @@ public class ApiIndexWriterTests
 
         await Assert.That(contents).StartsWith("# Custom Title\n\n");
         await Assert.That(contents).Contains("Custom intro paragraph.\n\n");
-        await Assert.That(contents).Contains("- [`Foo.Bar`](Foo.Bar/)");
+        await Assert.That(contents).Contains("- [`Foo.Bar`](Package/Foo/Bar/index.md)");
     }
 
     /// <summary>An <c>Order:</c> value emits a YAML frontmatter block ahead of the heading.</summary>
@@ -119,7 +120,7 @@ public class ApiIndexWriterTests
     [Test]
     public async Task BuildBytesEmitsOrderFrontmatterBlock()
     {
-        byte[][] namespaces = ["Foo"u8.ToArray()];
+        ApiIndexWriter.NamespaceLink[] namespaces = [new("Foo"u8.ToArray(), "Package/Foo/index.md")];
         var contents = Encoding.UTF8.GetString(ApiIndexWriter.BuildBytes(namespaces, [], [], IndexOrder));
         var minimum = Encoding.UTF8.GetString(ApiIndexWriter.BuildBytes(namespaces, [], [], int.MinValue));
 
@@ -132,25 +133,37 @@ public class ApiIndexWriterTests
     [Test]
     public async Task BuildBytesWithoutOrderHasNoFrontmatter()
     {
-        byte[][] namespaces = ["Foo"u8.ToArray()];
+        ApiIndexWriter.NamespaceLink[] namespaces = [new("Foo"u8.ToArray(), "Package/Foo/index.md")];
         var contents = Encoding.UTF8.GetString(ApiIndexWriter.BuildBytes(namespaces, [], [], null));
 
         await Assert.That(contents).DoesNotContain("Order:");
         await Assert.That(contents).StartsWith("# API Reference");
     }
 
-    /// <summary><see cref="ApiIndexWriter.IsInfraDirectory"/> matches the well-known infra folder names and rejects everything else.</summary>
-    /// <param name="name">Folder name candidate.</param>
-    /// <param name="expected">Expected predicate result.</param>
-    /// <returns>Async test.</returns>
+    /// <summary>Only namespace landing pages contribute links, and the label comes from the heading.</summary>
+    /// <param name="path">Candidate emitted path.</param>
+    /// <param name="markdown">Candidate emitted Markdown.</param>
+    /// <param name="expected">The namespace label, or null when the page is not a namespace landing.</param>
+    /// <returns>The asynchronous test.</returns>
     [Test]
-    [Arguments("lib", true)]
-    [Arguments("refs", true)]
-    [Arguments("cache", true)]
-    [Arguments("_global", true)]
-    [Arguments("Splat", false)]
-    [Arguments("ReactiveUI", false)]
-    [Arguments("Lib", false)]
-    public async Task IsInfraDirectoryMatchesKnownFolderNames(string name, bool expected) =>
-        await Assert.That(ApiIndexWriter.IsInfraDirectory(Encoding.UTF8.GetBytes(name))).IsEqualTo(expected);
+    [Arguments("Package/Guide/Examples/index.md", "# Guide.Examples namespace\n\nBody.", "Guide.Examples")]
+    [Arguments("Package/_global/index.md", "# (global) namespace\r\n", "(global)")]
+    [Arguments("lib/Étude/index.md", "# Étude namespace", "Étude")]
+    [Arguments("Package/index.md", "# Package package\n", null)]
+    [Arguments("Package/Guide/Widget.md", "# Widget class\n", null)]
+    [Arguments("Package/Guide/index.md", "# index class\n", null)]
+    [Arguments("Package/Guide/index.md", "## Guide namespace\n", null)]
+    [Arguments("Package/Guide/index.md", "#  namespace\n", null)]
+    public async Task TryGetNamespaceLink_EmittedPages_UsesOnlyNamespaceHeadings(string path, string markdown, string? expected)
+    {
+        var found = ApiIndexWriter.TryGetNamespaceLink(path, Encoding.UTF8.GetBytes(markdown), out var link);
+        await Assert.That(found).IsEqualTo(expected is not null);
+        if (!found)
+        {
+            return;
+        }
+
+        await Assert.That(Encoding.UTF8.GetString(link.Name.Span)).IsEqualTo(expected);
+        await Assert.That(link.Path.Value).IsEqualTo(path);
+    }
 }

@@ -13,6 +13,9 @@ namespace NuStreamDocs.Bibliography.Tests;
 /// <summary>Pandoc-style citation marker grammar — single, multi, locator-bearing, escape-into-code — verified end-to-end through the rewriter so the single-pass walker stays honest.</summary>
 public class CitationMarkerScannerTests
 {
+    /// <summary>Footnote reference emitted when the Mabo citation resolves.</summary>
+    private const string MaboReference = "[^bib-mabo]";
+
     /// <summary>Decision year of the Mabo fixture.</summary>
     private const int CaseYear = 1992;
 
@@ -31,7 +34,7 @@ public class CitationMarkerScannerTests
     public async Task SingleKeyIsRecognized()
     {
         var output = Render("see [@mabo] for context");
-        await Assert.That(output).Contains("[^bib-mabo]");
+        await Assert.That(output).Contains(MaboReference);
         await Assert.That(output).Contains("## Bibliography");
     }
 
@@ -61,8 +64,9 @@ public class CitationMarkerScannerTests
     [Test]
     public async Task FencedCodeIsSkipped()
     {
-        var output = Render("```\n[@nope]\n```\n[@yes]\n");
-        await Assert.That(output).Contains("[@nope]");
+        var output = Render("Example:\n~~~md\n[@mabo]\n~~~\n[@yes]\n");
+        await Assert.That(output).Contains("~~~md\n[@mabo]\n~~~");
+        await Assert.That(output).DoesNotContain(MaboReference);
         await Assert.That(output).Contains("[^bib-yes]");
     }
 
@@ -71,8 +75,9 @@ public class CitationMarkerScannerTests
     [Test]
     public async Task InlineCodeIsSkipped()
     {
-        var output = Render("`[@inline]` and [@real]");
-        await Assert.That(output).Contains("`[@inline]`");
+        var output = Render("See ~@mabo] and `[@mabo]` and [@real]");
+        await Assert.That(output).Contains("~@mabo] and `[@mabo]`");
+        await Assert.That(output).DoesNotContain(MaboReference);
         await Assert.That(output).Contains("[^bib-real]");
     }
 

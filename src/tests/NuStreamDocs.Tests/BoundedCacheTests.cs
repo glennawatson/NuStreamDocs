@@ -199,6 +199,11 @@ public class BoundedCacheTests
         await Assert.That(logger.Messages.Count).IsEqualTo(ExpectedEvictionEvents);
         await Assert.That(logger.Messages[0]).Contains("(capacity); 1 remaining");
         await Assert.That(logger.Messages[1]).Contains("(compact); 0 remaining");
+        await Assert.That(logger.Fields[0]["Reason"]).IsEqualTo("capacity");
+        await Assert.That(logger.Fields[0]["RemovedCount"]).IsEqualTo(1);
+        await Assert.That(logger.Fields[0]["Remaining"]).IsEqualTo(1);
+        await Assert.That(logger.Fields[1]["Reason"]).IsEqualTo("compact");
+        await Assert.That(logger.Fields[1]["Remaining"]).IsEqualTo(0);
     }
 
     /// <summary><c>BoundedCache{TKey, TValue}.Set</c> on an existing key refreshes recency and timestamp.</summary>
@@ -323,6 +328,9 @@ public class BoundedCacheTests
         /// <summary>Gets the recorded diagnostics.</summary>
         public List<string> Messages { get; } = [];
 
+        /// <summary>Gets the structured fields for each diagnostic.</summary>
+        public List<Dictionary<string, object?>> Fields { get; } = [];
+
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IDisposable? BeginScope<TState>(TState state)
@@ -337,6 +345,14 @@ public class BoundedCacheTests
         {
             ArgumentNullException.ThrowIfNull(formatter);
             Messages.Add(formatter(state, exception));
+            var fields = state as IReadOnlyList<KeyValuePair<string, object?>> ?? [];
+            var captured = new Dictionary<string, object?>(fields.Count, StringComparer.Ordinal);
+            foreach (KeyValuePair<string, object?> field in (System.Collections.IEnumerable)fields)
+            {
+                captured.Add(field.Key, field.Value);
+            }
+
+            Fields.Add(captured);
         }
     }
 }

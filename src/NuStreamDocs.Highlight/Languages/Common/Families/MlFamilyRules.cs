@@ -120,11 +120,8 @@ internal static class MlFamilyRules
     private static LexerRule BuildKeywordRule(
         ByteKeywordSet keywords,
         SearchValues<byte>? firstBytes,
-        TokenClass tokenClass)
-    {
-        var captured = keywords;
-        return new(slice => TokenMatchers.MatchKeyword(slice, captured), tokenClass, LexerRule.NoStateChange) { FirstBytes = firstBytes ?? captured.FirstByteSet, };
-    }
+        TokenClass tokenClass) =>
+        new(keywords.MatchKeyword, tokenClass, LexerRule.NoStateChange) { FirstBytes = firstBytes ?? keywords.FirstByteSet, };
 
     /// <summary>Matches a depth-tracking block comment with the configured open / close delimiters.</summary>
     /// <param name="slice">Slice anchored at the cursor.</param>

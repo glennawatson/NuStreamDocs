@@ -72,9 +72,15 @@ internal static class BuildOutputCleanup
             || path.StartsWith("../", StringComparison.Ordinal)
             || path.StartsWith("..\\", StringComparison.Ordinal)
             || retained.Contains(full)
-            || !File.Exists(full)
-            || File.Exists(shell.InputRoot.File(relative)))
+            || !File.Exists(full))
         {
+            return;
+        }
+
+        var source = shell.InputRoot.File(relative);
+        if (File.Exists(source) && (!path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || comparer.Equals(full, Path.GetFullPath(source))))
+        {
+            // Authored assets are copied verbatim. A Markdown source in a separate input tree instead owns a rendered HTML route.
             return;
         }
 

@@ -4,8 +4,8 @@
 
 using System.Net;
 using System.Text;
-using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Common;
+using NuStreamDocs.ContentLoader.Tests;
 
 namespace NuStreamDocs.ContentLoader.OpenApi.Tests;
 
@@ -189,11 +189,13 @@ public class OpenApiContentLoaderTests
         var endpoint = new Uri("https://openapi.example.test/spec");
         using var initialResponse = await client.GetAsync(endpoint, cancellationToken);
         await Assert.That(initialResponse.StatusCode).IsEqualTo(status);
-        var loader = new OpenApiContentLoader(new UrlPath(endpoint.AbsoluteUri), new("api"), () => client, NullLogger.Instance);
+        var logger = new FetchFailureLogger();
+        var loader = new OpenApiContentLoader(new UrlPath(endpoint.AbsoluteUri), new("api"), () => client, logger);
 
         if (fails)
         {
-            await Assert.That(async () => _ = await loader.LoadAsync(new(default), cancellationToken)).Throws<ContentLoaderException>();
+            var error = await Assert.That(async () => _ = await loader.LoadAsync(new(default), cancellationToken)).Throws<ContentLoaderException>();
+            await logger.AssertFailureAsync(Encoding.UTF8.GetString(loader.Name), endpoint.AbsoluteUri, error);
         }
         else
         {

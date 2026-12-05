@@ -82,7 +82,7 @@ public class BibliographyFuzzTests
                     var caseCitation = $"@{caseKey}, para {pinpoint}";
                     var bookCitation = $"@{bookKey}, p {pinpoint}";
                     var citations = reverse ? $"{bookCitation}; {caseCitation}" : $"{caseCitation}; {bookCitation}";
-                    var code = $"`[@{missing}]`";
+                    var code = $"Example {name}: `[@{missing}]`";
                     var source = Encoding.UTF8.GetBytes($"{code} [{citations}] [@{missing}]");
                     var output = new ArrayBufferWriter<byte>();
                     List<string> notFound = [];

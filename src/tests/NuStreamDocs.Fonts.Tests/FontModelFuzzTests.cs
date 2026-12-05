@@ -63,6 +63,53 @@ public sealed class FontModelFuzzTests
             iter: Samples,
             threads: 1);
 
+    /// <summary>CSS metric overrides reproduce the generated font's line geometry after applying the system face's size adjustment.</summary>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void FallbackMetricsPreserveTheGeneratedFaceDimensions()
+    {
+        const int ReferenceUnits = 2048;
+        const int ArialHeight = 1062;
+        const int TimesHeight = 916;
+        const int CourierHeight = 866;
+        const double Tolerance = 1e-9;
+        const double Percent = 100.0;
+        var reference = Gen.OneOf(
+            (GenericFontFamily.SansSerif, ArialHeight, "Arial"),
+            (GenericFontFamily.Serif, TimesHeight, "Times New Roman"),
+            (GenericFontFamily.Monospace, CourierHeight, "Courier New"));
+        Gen.Select(Gen.Int[1, MetricMax], Gen.Int[1, MetricMax], Gen.Int[DescenderMin, MetricMax], Gen.Int[0, MetricMax], Gen.OneOf(Gen.Const(0), Gen.Int[1, MetricMax]), reference)
+            .Sample(
+                static (units, ascent, descent, gap, lowercaseHeight, face) =>
+                {
+                    var metrics = new FontMetrics(units, ascent, descent, gap, lowercaseHeight, 0);
+                    var overrides = FallbackFaceBuilder.ComputeOverrides(metrics, face.Item1);
+                    var scale = overrides.SizeAdjust * units;
+                    ArrayBufferWriter<byte> output = new();
+                    FallbackFaceBuilder.Write("Web"u8, metrics, face.Item1, output);
+                    var css = Encoding.UTF8.GetString(output.WrittenSpan);
+                    var ascentAndDescent = string.Create(
+                        CultureInfo.InvariantCulture,
+                        $";ascent-override:{overrides.AscentOverride * Percent:0.###}%;descent-override:{overrides.DescentOverride * Percent:0.###}%;");
+                    var gapAndSize = string.Create(
+                        CultureInfo.InvariantCulture,
+                        $";line-gap-override:{overrides.LineGapOverride * Percent:0.###}%;size-adjust:{overrides.SizeAdjust * Percent:0.###}%;");
+                    var heightMatches = lowercaseHeight == 0
+                        ? Math.Abs(overrides.SizeAdjust - 1) < Tolerance
+                        : Math.Abs((face.Item2 * scale / ReferenceUnits) - lowercaseHeight) < Tolerance;
+                    return heightMatches
+                        && Math.Abs((overrides.AscentOverride * scale) - ascent) < Tolerance
+                        && Math.Abs((overrides.DescentOverride * scale) - Math.Abs(descent)) < Tolerance
+                        && Math.Abs((overrides.LineGapOverride * scale) - gap) < Tolerance
+                        && css.Contains($"local(\"{face.Item3}\")", StringComparison.Ordinal)
+                        && css.Contains(ascentAndDescent, StringComparison.Ordinal)
+                        && css.Contains(gapAndSize, StringComparison.Ordinal);
+                },
+                seed: Seed,
+                iter: Samples,
+                threads: 1);
+    }
+
     /// <summary>Stylesheet faces retain the supplied URL, weight range start, style and subset label.</summary>
     [Test]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -71,6 +118,18 @@ public sealed class FontModelFuzzTests
             VerifyDescriptors,
             seed: Seed,
             iter: Samples,
+            threads: 1);
+
+    /// <summary>Fontsource resolves generated family, style and weight combinations from the expected cache keys.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task FontsourceResolvesGeneratedPackagePaths(CancellationToken cancellationToken) =>
+        Gen.Select(Gen.String[Gen.Char.AlphaNumeric, 1, MaxLabelLength], Gen.Int[1, MaximumWeight], Gen.Bool, Gen.Bool).SampleAsync(
+            (label, weight, italic, pinned) => VerifyFontsourceAsync(label, weight, italic, pinned, cancellationToken),
+            seed: Seed,
+            iter: LocalSamples,
             threads: 1);
 
     /// <summary>Subset overlap agrees with its independent block model.</summary>
@@ -171,6 +230,35 @@ public sealed class FontModelFuzzTests
             ? string.Create(CultureInfo.InvariantCulture, $"U+{queryBlock:x2}??")
             : string.Create(CultureInfo.InvariantCulture, $"U+{(queryBlock * BlockSize) + 1:x4}");
         return UnicodeRangeMatcher.Overlaps(Encoding.UTF8.GetBytes(css), seen) == (queryBlock == actualBlock);
+    }
+
+    /// <summary>Seeds independently composed cache keys and verifies the returned provider resource.</summary>
+    /// <param name="label">Family suffix and font payload.</param>
+    /// <param name="weight">Requested font weight.</param>
+    /// <param name="italic">Whether to request italic styling.</param>
+    /// <param name="pinned">Whether to pin an explicit package version.</param>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>Whether the resulting font matches the requested face.</returns>
+    private static async Task<bool> VerifyFontsourceAsync(string label, int weight, bool italic, bool pinned, CancellationToken cancellationToken)
+    {
+        using TempDir directory = new();
+        var cache = new FontDownloadCache(directory.Root, offline: true);
+        var family = Encoding.UTF8.GetBytes($"Web {label}");
+        var style = italic ? FontStyle.Italic : FontStyle.Normal;
+        var options = pinned ? FontsOptions.Default.AddFontsourceFont(family, "5.2.8"u8, weight) : FontsOptions.Default.AddFontsourceFont(family, weight);
+        var face = options.Faces[0] with { Styles = [style] };
+        var version = pinned ? "5.2.8" : "latest";
+        var package = $"https://cdn.jsdelivr.net/npm/@fontsource/web-{label.ToLowerInvariant()}@{version}";
+        var url = string.Create(CultureInfo.InvariantCulture, $"{package}/latin-{weight}{(italic ? "-italic" : string.Empty)}.css");
+        var css = string.Create(CultureInfo.InvariantCulture, $"@font-face {{ font-style: {style.ToString().ToLowerInvariant()}; font-weight: {weight}; src: url(./sample.woff2) format('woff2'); }}");
+        var payload = Encoding.UTF8.GetBytes(label);
+        await File.WriteAllTextAsync(cache.CacheFilePath(url), css, cancellationToken);
+        await File.WriteAllBytesAsync(cache.CacheFilePath($"{package}/sample.woff2"), payload, cancellationToken);
+
+        var resources = await FontsourceProvider.Instance.ResolveAsync(face, [], cache, directory.Root, null, cancellationToken);
+        return resources is [var resource] && resource.Style == style && resource.Weight == weight
+            && resource.SourceUrl.Value == $"{package}/sample.woff2" && resource.Woff2Bytes.AsSpan().SequenceEqual(payload)
+            && resource.FamilyBytes.AsSpan().SequenceEqual(family);
     }
 
     /// <summary>Configures the plugin against one generated local font and compares artifacts.</summary>

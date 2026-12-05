@@ -22,6 +22,9 @@ public static class YamlByteScanner
     /// <summary>Whitespace bytes recognized inline (space + tab + carriage return).</summary>
     private static readonly SearchValues<byte> InlineWhitespace = SearchValues.Create(" \t\r"u8);
 
+    /// <summary>Gets the maximum UTF-8 prefix length used by the file-based frontmatter readers.</summary>
+    public static int FilePrefixLength => FrontmatterPeekBytes;
+
     /// <summary>Gets the UTF-8 bytes of the YAML frontmatter delimiter line (<c>---</c>).</summary>
     public static ReadOnlySpan<byte> FrontmatterDelimiter => "---"u8;
 

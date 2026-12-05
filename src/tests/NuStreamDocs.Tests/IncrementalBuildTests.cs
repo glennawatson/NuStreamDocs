@@ -4,6 +4,9 @@
 
 using System.Buffers;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using CsCheck;
 using NuStreamDocs.Building;
 using NuStreamDocs.Caching;
 using NuStreamDocs.Plugins;
@@ -21,6 +24,66 @@ public class IncrementalBuildTests
 
     /// <summary>Total Render Count used by the test cases.</summary>
     private const int TotalRenderCount = 3;
+
+    /// <summary>After edits and deletions the saved manifest contains exactly the surviving pages, their source hashes and rendered lengths.</summary>
+    /// <param name="cancellationToken">Cancellation for builds and file operations.</param>
+    /// <returns>The generated builds and assertions.</returns>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task RebuildPersistsCompletedPages(CancellationToken cancellationToken) =>
+        Gen.Select(Gen.Bool, Gen.Bool).Array[1, 8].SampleAsync(
+            async actions =>
+            {
+                using var fixture = TempBuildFixture.Create();
+                var builder = new DocBuilder().WithInput(fixture.Input).WithOutput(fixture.Output);
+                for (var i = 0; i < actions.Length; i++)
+                {
+                    await File.WriteAllTextAsync(Path.Combine(fixture.Input, $"page-{i}.md"), $"# Original {i}", cancellationToken);
+                }
+
+                await builder.BuildAsync(cancellationToken);
+                var expectedCount = actions.Length;
+                for (var i = 0; i < actions.Length; i++)
+                {
+                    var source = Path.Combine(fixture.Input, $"page-{i}.md");
+                    var (keep, edit) = actions[i];
+                    if (!keep)
+                    {
+                        File.Delete(source);
+                        expectedCount--;
+                    }
+                    else if (edit)
+                    {
+                        await File.WriteAllTextAsync(source, $"# Updated {i}", cancellationToken);
+                    }
+                }
+
+                await Assert.That(await builder.BuildAsync(cancellationToken)).IsEqualTo(expectedCount);
+                var manifest = await BuildManifest.LoadAsync(fixture.Output, cancellationToken);
+                var data = await File.ReadAllBytesAsync(Path.Combine(fixture.Output, BuildManifest.FileName), cancellationToken);
+                using var json = JsonDocument.Parse(data);
+                await Assert.That(json.RootElement.GetProperty("entries"u8).GetArrayLength()).IsEqualTo(expectedCount);
+                await Assert.That(manifest.Count).IsEqualTo(expectedCount);
+                for (var i = 0; i < actions.Length; i++)
+                {
+                    var relative = $"page-{i}.md";
+                    var (exists, _) = actions[i];
+                    var html = Path.Combine(fixture.Output, $"page-{i}.html");
+                    await Assert.That(File.Exists(html)).IsEqualTo(exists);
+                    await Assert.That(manifest.TryGet(relative, out var entry)).IsEqualTo(exists);
+                    if (!exists)
+                    {
+                        continue;
+                    }
+
+                    var hash = await ContentHasher.HashFileAsync(Path.Combine(fixture.Input, relative), cancellationToken);
+                    await Assert.That(CryptographicOperations.FixedTimeEquals(entry.ContentHash, hash)).IsTrue();
+                    await Assert.That(entry.OutputLengthBytes).IsEqualTo(new FileInfo(html).Length);
+                }
+            },
+            seed: "0000007mYRGG",
+            iter: 32,
+            threads: 1);
 
     /// <summary>An unchanged page should be skipped on the second build (no plugin hook firing).</summary>
     /// <returns>A task representing the asynchronous test.</returns>

@@ -6,6 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../NuStreamDocs.ContentLoader.Tests/FetchFailureLogger.cs" Link="FetchFailureLogger.cs"/>
     <PackageReference Include="CsCheck"/>
     <ProjectReference Include="..\..\NuStreamDocs.ContentLoader.GitHub\NuStreamDocs.ContentLoader.GitHub.csproj"/>
   </ItemGroup>

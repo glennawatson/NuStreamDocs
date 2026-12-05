@@ -69,7 +69,8 @@ public class OptimizeRegistrationTests
     {
         ArrayBufferWriter<byte> output = new();
         PagePostResolveContext ctx = new("p.md", "<p>   spaces   </p>"u8, output);
-        new HtmlMinifyPlugin().Rewrite(in ctx);
+        IPagePostResolvePlugin postResolve = new HtmlMinifyPlugin();
+        postResolve.Rewrite(in ctx);
         await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).DoesNotContain("   spaces   ");
     }
 }

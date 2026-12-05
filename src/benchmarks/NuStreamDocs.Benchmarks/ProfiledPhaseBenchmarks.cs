@@ -8,7 +8,6 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using BenchmarkDotNet.Attributes;
-using BenchmarkDotNet.Diagnosers;
 using NuStreamDocs.Building;
 using NuStreamDocs.Common;
 using NuStreamDocs.Highlight;
@@ -18,27 +17,12 @@ using NuStreamDocs.Markdown;
 namespace NuStreamDocs.Benchmarks;
 
 /// <summary>
-/// Hotspot-profile benchmark bundle. Adds <c>EventPipeProfilerAttribute</c>
-/// with <c>EventPipeProfile.GcVerbose</c> so each method emits a
-/// <c>.nettrace</c> next to its result. Feed the trace to the
-/// <c>smkd-allocreport</c> tool under <c>src/tools/NuStreamDocs.AllocReport</c>
-/// to get a markdown table of the top-N types and call stacks by sampled bytes.
+/// Measures representative pipeline phases. Pass <c>--eventpipe</c> to the
+/// benchmark host to collect CPU stacks and allocation ticks.
 /// </summary>
-/// <remarks>
-/// Kept separate from the other benchmark classes so the profiler attaches
-/// only here — running everything with the profiler turned on dilutes the
-/// signal and slows the rest of the suite.
-/// <para>
-/// Each method holds onto a synthetic input that's representative of one
-/// pipeline phase. The profiler captures every allocation tick during the
-/// timed body, so the resulting trace is the place to look when optimizing
-/// per-page allocations.
-/// </para>
-/// </remarks>
 [DebuggerDisplay("ProfiledPhaseBenchmarks: markdown={_markdown}, csharp={_csharp}")]
 [ShortRunJob]
 [MemoryDiagnoser]
-[EventPipeProfiler(EventPipeProfile.GcVerbose)]
 public class ProfiledPhaseBenchmarks
 {
     /// <summary>Estimates the input bytes represented by each parsed block.</summary>

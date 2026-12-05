@@ -78,6 +78,45 @@ public class AutorefsRegistryTests
         await Assert.That(writer.WrittenSpan.SequenceEqual("prefix"u8)).IsTrue();
     }
 
+    /// <summary>A captured reference keeps the original page and fragment after the registry changes.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task CaptureReferencesKeepsPageAndFragmentAfterClear()
+    {
+        AutorefsRegistry registry = new();
+        await Assert.That(registry.CaptureReferences().Count).IsEqualTo(0);
+        registry.Register(IntroAnchorBytes, GuideUrl.ToArray(), IntroAnchorBytes);
+
+        var snapshot = registry.CaptureReferences();
+        registry.Clear();
+
+        await Assert.That(snapshot.Count).IsEqualTo(1);
+        var (id, pageUrl, fragment) = snapshot[0];
+        await Assert.That(id.Span.SequenceEqual(IntroAnchorBytes)).IsTrue();
+        await Assert.That(pageUrl.Span.SequenceEqual(GuideUrl)).IsTrue();
+        await Assert.That(fragment.Span.SequenceEqual(IntroAnchorBytes)).IsTrue();
+        _ = Assert.Throws<IndexOutOfRangeException>(static () => _ = default(AutorefsRegistry.ReferenceSnapshot)[0]);
+    }
+
+    /// <summary>Validates all imported references before adding any of them.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task RegisterOwnedPagesRejectsInvalidBatchWithoutAddingReferences()
+    {
+        AutorefsRegistry registry = new();
+        var id = IntroAnchorBytes.ToArray();
+        var url = GuideUrl.ToArray();
+        _ = Assert.Throws<ArgumentNullException>(() => registry.RegisterOwnedPages([(id, url), (null!, url)]));
+        _ = Assert.Throws<ArgumentNullException>(() => registry.RegisterOwnedPages([(id, url), (id, null!)]));
+        _ = Assert.Throws<ArgumentException>(() => registry.RegisterOwnedPages([(id, url), ([], url)]));
+        await Assert.That(registry.Count).IsEqualTo(0);
+
+        registry.RegisterOwnedPages([(id, url)]);
+
+        await Assert.That(registry.TryResolve(id, out var resolved)).IsTrue();
+        await Assert.That(resolved).IsSameReferenceAs(url);
+    }
+
     /// <summary>Concurrent first registrations share one index.</summary>
     /// <param name="cancellationToken">Cancels registering the fixture.</param>
     /// <returns>Async test.</returns>

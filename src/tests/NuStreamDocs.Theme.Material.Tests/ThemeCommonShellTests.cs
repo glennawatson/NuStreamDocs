@@ -33,6 +33,31 @@ public class ThemeCommonShellTests
     /// <summary>Gets the minimal shell used for lifecycle tests.</summary>
     private static ReadOnlySpan<byte> BodyTemplate => "{{body}}"u8;
 
+    /// <summary>Social link copies retain their target and icon, and their individual titles reach the rendered template.</summary>
+    /// <param name="cancellationToken">Cancels configuration of the generated theme shell.</param>
+    /// <returns>The generated rendering checks.</returns>
+    [Test]
+    public async Task SocialLinksRenderInOrderWithTheirOwnTitles(CancellationToken cancellationToken)
+    {
+        const int Samples = 32;
+        const int MaximumLength = 20;
+        await Gen.String[Gen.Char.AlphaNumeric, 1, MaximumLength].SampleAsync(
+            async label =>
+            {
+                var target = $"https://social.example/{label}";
+                var link = new ThemeSocialLink(Encoding.UTF8.GetBytes(target), Encoding.UTF8.GetBytes(label), "<svg/>"u8.ToArray());
+                var renamed = link with { Title = Encoding.UTF8.GetBytes($"next-{label}") };
+                ShellOptions options = new([.. LocalAssets]) { SocialLinks = [link, renamed] };
+                FixturePlugin plugin = new(options, [.. "{{#social}}{{social_url}}|{{social_title}}|{{{social_icon}}};{{/social}}"u8], []);
+                await plugin.ConfigureAsync(new(default, default, [], new()), cancellationToken);
+                var rendered = Render(plugin, "page.md", [], []);
+                return rendered.Contains($"{target}|{label}|<svg/>;{target}|next-{label}|<svg/>;", StringComparison.Ordinal);
+            },
+            seed: "0000007mYRGG",
+            iter: Samples,
+            threads: 1);
+    }
+
     /// <summary>HTTP, frontmatter, and plugin inputs appear in the configured shell independently of the stock theme layout.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -72,7 +97,7 @@ public class ThemeCommonShellTests
         var rendered = Render(plugin, "/guide\\chapter.md", input, "<p>Body</p>"u8);
         var year = TimeProvider.System.GetUtcNow().Year.ToString(CultureInfo.InvariantCulture);
 
-        await Assert.That(rendered).Contains("A &amp; B|Description|Alice|../../assets|../../logo.svg|17x21|/favicon.svg|");
+        await Assert.That(rendered).Contains("A &amp; B|Description|Alice|../../assets|../../logo.svg|17x21|../../favicon.svg|");
         await Assert.That(rendered).Contains("http://example.test/site/guide/chapter/|HTTP://git.example.test/changes/guide/chapter.md|team/repo|");
         await Assert.That(rendered).Contains($"From {year} to {year}.|Footer|");
         await Assert.That(rendered).Contains("https://social.example.test|Social|<svg/>|1|");
@@ -90,7 +115,7 @@ public class ThemeCommonShellTests
     /// <param name="expected">Expected asset, logo, and favicon template values.</param>
     /// <returns>Async test.</returns>
     [Test]
-    [Arguments("assets", "logo.svg", true, "/assets|/logo.svg|assets/images/favicon.svg|")]
+    [Arguments("assets", "logo.svg", true, "/assets|/logo.svg|/assets/images/favicon.svg|")]
     [Arguments("/assets", "/logo.svg", false, "/assets|/logo.svg||")]
     [Arguments("https://cdn.example.test/assets", "https://cdn.example.test/logo.svg", false, "https://cdn.example.test/assets|https://cdn.example.test/logo.svg||")]
     public async Task Render_404AnchorsRelativeAssetReferences(string root, string icon, bool writeAssets, string expected)
@@ -278,6 +303,32 @@ public class ThemeCommonShellTests
             iter: samples);
     }
 
+    /// <summary>Direct concurrent rendering retries a failed provider, then publishes its output once.</summary>
+    /// <param name="cancellationToken">Cancels configuration and concurrent page renders.</param>
+    /// <returns>The head fragment publication checks.</returns>
+    [Test]
+    public async Task HeadFragmentsRetryAndPublishOnce(CancellationToken cancellationToken)
+    {
+        const int PageCount = 16;
+        const int ExpectedAttempts = 2;
+        CountingHeadProvider provider = new();
+        FixturePlugin plugin = new(new([.. LocalAssets]), [.. "{{{head_extras}}}"u8], []);
+        await plugin.ConfigureAsync(new(default, default, [provider], new()), cancellationToken);
+        await Assert.That(() => Render(plugin, "index.md", [], [])).Throws<InvalidOperationException>();
+        var pages = new Task<string>[PageCount];
+        for (var i = 0; i < pages.Length; i++)
+        {
+            pages[i] = Task.Run(() => Render(plugin, "index.md", [], []), cancellationToken);
+        }
+
+        foreach (var page in await Task.WhenAll(pages))
+        {
+            await Assert.That(page).Contains("published");
+        }
+
+        await Assert.That(provider.Calls).IsEqualTo(ExpectedAttempts);
+    }
+
     /// <summary>Runs the public page hook on a prepared shell.</summary>
     /// <param name="plugin">Configured shared theme plugin.</param>
     /// <param name="path">Relative source path.</param>
@@ -378,6 +429,31 @@ public class ThemeCommonShellTests
 
         /// <inheritdoc/>
         public (FilePath RelativePath, byte[] Bytes)[] StaticAssetEntries { get; } = assets;
+    }
+
+    /// <summary>Models a head provider that succeeds on retry.</summary>
+    private sealed class CountingHeadProvider : IPlugin, IHeadExtraProvider
+    {
+        /// <summary>Number of composition attempts.</summary>
+        private int _calls;
+
+        /// <summary>Gets the total number of composition attempts.</summary>
+        public int Calls => Volatile.Read(ref _calls);
+
+        /// <inheritdoc/>
+        public ReadOnlySpan<byte> Name => "head-provider"u8;
+
+        /// <inheritdoc/>
+        /// <exception cref="InvalidOperationException">The provider is invoked for the first time.</exception>
+        public void WriteHeadExtra(IBufferWriter<byte> writer)
+        {
+            if (Interlocked.Increment(ref _calls) == 1)
+            {
+                throw new InvalidOperationException("First attempt");
+            }
+
+            writer.Write("published"u8);
+        }
     }
 
     /// <summary>Provides search capability and head-extra content.</summary>

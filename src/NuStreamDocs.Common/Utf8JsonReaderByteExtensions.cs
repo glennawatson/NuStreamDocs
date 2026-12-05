@@ -50,7 +50,7 @@ public static class Utf8JsonReaderByteExtensions
     /// <summary>Decodes an escaped JSON string token to UTF-8.</summary>
     /// <param name="reader">Reader positioned on the string token.</param>
     /// <returns>A snapshot of the decoded bytes.</returns>
-    internal static byte[] DecodeStringValue(ref Utf8JsonReader reader)
+    public static byte[] DecodeStringValue(ref Utf8JsonReader reader)
     {
         var capacity = reader.HasValueSequence ? checked((int)reader.ValueSequence.Length) : reader.ValueSpan.Length;
         byte[]? rented = null;

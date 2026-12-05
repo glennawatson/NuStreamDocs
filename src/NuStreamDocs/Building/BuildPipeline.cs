@@ -59,8 +59,6 @@ public static class BuildPipeline
     {
         ValidateInputs(inputRoot, outputRoot);
 
-        var useDirectoryUrls = options.UseDirectoryUrls;
-
         var log = options.Logger ?? NullLogger.Instance;
         BuildPipelineLoggingHelper.LogBuildStart(log, inputRoot.Value, outputRoot.Value, plugins.Length);
         var buildStarted = Stopwatch.GetTimestamp();
@@ -71,9 +69,6 @@ public static class BuildPipeline
         var previous = await BuildManifest.LoadAsync(outputRoot, buildFingerprint, cancellationToken, log)
             .ConfigureAwait(false);
 
-        // ConcurrentQueue's segmented linked-list outperforms ConcurrentBag for the
-        // append-only-from-many-threads / drain-once pattern, and ToArray() is a
-        // single right-sized allocation rather than the [.. bag] enumerator copy.
         ConcurrentQueue<ManifestEntry> fresh = new();
         ConcurrentQueue<BufferedPage> bufferedPages = new();
 
@@ -95,9 +90,9 @@ public static class BuildPipeline
             await Parallel.ForEachAsync(
                 BuildPipelinePageProcessor.EnumerateDiskAndSyntheticAsync(shell, syntheticPages, cancellationToken),
                 new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = options.Parallelism },
-                async (item, ct) =>
+                async (page, ct) =>
                 {
-                    var (entry, hit, didBuffer) = await BuildPipelinePageProcessor.ProcessOnePageAsync(item, outputRoot, useDirectoryUrls, perPage, ct)
+                    var (entry, hit, didBuffer) = await BuildPipelinePageProcessor.ProcessOnePageAsync(page.Item, outputRoot, page.OutputPath, perPage, ct)
                         .ConfigureAwait(false);
                     if (!didBuffer)
                     {
@@ -110,7 +105,7 @@ public static class BuildPipeline
                         _ = Interlocked.Increment(ref cacheHits);
                     }
 
-                    BuildPipelineLoggingHelper.LogPageProcessed(log, item.RelativePath, hit);
+                    BuildPipelineLoggingHelper.LogPageProcessed(log, page.Item.RelativePath, hit);
                 }).ConfigureAwait(false);
 
             BuildPipelineLoggingHelper.LogRenderComplete(log, processed, Stopwatch.GetElapsedTime(renderStarted).TotalSeconds);
@@ -165,8 +160,9 @@ public static class BuildPipeline
         var assetsCopied = DocsAssetCopier.Copy(shell.InputRoot, shell.OutputRoot, shell.Options.Filter ?? PathFilter.Empty);
         BuildPipelineLoggingHelper.LogAssetsCopied(log, assetsCopied);
 
-        previous.Replace(fresh);
-        await previous.SaveAsync(shell.OutputRoot, cancellationToken, log).ConfigureAwait(false);
+        // Discovery reserves one output per accepted source. Each worker contributes
+        // one entry, so saving the completed build needs no second lookup by path.
+        await previous.SaveAsync(shell.OutputRoot, cancellationToken, log, fresh).ConfigureAwait(false);
 
         BuildPipelineLoggingHelper.LogFinalizeStart(log, phases.Finalizes.Length);
         await BuildPipelinePluginOrchestrator.FireFinalizeAsync(phases.Finalizes, plugins, shell, cancellationToken).ConfigureAwait(false);

@@ -81,6 +81,27 @@ public class HeadingScannerParameterizedTests
         await Assert.That(HeadingScanner.Scan(html).Length).IsEqualTo(1);
     }
 
+    /// <summary>Heading names must match exactly; whitespace before a real end bracket is preserved.</summary>
+    /// <returns>The offset and text checks.</returns>
+    [Test]
+    public async Task EndTagNamesAndOffsetsSurviveLookalikes()
+    {
+        const int ExpectedHeadings = 2;
+        var prefix = "<a><h2>Card</h2></A \t>"u8;
+        var open = "<H3 id='section'>"u8;
+        var inner = "One</header></h2></h30><em>Two</em>"u8;
+        var close = "</H3 \t>"u8;
+        byte[] html = [.. prefix, .. open, .. inner, .. close, .. "<h2>After</h2>"u8];
+        var headings = HeadingScanner.Scan(html);
+        var closeStart = prefix.Length + open.Length + inner.Length;
+        var secondStart = closeStart + close.Length;
+        var firstStart = prefix.Length;
+        await Assert.That(headings.Length).IsEqualTo(ExpectedHeadings);
+        await Assert.That(headings[0].OpenTagStart).IsEqualTo(firstStart);
+        await Assert.That(headings[0].CloseTagStart).IsEqualTo(closeStart);
+        await Assert.That(headings[1].OpenTagStart).IsEqualTo(secondStart);
+    }
+
     /// <summary>A result spanning several buffer sizes retains every heading after the next scan.</summary>
     /// <returns>Async test.</returns>
     [Test]

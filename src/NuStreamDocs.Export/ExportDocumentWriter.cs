@@ -46,7 +46,7 @@ internal static class ExportDocumentWriter
             writer.Write("<section class=\"nd-export-chapter\" id=\""u8);
             writer.Write(entry.SectionId);
             writer.Write("\">\n"u8);
-            ExportLinkRewriter.RewriteLinks(entry.BodyHtml, routeLookup, writer);
+            ExportLinkRewriter.RewriteLinks(entry.BodyHtml, routeLookup, writer, in entry);
             writer.Write("\n</section>\n"u8);
         }
 

@@ -37,15 +37,14 @@ internal static class InteractiveAudit
     /// <param name="page">Site-relative URL of the page.</param>
     /// <param name="options">Audit options (rule toggles).</param>
     /// <param name="sink">Receives the findings.</param>
-    internal static void Check(ReadOnlySpan<byte> html, UrlPath page, AuditOptions options, List<AuditDiagnostic> sink)
+    internal static void Check(ReadOnlySpan<byte> html, UrlPath page, AuditOptions options, ref AuditFindings sink)
     {
         if (!AnyRuleEnabled(options))
         {
             return;
         }
 
-        var checkControls = options.IsRuleEnabled(AuditRule.UnlabeledFormControl) && HasFormControl(html);
-        var labelTargets = checkControls ? CollectLabelTargets(html) : null;
+        HashSet<byte[]>? labelTargets = null;
         var labelDepth = 0;
 
         HtmlTagCursor cursor = new(html);
@@ -62,10 +61,10 @@ internal static class InteractiveAudit
                 continue;
             }
 
-            CheckTabIndex(cursor, page, options, sink);
-            CheckEmptyLink(html, cursor, page, options, sink);
-            CheckEmptyButton(html, cursor, page, options, sink);
-            CheckFormControl(cursor, labelDepth, labelTargets, page, options, sink);
+            CheckTabIndex(cursor, page, options, ref sink);
+            CheckEmptyLink(html, cursor, page, options, ref sink);
+            CheckEmptyButton(html, cursor, page, options, ref sink);
+            CheckFormControl(html, cursor, labelDepth, ref labelTargets, page, options, ref sink);
         }
     }
 
@@ -78,12 +77,6 @@ internal static class InteractiveAudit
         || options.IsRuleEnabled(AuditRule.PositiveTabIndex)
         || options.IsRuleEnabled(AuditRule.UnlabeledFormControl);
 
-    /// <summary>True when the page contains a form control — a quick pre-check that avoids the two-pass label scan on the (common) form-free page.</summary>
-    /// <param name="html">UTF-8 page HTML.</param>
-    /// <returns><see langword="true"/> when an <c>&lt;input&gt;</c>, <c>&lt;select&gt;</c>, or <c>&lt;textarea&gt;</c> appears.</returns>
-    private static bool HasFormControl(ReadOnlySpan<byte> html) =>
-        html.IndexOf("<input"u8) >= 0 || html.IndexOf("<select"u8) >= 0 || html.IndexOf("<textarea"u8) >= 0;
-
     /// <summary>Flags a positive <c>tabindex</c> on the current element.</summary>
     /// <param name="cursor">Cursor on the current tag.</param>
     /// <param name="page">Page URL.</param>
@@ -93,7 +86,7 @@ internal static class InteractiveAudit
         HtmlTagCursor cursor,
         UrlPath page,
         AuditOptions options,
-        List<AuditDiagnostic> sink)
+        ref AuditFindings sink)
     {
         if (!options.IsRuleEnabled(AuditRule.PositiveTabIndex) || !HasPositiveTabIndex(cursor.Attributes))
         {
@@ -114,7 +107,7 @@ internal static class InteractiveAudit
         HtmlTagCursor cursor,
         UrlPath page,
         AuditOptions options,
-        List<AuditDiagnostic> sink)
+        ref AuditFindings sink)
     {
         if (!options.IsRuleEnabled(AuditRule.EmptyLink) || !AsciiByteHelpers.EqualsIgnoreAsciiCase(cursor.Name, "a"u8))
         {
@@ -140,7 +133,7 @@ internal static class InteractiveAudit
         HtmlTagCursor cursor,
         UrlPath page,
         AuditOptions options,
-        List<AuditDiagnostic> sink)
+        ref AuditFindings sink)
     {
         if (!options.IsRuleEnabled(AuditRule.EmptyButton)
             || !AsciiByteHelpers.EqualsIgnoreAsciiCase(cursor.Name, "button"u8))
@@ -157,26 +150,28 @@ internal static class InteractiveAudit
     }
 
     /// <summary>Flags an unlabeled <c>&lt;input&gt;</c>, <c>&lt;select&gt;</c>, or <c>&lt;textarea&gt;</c>.</summary>
+    /// <param name="html">Page HTML to search for labels when an id requires it.</param>
     /// <param name="cursor">Cursor on the current tag.</param>
     /// <param name="labelDepth">Open-<c>&lt;label&gt;</c> nesting depth at this point.</param>
-    /// <param name="labelTargets">Ids referenced by labels on the page; null when the lint is disabled.</param>
+    /// <param name="labelTargets">Ids referenced by labels, collected on the first lookup.</param>
     /// <param name="page">Page URL.</param>
     /// <param name="options">Audit options.</param>
     /// <param name="sink">Receives findings.</param>
     private static void CheckFormControl(
+        ReadOnlySpan<byte> html,
         HtmlTagCursor cursor,
         int labelDepth,
-        HashSet<byte[]>? labelTargets,
+        ref HashSet<byte[]>? labelTargets,
         UrlPath page,
         AuditOptions options,
-        List<AuditDiagnostic> sink)
+        ref AuditFindings sink)
     {
-        if (labelTargets is null || labelDepth != 0 || !options.IsRuleEnabled(AuditRule.UnlabeledFormControl))
+        if (labelDepth != 0 || !options.IsRuleEnabled(AuditRule.UnlabeledFormControl))
         {
             return;
         }
 
-        if (!IsLabelableControl(cursor.Name, cursor.Attributes) || IsControlNamed(cursor.Attributes, labelTargets))
+        if (!IsLabelableControl(cursor.Name, cursor.Attributes) || IsControlNamed(html, cursor.Attributes, ref labelTargets))
         {
             return;
         }
@@ -271,10 +266,11 @@ internal static class InteractiveAudit
     }
 
     /// <summary>True when a form control carries a name attribute or an id referenced by some <c>&lt;label for&gt;</c>.</summary>
+    /// <param name="html">Page HTML containing the label declarations.</param>
     /// <param name="attributes">The control's attribute text.</param>
     /// <param name="labelTargets">Ids referenced by labels on the page.</param>
     /// <returns><see langword="true"/> when the control has an accessible name.</returns>
-    private static bool IsControlNamed(ReadOnlySpan<byte> attributes, HashSet<byte[]> labelTargets)
+    private static bool IsControlNamed(ReadOnlySpan<byte> html, ReadOnlySpan<byte> attributes, ref HashSet<byte[]>? labelTargets)
     {
         if (AuditText.HasAccessibleNameAttribute(attributes))
         {
@@ -286,6 +282,7 @@ internal static class InteractiveAudit
             return false;
         }
 
+        labelTargets ??= CollectLabelTargets(html);
         return labelTargets.GetAlternateLookup<ReadOnlySpan<byte>>().Contains(AsciiByteHelpers.TrimAsciiWhitespace(id));
     }
 

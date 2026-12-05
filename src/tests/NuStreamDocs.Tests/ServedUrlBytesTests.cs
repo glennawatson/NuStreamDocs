@@ -21,6 +21,11 @@ public class ServedUrlBytesTests
     [Test]
     [Arguments("", true, true, "")]
     [Arguments("INDEX.MD", true, true, "/")]
+    [Arguments("index.md", true, false, "")]
+    [Arguments(".\\INDEX.md", true, true, "/./")]
+    [Arguments("./", false, true, "/./")]
+    [Arguments(".md", true, true, "//")]
+    [Arguments(".md", false, false, ".html")]
     [Arguments("ドキュメント\\InDeX.Md", true, false, "ドキュメント/")]
     [Arguments("docs\\InDeX.Md", false, true, "/docs/InDeX.html")]
     [Arguments("docs\\INDeY.MD", true, false, "docs/INDeY/")]
@@ -31,6 +36,16 @@ public class ServedUrlBytesTests
     {
         var result = ServedUrlBytes.FromPath(new(source), directoryUrls, leadingSlash);
         await Assert.That(Encoding.UTF8.GetString(result)).IsEqualTo(expected);
+    }
+
+    /// <summary>Malformed UTF-16 uses one replacement character per unpaired surrogate and preserves a valid pair.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task UnpairedSurrogatesUseUtf8Replacement()
+    {
+        FilePath source = "a\uD800\\\uDC00/👋.md";
+        var result = ServedUrlBytes.FromPath(source, true, true);
+        await Assert.That(result.AsSpan().SequenceEqual("/a�/�/👋/"u8)).IsTrue();
     }
 
     /// <summary>Expected routes are derived directly from the generated directory and file kind.</summary>

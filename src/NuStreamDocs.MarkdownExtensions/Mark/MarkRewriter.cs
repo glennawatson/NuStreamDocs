@@ -13,49 +13,108 @@ internal static class MarkRewriter
     /// <summary>Width of the <c>==</c> marker on each side of a span.</summary>
     private const int MarkerLength = 2;
 
+    /// <summary>Checks for a complete mark outside code.</summary>
+    /// <param name="source">UTF-8 markdown bytes.</param>
+    /// <returns>Whether rewriting would change the input.</returns>
+    internal static bool NeedsRewrite(ReadOnlySpan<byte> source) =>
+        MarkdownMarkerProbes.HasMarkSpan(source) && TryFindMark(source, 0, out _, out _);
+
     /// <summary>Rewrites <paramref name="source"/> into <paramref name="writer"/>.</summary>
     /// <param name="source">UTF-8 markdown bytes.</param>
     /// <param name="writer">UTF-8 sink.</param>
     internal static void Rewrite(ReadOnlySpan<byte> source, IBufferWriter<byte> writer)
     {
-        var i = 0;
+        var literalStart = 0;
+        while (TryFindMark(source, literalStart, out var open, out var close))
+        {
+            if (literalStart < open)
+            {
+                writer.Write(source[literalStart..open]);
+            }
+
+            WriteMark(source[(open + MarkerLength)..close], writer);
+            literalStart = close + MarkerLength;
+        }
+
+        if (literalStart < source.Length)
+        {
+            writer.Write(source[literalStart..]);
+        }
+    }
+
+    /// <summary>Writes a complete element into the current buffer segment when it fits.</summary>
+    /// <param name="content">Original text between the delimiters.</param>
+    /// <param name="writer">UTF-8 sink.</param>
+    private static void WriteMark(ReadOnlySpan<byte> content, IBufferWriter<byte> writer)
+    {
+        var open = "<mark>"u8;
+        var close = "</mark>"u8;
+        var destination = writer.GetSpan(open.Length);
+        open.CopyTo(destination);
+        if (content.Length <= destination.Length - open.Length - close.Length)
+        {
+            content.CopyTo(destination[open.Length..]);
+            close.CopyTo(destination[(open.Length + content.Length)..]);
+            writer.Advance(open.Length + content.Length + close.Length);
+            return;
+        }
+
+        writer.Advance(open.Length);
+        writer.Write(content);
+        writer.Write(close);
+    }
+
+    /// <summary>Locates the next mark while skipping inline and fenced code.</summary>
+    /// <param name="source">UTF-8 markdown bytes.</param>
+    /// <param name="start">Offset after the previous mark, or zero.</param>
+    /// <param name="open">Opening marker offset on success.</param>
+    /// <param name="close">Closing marker offset on success.</param>
+    /// <returns>Whether a complete mark was found.</returns>
+    private static bool TryFindMark(ReadOnlySpan<byte> source, int start, out int open, out int close)
+    {
+        var i = start;
         while (i < source.Length)
         {
-            if (MarkdownCodeScanner.AtLineStart(source, i)
-                && MarkdownCodeScanner.TryConsumeFence(source, i, out var fenceEnd))
-            {
-                writer.Write(source[i..fenceEnd]);
-                i = fenceEnd;
-                continue;
-            }
-
             switch (source[i])
             {
-                // Inline code: copy `…` runs through unchanged.
-                case (byte)'`':
+                case (byte)'~' or (byte)'`':
                     {
-                        var inlineEnd = MarkdownCodeScanner.ConsumeInlineCode(source, i);
-                        writer.Write(source[i..inlineEnd]);
-                        i = inlineEnd;
-                        continue;
+                        if (MarkdownCodeScanner.AtLineStart(source, i)
+                            && MarkdownCodeScanner.TryConsumeFence(source, i, out var fenceEnd))
+                        {
+                            i = fenceEnd;
+                            continue;
+                        }
+
+                        if (source[i] == (byte)'`')
+                        {
+                            i = MarkdownCodeScanner.ConsumeInlineCode(source, i);
+                            continue;
+                        }
+
+                        break;
                     }
 
-                case (byte)'=' when i + 1 < source.Length && source[i + 1] == (byte)'='
-                                                          && TryFindClose(source, i + MarkerLength, out var contentEnd):
+                case (byte)'=' when source[i..].StartsWith("=="u8)
+                                    && TryFindClose(source, i + MarkerLength, out close):
                     {
-                        writer.Write("<mark>"u8);
-                        writer.Write(source[(i + MarkerLength)..contentEnd]);
-                        writer.Write("</mark>"u8);
-                        i = contentEnd + MarkerLength;
-                        continue;
+                        open = i;
+                        return true;
                     }
             }
 
-            var dest = writer.GetSpan(1);
-            dest[0] = source[i];
-            writer.Advance(1);
-            i++;
+            var offset = source[(i + 1)..].IndexOfAny((byte)'=', (byte)'`', (byte)'~');
+            if (offset < 0)
+            {
+                break;
+            }
+
+            i += offset + 1;
         }
+
+        open = 0;
+        close = 0;
+        return false;
     }
 
     /// <summary>Searches for the closing <c>==</c> on the same line.</summary>
