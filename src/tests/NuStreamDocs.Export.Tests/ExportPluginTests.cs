@@ -60,20 +60,20 @@ public sealed class ExportPluginTests
 
         var bodyFallback = ExportHtmlExtractor.Extract(
             "sub\\page.md",
-            "sub/page/"u8,
+            [.. "sub/page/"u8],
             "<articles>skip</articles><head><title>From Title</title></head><body><p>Body text</p></body>"u8);
         await Assert.That(Encoding.UTF8.GetString(bodyFallback.Title)).IsEqualTo("From Title");
         await Assert.That(Encoding.UTF8.GetString(bodyFallback.BodyHtml)).IsEqualTo("<p>Body text</p>");
 
-        var unclosedCloseTag = ExportHtmlExtractor.Extract("unclosed.md", "unclosed/"u8, "<article><h1>OnlyOpen"u8);
+        var unclosedCloseTag = ExportHtmlExtractor.Extract("unclosed.md", [.. "unclosed/"u8], "<article><h1>OnlyOpen"u8);
         await Assert.That(Encoding.UTF8.GetString(unclosedCloseTag.Title)).IsEqualTo("unclosed.md");
 
-        var rawFallback = ExportHtmlExtractor.Extract("raw", "raw.html"u8, "<article unclosed"u8);
+        var rawFallback = ExportHtmlExtractor.Extract("raw", [.. "raw.html"u8], "<article unclosed"u8);
         await Assert.That(Encoding.UTF8.GetString(rawFallback.Title)).IsEqualTo("raw");
-        await Assert.That(Encoding.UTF8.GetString(ExportHtmlExtractor.Extract("eof", "eof.html"u8, "<article"u8).Title)).IsEqualTo("eof");
+        await Assert.That(Encoding.UTF8.GetString(ExportHtmlExtractor.Extract("eof", [.. "eof.html"u8], "<article"u8).Title)).IsEqualTo("eof");
 
         byte[] pilcrowPage = [.. "<article><h1><span>Hello</span> "u8, 0xC2, 0xB6, .. "</h1></article>"u8];
-        var h1WithNestedSpan = ExportHtmlExtractor.Extract(IndexMarkdown, "/"u8, pilcrowPage);
+        var h1WithNestedSpan = ExportHtmlExtractor.Extract(IndexMarkdown, [.. "/"u8], pilcrowPage);
         await Assert.That(Encoding.UTF8.GetString(h1WithNestedSpan.Title)).IsEqualTo("Hello");
 
         ExportPageEntry[] entries = [h1WithNestedSpan, bodyFallback, rawFallback];
@@ -101,6 +101,18 @@ public sealed class ExportPluginTests
         await Assert.That(ExportPlugin.CompareEntries(bodyFallback, h1WithNestedSpan)).IsGreaterThan(0);
         await Assert.That(ExportPlugin.CompareEntries(h1WithNestedSpan, bodyFallback)).IsLessThan(0);
         await Assert.That(ExportPlugin.CompareEntries(bodyFallback, rawFallback)).IsGreaterThan(0);
+    }
+
+    /// <summary>A final quoted URL can be rewritten when its closing quote is the last input byte.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task RewriteLinks_ClosingQuoteAtEnd_WritesSectionAnchor()
+    {
+        ArrayBufferWriter<byte> output = new();
+        ExportRouteLookup routes = new();
+        routes.Add("chapter.html", "chapter"u8.ToArray());
+        ExportLinkRewriter.RewriteLinks("<a href=\"chapter.html\""u8, routes, output);
+        await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).IsEqualTo("<a href=\"#chapter\"");
     }
 
     /// <summary>Verifies plugin guard branches on empty scan/finalize contexts and full <see cref="DocBuilder"/> single-file print bundle generation.</summary>

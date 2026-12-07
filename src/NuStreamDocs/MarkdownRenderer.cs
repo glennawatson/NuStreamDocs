@@ -3,6 +3,8 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
+using NuStreamDocs.Common;
 using NuStreamDocs.Html;
 using NuStreamDocs.Markdown;
 using NuStreamDocs.Markdown.Common;
@@ -13,22 +15,18 @@ namespace NuStreamDocs;
 /// <summary>Façade that runs <see cref="BlockScanner"/> followed by <see cref="HtmlEmitter"/>.</summary>
 public static class MarkdownRenderer
 {
-    /// <summary>Initial capacity for the block buffer; sized for a typical page (~32 blocks) so the writer rarely re-grows.</summary>
-    private const int InitialBlockCapacity = 32;
+    /// <summary>Maximum number of descriptors kept on the stack for one render.</summary>
+    private const int StackBlockCapacity = 256;
+
+    /// <summary>Maximum expanded source bytes held on the stack for one render.</summary>
+    private const int StackExpansionCapacity = 4096;
 
     /// <summary>Cap above which a parked block buffer is dropped instead of cached, so an outlier page doesn't pin a multi-MB array.</summary>
     private const int MaxCachedBlockCapacity = 4 * 1024;
 
-    /// <summary>Cap above which a parked reference-rewrite buffer is dropped instead of cached, so an outlier page doesn't pin a multi-MB array.</summary>
-    private const int MaxCachedRewriteCapacity = 256 * 1024;
-
-    /// <summary>Per-thread parked reference-rewrite buffer reused across <see cref="Render"/> calls on the same worker.</summary>
-    [ThreadStatic]
-    private static ArrayBufferWriter<byte>? _rewriteBufferCache;
-
     /// <summary>Per-thread parked block buffer reused across <see cref="Render"/> calls on the same worker.</summary>
     [ThreadStatic]
-    private static ArrayBufferWriter<BlockSpan>? _blockBufferCache;
+    private static BlockSpan[]? _blockBufferCache;
 
     /// <summary>Renders <paramref name="markdown"/> as UTF-8 HTML into <paramref name="writer"/>.</summary>
     /// <param name="markdown">UTF-8 markdown source.</param>
@@ -46,22 +44,48 @@ public static class MarkdownRenderer
 
         // Tabs in line indentation become spaces so nested lists and code blocks see stable columns.
         // The vectorized IndexOf keeps the tab-free common case free of any copy.
-        if (!TabExpander.MayNeedExpansion(markdown))
+        var firstTab = markdown.IndexOf((byte)'\t');
+        if (firstTab < 0)
         {
             RenderBlocks(markdown, writer);
             return;
         }
 
-        var expandedLength = TabExpander.MeasureExpanded(markdown);
-        var expandedBuffer = ArrayPool<byte>.Shared.Rent(expandedLength);
+        RenderWithTabs(markdown, firstTab, writer);
+    }
+
+    /// <summary>Discards the block storage parked on the current thread.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void ClearBlockBuffer() => _blockBufferCache = null;
+
+    /// <summary>Expands indentation tabs only when they change the source.</summary>
+    /// <param name="markdown">UTF-8 markdown source.</param>
+    /// <param name="firstTab">Offset of the first tab in the source.</param>
+    /// <param name="writer">UTF-8 sink for the rendered HTML.</param>
+    private static void RenderWithTabs(ReadOnlySpan<byte> markdown, int firstTab, IBufferWriter<byte> writer)
+    {
+        var expandedLength = TabExpander.MeasureExpanded(markdown, firstTab, out var needsExpansion);
+        if (!needsExpansion)
+        {
+            RenderBlocks(markdown, writer);
+            return;
+        }
+
+        byte[]? rented = null;
+        Span<byte> expanded = expandedLength <= StackExpansionCapacity
+            ? stackalloc byte[expandedLength]
+            : (rented = ArrayPool<byte>.Shared.Rent(expandedLength)).AsSpan(0, expandedLength);
         try
         {
-            TabExpander.Expand(markdown, expandedBuffer);
-            RenderBlocks(expandedBuffer.AsSpan(0, expandedLength), writer);
+            TabExpander.Expand(markdown, firstTab, expanded);
+            RenderBlocks(expanded, writer);
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(expandedBuffer);
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
         }
     }
 
@@ -70,55 +94,45 @@ public static class MarkdownRenderer
     /// <param name="writer">UTF-8 sink for the rendered HTML.</param>
     private static void RenderBlocks(ReadOnlySpan<byte> markdown, IBufferWriter<byte> writer)
     {
-        // CommonMark reference-style links: collect `[label]: url "title"` definitions and rewrite
-        // every `[text][label]` / `[text][]` / collapsed `[label]` into the inline `[text](url)`
-        // form before block scanning. Skips when the source has no `]:` sequence at all so the
-        // common no-references hot path pays nothing beyond a vectorized IndexOf.
-        ArrayBufferWriter<byte>? rewriteBuffer = null;
-        if (LinkReferenceRewriter.MayContainReferences(markdown))
-        {
-            rewriteBuffer = _rewriteBufferCache;
-            _rewriteBufferCache = null;
-            if (rewriteBuffer is null)
-            {
-                rewriteBuffer = new(markdown.Length);
-            }
-            else
-            {
-                rewriteBuffer.ResetWrittenCount();
-            }
-
-            LinkReferenceRewriter.Rewrite(markdown, rewriteBuffer);
-            markdown = rewriteBuffer.WrittenSpan;
-        }
-
-        var blockBuffer = _blockBufferCache;
-        _blockBufferCache = null;
-        if (blockBuffer is null)
-        {
-            blockBuffer = new(Math.Max(InitialBlockCapacity, BlockScanner.CountLines(markdown)));
-        }
-        else
-        {
-            blockBuffer.ResetWrittenCount();
-        }
-
+        PageBuilderRental rewriteBuffer = default;
+        BlockSpan[]? blockBuffer = null;
         try
         {
-            _ = BlockScanner.Scan(markdown, blockBuffer);
-            HtmlEmitter.Emit(markdown, blockBuffer.WrittenSpan, writer);
+            // Block descriptors point into whichever Markdown buffer reaches the scanner.
+            if (LinkReferenceRewriter.TryRewriteToRental(markdown, ref rewriteBuffer))
+            {
+                markdown = rewriteBuffer.Writer.WrittenSpan;
+            }
+
+            var lineCount = BlockScanner.CountLines(markdown);
+            Span<BlockSpan> blocks = lineCount <= StackBlockCapacity
+                ? stackalloc BlockSpan[lineCount]
+                : (blockBuffer = RentBlockBuffer(lineCount)).AsSpan(0, lineCount);
+            BlockScanner.ScanInto(markdown, blocks);
+            HtmlEmitter.Emit(markdown, blocks, writer);
         }
         finally
         {
-            if (blockBuffer.Capacity <= MaxCachedBlockCapacity)
+            if (blockBuffer is { Length: <= MaxCachedBlockCapacity })
             {
                 _blockBufferCache = blockBuffer;
             }
 
-            if (rewriteBuffer is { Capacity: <= MaxCachedRewriteCapacity })
-            {
-                _rewriteBufferCache = rewriteBuffer;
-            }
+            rewriteBuffer.Dispose();
         }
+    }
+
+    /// <summary>Takes the cached block array if it can hold the entire document.</summary>
+    /// <param name="length">Number of lines in the document.</param>
+    /// <returns>Storage large enough for the block descriptors.</returns>
+    private static BlockSpan[] RentBlockBuffer(int length)
+    {
+        if (_blockBufferCache is not { } cached || cached.Length < length)
+        {
+            return new BlockSpan[length];
+        }
+
+        ClearBlockBuffer();
+        return cached;
     }
 }

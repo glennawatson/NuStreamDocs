@@ -51,7 +51,7 @@ public sealed class SphinxInventoryPlugin : IBuildFinalizePlugin
         _ = cancellationToken;
 
         var outputPath = Path.Combine(context.OutputRoot, _options.OutputFileName);
-        SphinxInventoryWriter.Write(outputPath, _options, Registry.Snapshot());
+        SphinxInventoryWriter.Write(outputPath, _options, Registry);
         return ValueTask.CompletedTask;
     }
 }

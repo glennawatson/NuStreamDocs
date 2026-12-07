@@ -24,7 +24,7 @@ public class SphinxInventoryWriterTests
     public async Task HeaderIsCanonicalSphinxV2()
     {
         using InventoryFixture fixture = new();
-        SphinxInventoryWriter.Write(fixture.Path, new("MyDocs", "1.2.3", InventoryFileName), []);
+        SphinxInventoryWriter.Write(fixture.Path, new("MyDocs", "1.2.3", InventoryFileName), new());
         var bytes = await File.ReadAllBytesAsync(fixture.Path);
         var header = ReadHeaderText(bytes, out _);
         await Assert.That(header).IsEqualTo(
@@ -39,7 +39,7 @@ public class SphinxInventoryWriterTests
     {
         using InventoryFixture fixture = new();
         var options = SphinxInventoryOptions.Default with { ProjectName = null!, Version = null! };
-        SphinxInventoryWriter.Write(fixture.Path, options, []);
+        SphinxInventoryWriter.Write(fixture.Path, options, new());
         var bytes = await File.ReadAllBytesAsync(fixture.Path, cancellationToken);
         await Assert.That(ReadHeaderText(bytes, out _)).IsEqualTo(
             "# Sphinx inventory version 2\n# Project: \n# Version: \n# The remainder of this file is compressed using zlib.\n");
@@ -51,18 +51,19 @@ public class SphinxInventoryWriterTests
     public async Task BodyDecompressesToEntryLines()
     {
         using InventoryFixture fixture = new();
-        (byte[] Id, byte[] Url)[] entries =
-        [
-            ([.. "MyType"u8], [.. "api/MyType.html"u8]),
-            ([.. "MyType.Method"u8], [.. "api/MyType.html#method"u8])
-        ];
-        SphinxInventoryWriter.Write(fixture.Path, SphinxInventoryOptions.Default, entries);
+        AutorefsRegistry registry = new();
+        var page = "api/MyType.html"u8.ToArray();
+        registry.Register("MyType"u8, page, default);
+        registry.Register("MyType.Method"u8, page, "method"u8);
+        SphinxInventoryWriter.Write(fixture.Path, SphinxInventoryOptions.Default, registry);
 
         var bytes = await File.ReadAllBytesAsync(fixture.Path);
         _ = ReadHeaderText(bytes, out var bodyOffset);
         var body = DecompressBody(bytes, bodyOffset);
-        await Assert.That(body).IsEqualTo(
-            "MyType std:label -1 api/MyType.html -\nMyType.Method std:label -1 api/MyType.html#method -\n");
+        var rows = body.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Array.Sort(rows, StringComparer.Ordinal);
+        await Assert.That(string.Join('\n', rows)).IsEqualTo(
+            "MyType std:label -1 api/MyType.html -\nMyType.Method std:label -1 api/MyType.html#method -");
     }
 
     /// <summary>Compares the complete decompressed inventory with a simple text model over UTF-8 entries.</summary>
@@ -82,6 +83,49 @@ public class SphinxInventoryWriterTests
                 threads: 1);
     }
 
+    /// <summary>The registered builder exports the selected registry and options under its output root.</summary>
+    /// <param name="cancellationToken">Cancels builds and inventory reads.</param>
+    /// <returns>The verification task.</returns>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task GeneratedBuilderInventoriesUseTheRegisteredRegistryAndOptions(CancellationToken cancellationToken)
+    {
+        const int Samples = 24;
+        const string Configured = "configured";
+        const int MaxNameLength = 16;
+        var name = Gen.String[Gen.Char['a', 'z'], 1, MaxNameLength];
+        return Gen.Select(name, name, Gen.OneOf("default", "registry", Configured)).SampleAsync(
+            async (label, version, mode) =>
+            {
+                using InventoryFixture fixture = new();
+                var docs = Directory.CreateDirectory(Path.Combine(fixture.Directory, "docs"));
+                var output = Path.Combine(fixture.Directory, "site");
+                await File.WriteAllTextAsync(Path.Combine(docs.FullName, "index.md"), "# Guide", cancellationToken);
+                var filename = mode == Configured ? $"{label}.objects.inv" : InventoryFileName;
+                var project = mode == Configured ? label : "NuStreamDocs";
+                var exportedVersion = mode == Configured ? version : string.Empty;
+                var builder = new DocBuilder().WithInput(docs.FullName).WithOutput(output);
+                AutorefsRegistry registry = new();
+                _ = mode switch
+                {
+                    "default" => builder.UseSphinxInventory(),
+                    "registry" => builder.UseSphinxInventory(registry),
+                    _ => builder.UseSphinxInventory(registry, new(label, version, filename)),
+                };
+                registry.Register(Encoding.UTF8.GetBytes(label), Encoding.UTF8.GetBytes($"{label}.html"), Encoding.UTF8.GetBytes(version));
+                await builder.BuildAsync(cancellationToken);
+                var bytes = await File.ReadAllBytesAsync(Path.Combine(output, filename), cancellationToken);
+                var header = ReadHeaderText(bytes, out var offset);
+                var expected = mode == "default" ? string.Empty : $"{label} std:label -1 {label}.html#{version} -\n";
+                return header == $"# Sphinx inventory version 2\n# Project: {project}\n# Version: {exportedVersion}\n# The remainder of this file is compressed using zlib.\n"
+                    && DecompressBody(bytes, offset) == expected
+                    && (filename == InventoryFileName || !File.Exists(Path.Combine(output, InventoryFileName)));
+            },
+            seed: "0000007mYRGG",
+            iter: Samples,
+            threads: 1);
+    }
+
     /// <summary>Verifies a Sphinx label larger than a regular inventory buffer is not truncated.</summary>
     /// <param name="cancellationToken">Cancels the fixture write.</param>
     /// <returns>Async test.</returns>
@@ -91,7 +135,8 @@ public class SphinxInventoryWriterTests
         using InventoryFixture fixture = new();
         const int LongLabelCharacters = 20_000;
         var name = new string('文', LongLabelCharacters);
-        await Assert.That(MatchesInventoryModel(fixture.Path, "Large inventory", ["first", name, "last"], cancellationToken)).IsTrue();
+        await Assert.That(MatchesInventoryModel(fixture.Path, "Large inventory", ["first", name, "middle", name, "last"], cancellationToken))
+            .IsTrue();
     }
 
     /// <summary>An empty registry still produces a valid (header-only + empty zlib) inventory.</summary>
@@ -100,7 +145,7 @@ public class SphinxInventoryWriterTests
     public async Task EmptyRegistryProducesValidFile()
     {
         using InventoryFixture fixture = new();
-        SphinxInventoryWriter.Write(fixture.Path, SphinxInventoryOptions.Default, []);
+        SphinxInventoryWriter.Write(fixture.Path, SphinxInventoryOptions.Default, new());
         var bytes = await File.ReadAllBytesAsync(fixture.Path);
         _ = ReadHeaderText(bytes, out var bodyOffset);
         var body = DecompressBody(bytes, bodyOffset);
@@ -161,7 +206,7 @@ public class SphinxInventoryWriterTests
     /// <summary>Verifies the Sphinx header and label rows using an independent text writer.</summary>
     /// <param name="path">Inventory path.</param>
     /// <param name="project">Project displayed in the header.</param>
-    /// <param name="names">Label names in output order.</param>
+    /// <param name="names">Label name fragments.</param>
     /// <param name="cancellationToken">Cancels fixture generation.</param>
     /// <returns>True when header and all decompressed rows match.</returns>
     private static bool MatchesInventoryModel(
@@ -171,21 +216,34 @@ public class SphinxInventoryWriterTests
         CancellationToken cancellationToken)
     {
         const string Version = "2.1-β";
+        const int LinkKinds = 3;
         var expectedHeader = $"# Sphinx inventory version 2\n# Project: {project}\n# Version: {Version}\n# The remainder of this file is compressed using zlib.\n";
-        var expectedBody = new StringBuilder();
-        var entries = new (byte[] Id, byte[] Url)[names.Length];
+        var expectedRows = new string[names.Length];
+        AutorefsRegistry registry = new();
         for (var i = 0; i < names.Length; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var url = $"api/{i}/#概要";
-            entries[i] = (Encoding.UTF8.GetBytes(names[i]), Encoding.UTF8.GetBytes(url));
-            _ = expectedBody.Append(names[i]).Append(" std:label -1 ").Append(url).Append(" -\n");
+            var name = $"{i}.{names[i]}";
+            var page = $"api/{i}/";
+            var fragment = (i % LinkKinds) switch
+            {
+                0 => string.Empty,
+                1 => name,
+                _ => "概要",
+            };
+            registry.Register(Encoding.UTF8.GetBytes(name), Encoding.UTF8.GetBytes(page), Encoding.UTF8.GetBytes(fragment));
+            var url = fragment.Length is 0 ? page : $"{page}#{fragment}";
+            expectedRows[i] = $"{name} std:label -1 {url} -";
         }
 
-        SphinxInventoryWriter.Write(path, new(project, Version, InventoryFileName), entries);
+        SphinxInventoryWriter.Write(path, new(project, Version, InventoryFileName), registry);
         var bytes = File.ReadAllBytes(path);
         var header = ReadHeaderText(bytes, out var bodyOffset);
-        return header == expectedHeader && DecompressBody(bytes, bodyOffset) == expectedBody.ToString();
+        var body = DecompressBody(bytes, bodyOffset);
+        var actualRows = body.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Array.Sort(expectedRows, StringComparer.Ordinal);
+        Array.Sort(actualRows, StringComparer.Ordinal);
+        return header == expectedHeader && (expectedRows.Length is 0 || body.EndsWith('\n')) && actualRows.AsSpan().SequenceEqual(expectedRows);
     }
 
     /// <summary>Reads the four header lines as UTF-8 text and returns the offset of the first compressed byte.</summary>

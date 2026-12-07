@@ -29,7 +29,7 @@ public sealed record NuGetPackagesInput(
     {
     }
 
-    /// <summary>Gets the default TFM preference list — newest .NET first, then .NET Standard 2.0 as the broad fallback.</summary>
+    /// <summary>Gets the default TFM preference list, ordered from newest .NET to .NET Standard 2.0.</summary>
     public static string[] DefaultTfmPreference { get; } =
-        ["net10.0", "net9.0", "net8.0", "netstandard2.1", "netstandard2.0"];
+        ["net11.0", "net10.0", "net9.0", "net8.0", "netstandard2.1", "netstandard2.0"];
 }

@@ -128,6 +128,16 @@ public class PublishedLexerRuleTests
         ("toml", TokenClass.NameClass, '[', "a["),
     ];
 
+    /// <summary>A PowerShell type reference ends at its closing bracket; an unfinished reference is not a type token.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task PowerShellTypeReferenceRequiresClosingBracket()
+    {
+        var matcher = FindRule(PowerShellAlias, TokenClass.NameClass, (byte)'[').Match;
+        await Assert.That(matcher("[System.Int32"u8)).IsEqualTo(0);
+        await Assert.That(matcher("[System.Int32]::MaxValue"u8)).IsEqualTo("[System.Int32]"u8.Length);
+    }
+
     /// <summary>Prefix-sensitive rules still reject absent openers when called without first-byte dispatch.</summary>
     /// <param name="alias">Registered lexer.</param>
     /// <param name="tokenClass">Rule classification.</param>
@@ -184,6 +194,32 @@ public class PublishedLexerRuleTests
         var matcher = FindRule(alias, tokenClass, (byte)opener).Match;
         await Assert.That(matcher([])).IsEqualTo(0);
         await Assert.That(matcher("? unrelated token"u8)).IsEqualTo(0);
+    }
+
+    /// <summary>Dollar expansion rules reject incomplete or unrelated input, including when a lexer exposes more than one rule for the same opener.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task DollarExpansionRulesRequireBothSigilAndBody()
+    {
+        string[] aliases = ["bash", "cmake", "makefile"];
+        foreach (var alias in aliases)
+        {
+            await Assert.That(LexerRegistry.Default.TryGet(Encoding.ASCII.GetBytes(alias), out var lexer)).IsTrue();
+            var longest = 0;
+            foreach (var rule in lexer!.States[0])
+            {
+                if (rule.TokenClass != TokenClass.Name || rule.FirstBytes?.Contains((byte)'$') is not true)
+                {
+                    continue;
+                }
+
+                await Assert.That(rule.Match("$"u8)).IsEqualTo(0);
+                await Assert.That(rule.Match("@HOME"u8)).IsEqualTo(0);
+                longest = Math.Max(longest, rule.Match("${HOME} tail"u8));
+            }
+
+            await Assert.That(longest).IsEqualTo("${HOME}"u8.Length);
+        }
     }
 
     /// <summary>Recognized keys and header names are not consumed without their separator.</summary>

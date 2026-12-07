@@ -154,18 +154,16 @@ internal static class NavTreeBuilder
     /// <param name="file">Path of the Markdown file.</param>
     /// <param name="handle">Open handle to the Markdown file.</param>
     /// <param name="length">Size observed before reading the heading.</param>
+    /// <param name="prefix">Bytes already read from the start of the file.</param>
     /// <returns>The first heading text, or an empty array when there is no H1.</returns>
-    internal static byte[] ReadOpenLeafHeading(in FilePath file, SafeFileHandle handle, long length)
+    internal static byte[] ReadOpenLeafHeading(in FilePath file, SafeFileHandle handle, long length, ReadOnlySpan<byte> prefix)
     {
         if (length > Array.MaxLength)
         {
             return MarkdownH1Scanner.FindFirst(File.ReadAllBytes(file)).ToArray();
         }
 
-        Span<byte> buffer = stackalloc byte[HeadingPeekBytes];
-        var read = RandomAccess.Read(handle, length > 0 ? buffer[..(int)Math.Min(buffer.Length, length)] : buffer, 0);
-        ReadOnlySpan<byte> prefix = buffer[..read];
-        if (read == length)
+        if (prefix.Length == length)
         {
             return MarkdownH1Scanner.FindFirst(prefix).ToArray();
         }
@@ -546,16 +544,14 @@ internal static class NavTreeBuilder
                 }
             }
 
-            var flags = FrontmatterFlagReader.Read(file);
-            if ((flags & PageFlags.NotInNav) != 0)
+            var page = ReadLeaf(file, relative, useDirectoryUrls);
+            if (page is null)
             {
                 NavLoggingHelper.LogNavPruned(logger, relative.Value, "frontmatter not_in_nav");
                 continue;
             }
 
-            var title = ResolveLeafTitle(file);
-            var order = ResolveOrder(file);
-            buffer[count] = new(title, relative, false, [], useDirectoryUrls) { Order = order };
+            buffer[count] = page;
             count++;
         }
 
@@ -591,30 +587,35 @@ internal static class NavTreeBuilder
               ?? Path.GetFileName(directory.Value.AsSpan()).HumanizePathName();
     }
 
-    /// <summary>Resolves a leaf title from front-matter, then the first markdown H1, then a humanized file stem.</summary>
+    /// <summary>Reads a leaf's visibility, order and title from one open file.</summary>
     /// <param name="file">Absolute markdown file path.</param>
-    /// <returns>UTF-8 display title bytes.</returns>
-    private static byte[] ResolveLeafTitle(in FilePath file)
-    {
-        var title = FrontmatterTitleReader.ReadBytes(file);
-        if (title is [_, ..])
-        {
-            return title;
-        }
-
-        var heading = ReadLeafHeading(file);
-        return heading is [_, ..]
-            ? heading
-            : Path.GetFileNameWithoutExtension(file.Value.AsSpan()).HumanizePathName();
-    }
-
-    /// <summary>Reads the first Markdown H1 without loading the body when the heading fits in the prefix.</summary>
-    /// <param name="file">Absolute Markdown file path.</param>
-    /// <returns>The heading text, or an empty array when there is no H1.</returns>
-    private static byte[] ReadLeafHeading(in FilePath file)
+    /// <param name="relative">Source-relative page path.</param>
+    /// <param name="useDirectoryUrls">Whether to generate directory-style links.</param>
+    /// <returns>The page, or null when excluded by frontmatter.</returns>
+    private static NavNode? ReadLeaf(in FilePath file, in FilePath relative, bool useDirectoryUrls)
     {
         using var handle = File.OpenHandle(file);
-        return ReadOpenLeafHeading(file, handle, RandomAccess.GetLength(handle));
+        var length = RandomAccess.GetLength(handle);
+        Span<byte> buffer = stackalloc byte[HeadingPeekBytes];
+        var read = RandomAccess.Read(handle, length > 0 ? buffer[..(int)Math.Min(buffer.Length, length)] : buffer, 0);
+        var prefix = buffer[..read];
+
+        // The heading scan can look further than the file-based YAML readers.
+        var frontmatter = prefix[..(int)Math.Min(Math.Min(length, read), YamlByteScanner.FilePrefixLength)];
+        if ((FrontmatterFlagReader.ReadFlags(frontmatter) & PageFlags.NotInNav) != 0)
+        {
+            return null;
+        }
+
+        var title = FrontmatterTitleReader.ParseBytes(frontmatter);
+        if (title is not [_, ..])
+        {
+            var heading = ReadOpenLeafHeading(file, handle, length, prefix);
+            title = heading.Length > 0 ? heading : Path.GetFileNameWithoutExtension(file.Value.AsSpan()).HumanizePathName();
+        }
+
+        var order = FrontmatterOrderReader.TryParse(frontmatter, out var parsed) ? parsed : int.MaxValue;
+        return new(title, relative, false, [], useDirectoryUrls) { Order = order };
     }
 
     /// <summary>Reads the section's index page frontmatter <c>title:</c> field, returning null when missing or unreadable.</summary>

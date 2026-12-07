@@ -31,12 +31,4 @@ internal static partial class ContentLoaderLoggingHelper
         Message =
             "Content loader '{Loader}': skipped an entry — route template '{Template}' references a missing or non-scalar field")]
     internal static partial void LogSkippedEntry(ILogger logger, string loader, string template);
-
-    /// <summary>Logs a fetch failure.</summary>
-    /// <param name="logger">Target logger.</param>
-    /// <param name="loader">Loader name.</param>
-    /// <param name="url">The URL that failed.</param>
-    /// <param name="reason">Failure reason.</param>
-    [LoggerMessage(Level = LogLevel.Error, Message = "Content loader '{Loader}': fetch of {Url} failed — {Reason}")]
-    internal static partial void LogFetchFailed(ILogger logger, string loader, string url, string reason);
 }

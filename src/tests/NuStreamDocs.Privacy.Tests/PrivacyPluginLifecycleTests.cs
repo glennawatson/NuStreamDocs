@@ -5,7 +5,10 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json;
+using CsCheck;
 using NuStreamDocs.Building;
 
 namespace NuStreamDocs.Privacy.Tests;
@@ -42,6 +45,60 @@ public class PrivacyPluginLifecycleTests
 
     /// <summary>Expected Asset Count used by the test cases.</summary>
     private const int ExpectedAssetCount = 2;
+
+    /// <summary>A duplicated remote image has one manifest entry and is downloaded only by a localizing build.</summary>
+    /// <param name="cancellationToken">Cancels builds and local network requests.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task GeneratedLocalizationsMatchPublishedManifestAndAssets(CancellationToken cancellationToken)
+    {
+        const int Samples = 16;
+        const int MaxLength = 16;
+        return Gen.Select(Gen.String[Gen.Char['a', 'z'], 1, MaxLength], Gen.Bool).SampleAsync(
+            async (word, auditOnly) =>
+            {
+                using var fixture = TempSite.Create();
+                await using var server = new LoopbackHttpServer();
+                var filename = $"image-{word}.png";
+                var route = $"/{filename}";
+                var payload = Encoding.UTF8.GetBytes($"image:{word}");
+                server.AddRoute(route, PngContentType, payload);
+                server.Start();
+                var url = server.BaseUrl + filename;
+                var source = $"![one]({url})\n\n![two]({url})";
+                await File.WriteAllTextAsync(Path.Combine(fixture.Root, PageFileName), source, cancellationToken);
+                await new DocBuilder().WithInput(fixture.Root).WithOutput(fixture.Output)
+                    .UsePrivacy(options => options with { AuditOnly = auditOnly }).BuildAsync(cancellationToken);
+                await using var file = File.OpenRead(Path.Combine(fixture.Output, "privacy-audit.json"));
+                using var json = await JsonDocument.ParseAsync(file, cancellationToken: cancellationToken);
+                var urls = json.RootElement.GetProperty("urls"u8);
+                var html = await File.ReadAllTextAsync(Path.Combine(fixture.Output, Path.ChangeExtension(PageFileName, ".html")), cancellationToken);
+                var downloaded = Path.Combine(fixture.Output, AssetsDirectory, ExternalDirectory);
+                if (json.RootElement.GetProperty("auditOnly"u8).GetBoolean() != auditOnly || urls.GetArrayLength() != 1 || urls[0].GetString() != url)
+                {
+                    return false;
+                }
+
+                if (auditOnly)
+                {
+                    return server.HitCountFor(route) == 0 && !Directory.Exists(downloaded) && html.Contains(url, StringComparison.Ordinal);
+                }
+
+                var files = Directory.GetFiles(downloaded);
+                if (files is not [var asset] || server.HitCountFor(route) != 1)
+                {
+                    return false;
+                }
+
+                var bytes = await File.ReadAllBytesAsync(asset, cancellationToken);
+                return bytes.AsSpan().SequenceEqual(payload) && !html.Contains(url, StringComparison.Ordinal)
+                    && html.Contains($"/{AssetsDirectory}/{ExternalDirectory}/{Path.GetFileName(asset)}", StringComparison.Ordinal);
+            },
+            seed: "0000007mYRGG",
+            iter: Samples,
+            threads: 1);
+    }
 
     /// <summary>A markdown page with an absolute <c>img</c> URL ends up referencing the local copy and the asset bytes are present on disk.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
@@ -226,6 +283,45 @@ public class PrivacyPluginLifecycleTests
         await Assert.That(server.HitCountFor(CachedImagePath)).IsEqualTo(1);
         var localized = Directory.GetFiles(Path.Combine(freshOutput, AssetsDirectory, ExternalDirectory));
         await Assert.That(localized).HasSingleItem();
+    }
+
+    /// <summary>A transient failure may retry the first download but cannot cause a clean build to redownload a cached asset.</summary>
+    /// <param name="cancellationToken">Cancels HTTP and filesystem operations.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task GeneratedRetriesFillThePersistentAssetCache(CancellationToken cancellationToken)
+    {
+        const int Samples = 8;
+        const int MaximumName = 18;
+        await Gen.Select(Gen.String[Gen.Char['a', 'z'], 1, MaximumName], Gen.Bool).SampleAsync(
+            async (word, flaky) =>
+            {
+                using var fixture = TempSite.Create();
+                await using var server = new LoopbackHttpServer();
+                var route = $"/image-{word}.png";
+                var payload = Encoding.UTF8.GetBytes($"payload:{word}");
+                var failures = flaky ? 1 : 0;
+                server.AddFlakyRoute(route, PngContentType, payload, failures);
+                server.Start();
+                var docs = Directory.CreateDirectory(Path.Combine(fixture.Root, "docs")).FullName;
+                var cache = Path.Combine(fixture.Root, "cache");
+                var source = $"![{word}]({server.BaseUrl}image-{word}.png)";
+                await File.WriteAllTextAsync(Path.Combine(docs, PageFileName), source, cancellationToken);
+                foreach (var name in new[] { "first", "second" })
+                {
+                    var output = Path.Combine(fixture.Root, name);
+                    var builder = new DocBuilder().WithInput(docs).WithOutput(output)
+                        .UsePrivacy(options => options.WithCacheDirectory(cache) with { MaxRetries = 1, DownloadTimeout = TimeSpan.FromSeconds(DownloadTimeoutSeconds) });
+                    _ = await builder.BuildAsync(cancellationToken);
+                    var assets = Directory.GetFiles(Path.Combine(output, AssetsDirectory, ExternalDirectory));
+                    await Assert.That(assets).HasSingleItem();
+                    var actual = await File.ReadAllBytesAsync(assets[0], cancellationToken);
+                    await Assert.That(actual.AsSpan().SequenceEqual(payload)).IsTrue();
+                    await Assert.That(server.HitCountFor(route)).IsEqualTo(1 + failures);
+                }
+            },
+            iter: Samples,
+            threads: 1);
     }
 
     /// <summary>Polly retry recovers from a one-shot 503 followed by a 200.</summary>

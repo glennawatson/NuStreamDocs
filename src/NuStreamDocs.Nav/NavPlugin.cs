@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.IO.Enumeration;
 using System.IO.Hashing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -30,6 +31,25 @@ public sealed class NavPlugin : IBuildDiscoverPlugin, IPagePostRenderPlugin, INa
 
     /// <summary>PostRender tiebreak ordering nav substitution after the theme shell wrap and TocPlugin.</summary>
     private const int PostRenderTiebreak = 2;
+
+    /// <summary>Filename for section-level navigation overrides.</summary>
+    private const string PagesFilename = ".pages";
+
+    /// <summary>File search pattern for source documents.</summary>
+    private const string MarkdownPattern = "*.md";
+
+    /// <summary>Starting capacity for sorted file stamps.</summary>
+    private const int FirstStampBucket = 16;
+
+    /// <summary>Uses the same filename casing rules as the platform's directory search.</summary>
+    private static readonly bool IgnoreSourceCase = ((ReadOnlySpan<bool>)
+    [
+        OperatingSystem.IsWindows(), OperatingSystem.IsMacOS(), OperatingSystem.IsIOS(),
+        OperatingSystem.IsTvOS(), OperatingSystem.IsMacCatalyst()
+    ]).Contains(true);
+
+    /// <summary>Matches recursive <see cref="Directory.GetFiles(string, string, SearchOption)"/> enumeration rules.</summary>
+    private static readonly EnumerationOptions SourceEnumeration = new() { RecurseSubdirectories = true, IgnoreInaccessible = false, AttributesToSkip = 0 };
 
     /// <summary>Configured option set; captured at registration time.</summary>
     private readonly NavOptions _options;
@@ -261,6 +281,32 @@ public sealed class NavPlugin : IBuildDiscoverPlugin, IPagePostRenderPlugin, INa
         return _tree.Nodes[activeIdx] is { IsSection: false, ParentIndex: NavTree.RootIndex };
     }
 
+    /// <summary>Identifies source snapshots that can reuse their navigation tree.</summary>
+    /// <param name="inputRoot">Absolute docs root.</param>
+    /// <param name="syntheticEntries">Metadata contributed by other discovery plugins.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A fingerprint of the current source files and synthetic entries.</returns>
+    internal static ulong ComputeTreeFingerprint(
+        in DirectoryPath inputRoot,
+        IReadOnlyList<SyntheticNavEntry> syntheticEntries,
+        CancellationToken cancellationToken)
+    {
+        var hasInputDirectory = inputRoot.Exists();
+        if (!hasInputDirectory && syntheticEntries.Count is 0)
+        {
+            return 0UL;
+        }
+
+        XxHash3 hash = new();
+        if (hasInputDirectory)
+        {
+            AppendFileStats(hash, inputRoot, cancellationToken);
+        }
+
+        AppendSyntheticMetadata(hash, syntheticEntries, cancellationToken);
+        return hash.GetCurrentHashAsUInt64();
+    }
+
     /// <summary>Gets the typed nav root; for use from the plugin's own assembly + tests.</summary>
     /// <returns>The nav root, or null when <see cref="DiscoverAsync"/> has not yet run.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -299,59 +345,72 @@ public sealed class NavPlugin : IBuildDiscoverPlugin, IPagePostRenderPlugin, INa
     /// <returns>True for the root landing page.</returns>
     private static bool IsRootIndex(in FilePath relativePath) => relativePath.Value is "index.md" or "index.MD" or "INDEX.md" or "INDEX.MD";
 
-    /// <summary>Identifies source snapshots that can reuse their navigation tree.</summary>
-    /// <param name="inputRoot">Absolute docs root.</param>
-    /// <param name="syntheticEntries">Metadata contributed by other discovery plugins.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>A fingerprint of the current source files and synthetic entries.</returns>
-    private static ulong ComputeTreeFingerprint(
-        in DirectoryPath inputRoot,
-        IReadOnlyList<SyntheticNavEntry> syntheticEntries,
-        CancellationToken cancellationToken)
-    {
-        var hasInputDirectory = inputRoot.Exists();
-        if (!hasInputDirectory && syntheticEntries.Count is 0)
-        {
-            return 0UL;
-        }
-
-        XxHash3 hash = new();
-        if (hasInputDirectory)
-        {
-            AppendFileStats(hash, inputRoot, "*.md", cancellationToken);
-            AppendFileStats(hash, inputRoot, ".pages", cancellationToken);
-        }
-
-        AppendSyntheticMetadata(hash, syntheticEntries, cancellationToken);
-        return hash.GetCurrentHashAsUInt64();
-    }
-
     /// <summary>Adds matching source files to the navigation fingerprint.</summary>
     /// <param name="hash">Fingerprint accumulator.</param>
     /// <param name="root">Absolute docs root.</param>
-    /// <param name="pattern">Filename pattern.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     private static void AppendFileStats(
         XxHash3 hash,
         in DirectoryPath root,
-        GlobPattern pattern,
         CancellationToken cancellationToken)
     {
-        var files = Directory.GetFiles(root, pattern.Value, SearchOption.AllDirectories);
-        Array.Sort(files, StringComparer.Ordinal);
-        Span<long> stamp = stackalloc long[3];
-        for (var i = 0; i < files.Length; i++)
+        var files = new FileSystemEnumerable<SourceStamp>(
+            root,
+            static (ref entry) => new(entry.ToSpecifiedFullPath(), entry.LastWriteTimeUtc.UtcTicks, entry.Length, IsPagesFile(entry.FileName)),
+            SourceEnumeration)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            FileInfo info = new(files[i]);
-            var path = files[i].AsSpan();
-            stamp[0] = path.Length;
-            stamp[1] = info.LastWriteTimeUtc.Ticks;
-            stamp[2] = info.Length;
-            hash.Append(MemoryMarshal.AsBytes(stamp));
-            hash.Append(MemoryMarshal.AsBytes(path));
+            ShouldIncludePredicate = static (ref entry) => !entry.IsDirectory
+                && (FileSystemName.MatchesWin32Expression(MarkdownPattern, entry.FileName, IgnoreSourceCase) || IsPagesFile(entry.FileName)),
+        };
+        var pool = ArrayPool<SourceStamp>.Shared;
+        var stamps = pool.Rent(FirstStampBucket);
+        try
+        {
+            var count = 0;
+            foreach (var file in files)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (count == stamps.Length)
+                {
+                    var larger = pool.Rent(checked(count + 1));
+                    stamps.CopyTo(larger, 0);
+                    pool.Return(stamps, clearArray: true);
+                    stamps = larger;
+                }
+
+                stamps[count] = file;
+                count++;
+            }
+
+            var ordered = stamps.AsSpan(0, count);
+
+            // The fingerprint lists Markdown first, then .pages, each in ordinal path order.
+            ordered.Sort(static (left, right) => left.IsPages == right.IsPages
+                ? string.CompareOrdinal(left.Path, right.Path)
+                : left.IsPages.CompareTo(right.IsPages));
+            Span<long> stamp = stackalloc long[3];
+            foreach (ref readonly var file in ordered)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var path = file.Path.AsSpan();
+                stamp[0] = path.Length;
+                stamp[1] = file.LastWriteUtcTicks;
+                stamp[2] = file.Length;
+                hash.Append(MemoryMarshal.AsBytes(stamp));
+                hash.Append(MemoryMarshal.AsBytes(path));
+            }
+        }
+        finally
+        {
+            pool.Return(stamps, clearArray: true);
         }
     }
+
+    /// <summary>Checks for a section override using platform casing rules.</summary>
+    /// <param name="name">Filename without the directory.</param>
+    /// <returns>Whether the file is a section override.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsPagesFile(ReadOnlySpan<char> name) => FileSystemName.MatchesWin32Expression(PagesFilename, name, IgnoreSourceCase);
 
     /// <summary>Adds the provider entries to the navigation fingerprint.</summary>
     /// <param name="hash">Fingerprint accumulator.</param>
@@ -584,4 +643,11 @@ public sealed class NavPlugin : IBuildDiscoverPlugin, IPagePostRenderPlugin, INa
         var written = EncodePageUrlBytes(relativePath, _useDirectoryUrls, urlBuffer);
         return _urlIndex!.TryGetValueByUtf8(urlBuffer[..written], out var activeIdx) ? activeIdx : -1;
     }
+
+    /// <summary>Metadata of a matching file captured while enumerating its directory.</summary>
+    /// <param name="Path">Path in the format requested by the caller.</param>
+    /// <param name="LastWriteUtcTicks">Last write timestamp.</param>
+    /// <param name="Length">File length in bytes.</param>
+    /// <param name="IsPages">Whether this is a section override.</param>
+    private readonly record struct SourceStamp(string Path, long LastWriteUtcTicks, long Length, bool IsPages);
 }

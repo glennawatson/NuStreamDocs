@@ -18,6 +18,10 @@ internal static class SqliteBindScript
                                               (function () {
                                                 "use strict";
 
+                                                var bindScript = document.currentScript;
+                                                var siteRoot = new URL(bindScript.dataset.searchRoot || "../../", bindScript.src);
+                                                function siteUrl(path) { return new URL(path.replace(/^\/+/, ""), siteRoot).href; }
+
                                                 /* Maximum results displayed in the dropdown. */
                                                 var MAX_RESULTS = 20;
 
@@ -25,9 +29,9 @@ internal static class SqliteBindScript
                                                 var REQUEST_CHUNK_SIZE = 4096;
 
                                                 /* Served paths of the vendored runtime files (see SqliteSearchPlugin.StaticAssets). */
-                                                var LOADER_URL = "/assets/javascripts/sql.js-httpvfs.js";
-                                                var WORKER_URL = "/assets/javascripts/sqlite.worker.js";
-                                                var WASM_URL = "/assets/javascripts/sql-wasm.wasm";
+                                                var LOADER_URL = new URL("sql.js-httpvfs.js", bindScript.src).href;
+                                                var WORKER_URL = new URL("sqlite.worker.js", bindScript.src).href;
+                                                var WASM_URL = new URL("sql-wasm.wasm", bindScript.src).href;
 
                                                 var QUERY_SQL =
                                                   "SELECT url, title, " +
@@ -109,7 +113,7 @@ internal static class SqliteBindScript
 
                                                   var indexMeta = document.querySelector("meta[name=\"nustreamdocs:search-index\"]");
                                                   if (!indexMeta || !indexMeta.content) { return; }
-                                                  var dbUrl = indexMeta.content;
+                                                  var dbUrl = siteUrl(indexMeta.content);
 
                                                   var sectionPriorities = parseSectionPriorities();
 
@@ -138,7 +142,7 @@ internal static class SqliteBindScript
 
                                                     var link = document.createElement("a");
                                                     link.className = "md-search__link";
-                                                    link.href = row.url;
+                                                    link.href = siteUrl(row.url);
 
                                                     var title = document.createElement("span");
                                                     title.className = "md-search__title";
@@ -163,10 +167,10 @@ internal static class SqliteBindScript
                                                   }
 
                                                   function runQuery(db, matchExpr, rawInput) {
-                                                    return db.query(QUERY_SQL, matchExpr, MAX_RESULTS).catch(function () {
+                                                    return db.query(QUERY_SQL, [matchExpr, MAX_RESULTS]).catch(function () {
                                                       /* The user typed something that isn't a valid FTS5 expression — retry as a quoted phrase. */
                                                       var phrase = '"' + String(rawInput).replace(/"/g, '""') + '"';
-                                                      return db.query(QUERY_SQL, phrase, MAX_RESULTS);
+                                                      return db.query(QUERY_SQL, [phrase, MAX_RESULTS]);
                                                     });
                                                   }
 

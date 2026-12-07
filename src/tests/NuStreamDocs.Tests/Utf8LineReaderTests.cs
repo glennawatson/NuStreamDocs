@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Text;
+using CsCheck;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Tests;
@@ -18,6 +19,33 @@ public class Utf8LineReaderTests
 
     /// <summary>Expected Line Count used by the test cases.</summary>
     private const int ExpectedLineCount = 2;
+
+    /// <summary>Nonseekable reads retain every Unicode line, including lines that span buffer refills.</summary>
+    /// <param name="cancellationToken">Cancels stream reads.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task GeneratedForwardOnlyReadsPreserveLineBoundaries(CancellationToken cancellationToken)
+    {
+        const int Samples = 40;
+        const int MaxLines = 9;
+        const int MaxPadding = 10_000;
+        await Gen.Select(Gen.Int[0, MaxPadding].Array[1, MaxLines], Gen.Bool).SampleAsync(
+            async (lengths, crlf) =>
+            {
+                var model = new string[lengths.Length];
+                for (var i = 0; i < model.Length; i++)
+                {
+                    model[i] = $"{new string('é', lengths[i])}🎶{i}";
+                }
+
+                var text = string.Join(crlf ? "\r\n" : "\n", model);
+                await using var stream = new ForwardOnlyStream(Encoding.UTF8.GetBytes(text));
+                var lines = await ReadAll(stream, cancellationToken);
+                await Assert.That(lines.AsSpan().SequenceEqual(model)).IsTrue();
+            },
+            iter: Samples,
+            threads: 1);
+    }
 
     /// <summary>LF and CR-LF terminators are both stripped from the returned slice.</summary>
     /// <param name="source">Source text.</param>

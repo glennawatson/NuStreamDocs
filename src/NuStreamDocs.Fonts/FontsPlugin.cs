@@ -94,8 +94,9 @@ public sealed class FontsPlugin : IBuildConfigurePlugin, IStaticAssetProvider, I
     {
         if (_options.Faces is [] || !IsLastFontsPlugin(context.Plugins))
         {
-            // When several FontsPlugin instances are registered — e.g. a Material theme registered its
-            // default set and the site overrode it with UseFonts(...) — only the last one does the work.
+            // A previously active instance must not republish its old files or links after an override.
+            _staticAssets = [];
+            _headExtra = [];
             return;
         }
 

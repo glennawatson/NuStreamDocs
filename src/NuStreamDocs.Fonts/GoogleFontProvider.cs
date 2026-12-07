@@ -2,7 +2,10 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
+using System.Globalization;
 using System.Text;
+using System.Text.Unicode;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Fonts;
@@ -12,6 +15,18 @@ public sealed class GoogleFontProvider : IFontProvider
 {
     /// <summary>Shared instance.</summary>
     public static readonly GoogleFontProvider Instance = new();
+
+    /// <summary>Query prefix before the decoded family name.</summary>
+    private const string StylesheetPrefix = "https://fonts.googleapis.com/css2?family=";
+
+    /// <summary>Query key after the weight list.</summary>
+    private const string DisplayPrefix = "&display=";
+
+    /// <summary>Length of a style digit and comma.</summary>
+    private const int StyleWidth = 2;
+
+    /// <summary>Number of style values when italics are requested.</summary>
+    private const int ItalicAxisCount = 2;
 
     /// <summary>Initializes a new instance of the <see cref="GoogleFontProvider"/> class.</summary>
     private GoogleFontProvider()
@@ -72,9 +87,9 @@ public sealed class GoogleFontProvider : IFontProvider
     /// <returns>The stylesheet URL.</returns>
     internal static ApiCompatString BuildStylesheetUrl(in FontFace face)
     {
-        var sb = new StringBuilder("https://fonts.googleapis.com/css2?family=");
-        _ = sb.Append(Encoding.UTF8.GetString(face.FamilyBytes).Replace(' ', '+'));
-
+        var family = face.FamilyBytes;
+        ArgumentNullException.ThrowIfNull(family);
+        var familyLength = FamilyCharacterCount(family);
         var hasItalic = false;
         for (var i = 0; i < face.Styles.Length; i++)
         {
@@ -83,29 +98,103 @@ public sealed class GoogleFontProvider : IFontProvider
 
         var weights = face.Weights;
         Array.Sort(weights);
-        _ = sb.Append(hasItalic ? ":ital,wght@" : ":wght@");
-        var first = true;
-        for (var ital = 0; ital <= (hasItalic ? 1 : 0); ital++)
+        var format = NumberFormatInfo.CurrentInfo;
+        var axis = hasItalic ? ":ital,wght@" : ":wght@";
+        var display = DisplayToken(face.Display);
+        var selectors = SelectorLength(weights, hasItalic, format.NegativeSign.Length);
+        var length = StylesheetPrefix.Length + familyLength + axis.Length + selectors + DisplayPrefix.Length + display.Length;
+        return string.Create(length, (family, familyLength, axis, hasItalic, weights, format, display), static (url, state) =>
         {
-            for (var w = 0; w < weights.Length; w++)
+            StylesheetPrefix.AsSpan().CopyTo(url);
+            var name = url.Slice(StylesheetPrefix.Length, state.familyLength);
+            _ = Utf8.ToUtf16(state.family, name, out _, out _);
+            name.Replace(' ', '+');
+            var remaining = url[(StylesheetPrefix.Length + name.Length)..];
+            state.axis.AsSpan().CopyTo(remaining);
+            remaining = remaining[state.axis.Length..];
+            var written = WriteSelectors(remaining, state.weights, state.hasItalic, state.format);
+            DisplayPrefix.AsSpan().CopyTo(remaining[written..]);
+            state.display.AsSpan().CopyTo(remaining[(written + DisplayPrefix.Length)..]);
+        });
+    }
+
+    /// <summary>Counts UTF-16 characters without allocating a decoder fallback for malformed UTF-8.</summary>
+    /// <param name="remaining">Family name bytes.</param>
+    /// <returns>UTF-16 length after replacement.</returns>
+    private static int FamilyCharacterCount(ReadOnlySpan<byte> remaining)
+    {
+        if (Ascii.IsValid(remaining))
+        {
+            return remaining.Length;
+        }
+
+        const int ChunkCapacity = 256;
+        Span<char> scratch = stackalloc char[ChunkCapacity];
+        var count = 0;
+        OperationStatus status;
+        do
+        {
+            status = Utf8.ToUtf16(remaining, scratch, out var read, out var written);
+            count += written;
+            remaining = remaining[read..];
+        }
+        while (status == OperationStatus.DestinationTooSmall);
+
+        return count;
+    }
+
+    /// <summary>Counts the characters in the semicolon-delimited weight and style selectors.</summary>
+    /// <param name="weights">Weights to include.</param>
+    /// <param name="hasItalic">Whether to include both style axes.</param>
+    /// <param name="negativeSignLength">Length of the culture's negative sign.</param>
+    /// <returns>The selector length.</returns>
+    private static int SelectorLength(ReadOnlySpan<int> weights, bool hasItalic, int negativeSignLength)
+    {
+        var digits = 0;
+        foreach (var weight in weights)
+        {
+            digits += StringCompose.DecimalDigitCount(weight);
+            if (weight < 0)
             {
-                if (!first)
-                {
-                    _ = sb.Append(';');
-                }
-
-                first = false;
-                if (hasItalic)
-                {
-                    _ = sb.Append(ital).Append(',');
-                }
-
-                _ = sb.Append(weights[w]);
+                // DecimalDigitCount counts one character for the invariant sign.
+                digits += negativeSignLength - 1;
             }
         }
 
-        _ = sb.Append("&display=").Append(DisplayToken(face.Display));
-        return sb.ToString();
+        var styles = hasItalic ? ItalicAxisCount : 1;
+        var items = weights.Length * styles;
+        return (digits * styles) + (hasItalic ? items * StyleWidth : 0) + Math.Max(0, items - 1);
+    }
+
+    /// <summary>Writes the selectors in CSS2 query order.</summary>
+    /// <param name="destination">URL storage, including room for the footer.</param>
+    /// <param name="weights">Sorted weights.</param>
+    /// <param name="hasItalic">Whether to emit both style values.</param>
+    /// <param name="format">Number format to use for weights.</param>
+    /// <returns>Characters written, excluding the last semicolon.</returns>
+    private static int WriteSelectors(Span<char> destination, ReadOnlySpan<int> weights, bool hasItalic, NumberFormatInfo format)
+    {
+        var written = 0;
+        for (var italic = 0; italic <= (hasItalic ? 1 : 0); italic++)
+        {
+            foreach (var weight in weights)
+            {
+                if (hasItalic)
+                {
+                    destination[written] = (char)('0' + italic);
+                    destination[written + 1] = ',';
+                    written += StyleWidth;
+                }
+
+                _ = weight.TryFormat(destination[written..], out var count, provider: format);
+                written += count;
+                destination[written] = ';';
+                written++;
+            }
+        }
+
+        // The first character of the footer replaces the last semicolon.
+        return Math.Max(0, written - 1);
     }
 
     /// <summary>Returns whether a parsed block's subset name is one the caller asked for; an unlabeled block is always kept.</summary>

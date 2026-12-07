@@ -76,8 +76,10 @@ public static class LinkExtractor
             var count = 0;
             var cursor = 0;
             while (cursor < html.Length
-                   && Utf8HtmlScanner.TryFindNextHeadingOpen(html, cursor, out var tagStart, out var tagEnd, out _))
+                   && Utf8HtmlScanner.TryFindNextHeadingOpen(html[cursor..], 0, out var localStart, out var localEnd, out _))
             {
+                var tagStart = cursor + localStart;
+                var tagEnd = cursor + localEnd;
                 var openTag = html[tagStart..tagEnd];
                 var (idLocal, idLen) = Utf8HtmlScanner.FindAttributeValue(openTag, "id"u8);
                 if (idLen > 0)

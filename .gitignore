@@ -81,6 +81,7 @@ dlldata.c
 
 # Benchmark Results
 BenchmarkDotNet.Artifacts/
+src/benchmarks/NuStreamDocs.Benchmarks/.bdn/
 
 # .NET Core
 project.lock.json

@@ -19,6 +19,54 @@ public class CommonModelFuzzTests
     /// <summary>Maximum generated component length.</summary>
     private const int NameLength = 24;
 
+    /// <summary>Every required fragment rejects null instead of silently becoming an empty span.</summary>
+    [Test]
+    public void StringCompositionRejectsMissingFragments()
+    {
+        const int TwoParts = 2;
+        const int ThreeParts = 3;
+        const int FourParts = 4;
+        const int MaximumParts = 5;
+        var fragments = new string[MaximumParts];
+        for (var count = TwoParts; count <= MaximumParts; count++)
+        {
+            for (var missing = 0; missing < count; missing++)
+            {
+                Array.Fill(fragments, string.Empty);
+                fragments[missing] = null!;
+                _ = Assert.Throws<NullReferenceException>(() => GC.KeepAlive(count switch
+                {
+                    TwoParts => StringCompose.Concat(fragments[0], fragments[1]),
+                    ThreeParts => StringCompose.Concat(fragments[0], fragments[1], fragments[2]),
+                    FourParts => StringCompose.Concat(fragments[0], fragments[1], fragments[2], fragments[3]),
+                    _ => StringCompose.Concat(fragments[0], fragments[1], fragments[2], fragments[3], fragments[4]),
+                }));
+            }
+        }
+    }
+
+    /// <summary>Two to five fragments preserve every character and never return a caller's nonempty fragment.</summary>
+    [Test]
+    public void StringCompositionPreservesFragmentsAndOwnsItsResult()
+    {
+        var fragment = Gen.String[Gen.Char, 0, NameLength];
+        Gen.Select(fragment, fragment, fragment, fragment, fragment).Sample(
+            static sample =>
+            {
+                var (a, b, c, d, e) = sample;
+                var two = StringCompose.Concat(a, b);
+                var three = StringCompose.Concat(a, b, c);
+                var four = StringCompose.Concat(a, b, c, d);
+                var five = StringCompose.Concat(a, b, c, d, e);
+                return two == $"{a}{b}" && three == $"{a}{b}{c}" && four == $"{a}{b}{c}{d}" && five == $"{a}{b}{c}{d}{e}"
+                    && (a.Length == 0 || (!ReferenceEquals(StringCompose.Concat(a, string.Empty), a)
+                        && !ReferenceEquals(StringCompose.Concat(string.Empty, a, string.Empty), a)
+                        && !ReferenceEquals(StringCompose.Concat(string.Empty, string.Empty, a, string.Empty), a)
+                        && !ReferenceEquals(StringCompose.Concat(string.Empty, string.Empty, string.Empty, a, string.Empty), a)));
+            },
+            iter: Samples);
+    }
+
     /// <summary>Relative paths preserve the component order and use forward slashes on every platform.</summary>
     [Test]
     public void RelativeFilesPreserveNamesAndDirectoryOrder()

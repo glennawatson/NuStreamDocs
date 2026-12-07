@@ -5,6 +5,8 @@
 using System.Runtime.CompilerServices;
 using NuStreamDocs.Common;
 using SourceDocParser;
+using SourceDocParser.Zensical.Options;
+using SourceDocParser.Zensical.Routing;
 
 namespace NuStreamDocs.CSharpApiGenerator;
 
@@ -32,6 +34,42 @@ public sealed record CSharpApiGeneratorOptions(
 {
     /// <summary>Gets the default subdirectory name for emit-mode reference pages.</summary>
     public static PathSegment DefaultOutputSubdirectory => new("api");
+
+    /// <summary>Gets the default Microsoft Learn base URL used for unwalked BCL type links.</summary>
+    public static UrlPath DefaultMicrosoftLearnBaseUrl => new(ZensicalEmitterOptions.DefaultMicrosoftLearnBaseUrl);
+
+    /// <summary>Gets the page-splitting layout used to emit API reference pages. Defaults to <see cref="ZensicalPageLayout.MemberPages"/>.</summary>
+    public ZensicalPageLayout Layout { get; init; } = ZensicalPageLayout.MemberPages;
+
+    /// <summary>Gets the presentation style for members rendered inline on type, category, namespace, or package pages. Defaults to <see cref="ZensicalInlineMemberStyle.Expanded"/>.</summary>
+    public ZensicalInlineMemberStyle InlineMemberStyle { get; init; } = ZensicalInlineMemberStyle.Expanded;
+
+    /// <summary>
+    /// Gets the minimum overload-group count on a type before <see cref="ZensicalPageLayout.MemberPages"/>
+    /// or <see cref="ZensicalPageLayout.MemberKindPages"/> splits members onto subpages.
+    /// </summary>
+    public int MinimumMembersForSeparatePages { get; init; }
+
+    /// <summary>
+    /// Gets an optional upper bound on total emitted API pages; when exceeded, the planner steps
+    /// to a coarser layout that fits within the budget.
+    /// </summary>
+    public int? MaxPages { get; init; }
+
+    /// <summary>Gets a value indicating whether types and members marked <c>[Obsolete]</c> are excluded from output.</summary>
+    public bool ExcludeObsolete { get; init; }
+
+    /// <summary>Gets a value indicating whether Mermaid class-hierarchy diagrams are emitted on documented types. Defaults to <see langword="true"/>.</summary>
+    public bool IncludeHierarchyDiagrams { get; init; } = true;
+
+    /// <summary>Gets a value indicating whether emitted API pages participate in client-side search indexing. Defaults to <see langword="true"/>.</summary>
+    public bool IncludeInSearch { get; init; } = true;
+
+    /// <summary>Gets the base URL used to mint Microsoft Learn cross-links for unwalked BCL types.</summary>
+    public UrlPath MicrosoftLearnBaseUrl { get; init; } = DefaultMicrosoftLearnBaseUrl;
+
+    /// <summary>Gets the ordered assembly-prefix routing rules mapping assemblies to output package folders.</summary>
+    public PackageRoutingRule[] PackageRouting { get; init; } = [];
 
     /// <summary>Builds an options record for one or more input shapes using <see cref="DefaultOutputSubdirectory"/> and <see cref="CSharpApiGeneratorMode.EmitMarkdown"/>.</summary>
     /// <param name="inputs">One or more input shapes.</param>
@@ -87,9 +125,23 @@ public sealed record CSharpApiGeneratorOptions(
     public static CSharpApiGeneratorOptions FromSource(IAssemblySource source) =>
         From(new CustomInput(source));
 
-    /// <summary>Throws when the input shape's required fields are empty or whitespace.</summary>
-    /// <exception cref="ArgumentException">When a required string field is null, empty, or whitespace.</exception>
-    /// <exception cref="ArgumentNullException">When <see cref="Inputs"/> or any of its required reference fields are null.</exception>
+    /// <summary>Creates the <see cref="ZensicalEmitterOptions"/> corresponding to this configuration.</summary>
+    /// <returns>A configured <see cref="ZensicalEmitterOptions"/> instance.</returns>
+    public ZensicalEmitterOptions ToEmitterOptions() =>
+        new(PackageRouting, MicrosoftLearnBaseUrl.Value, IncludeInSearch)
+        {
+            Layout = Layout,
+            InlineMemberStyle = InlineMemberStyle,
+            MinimumMembersForSeparatePages = MinimumMembersForSeparatePages,
+            MaxPages = MaxPages,
+            ExcludeObsolete = ExcludeObsolete,
+            IncludeHierarchyDiagrams = IncludeHierarchyDiagrams,
+        };
+
+    /// <summary>Throws when the input shape or emitter settings are invalid.</summary>
+    /// <exception cref="ArgumentException">When a required field is null, empty, or whitespace.</exception>
+    /// <exception cref="ArgumentNullException">When <see cref="Inputs"/> or <see cref="PackageRouting"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">When layout, inline style, member threshold, or page budget is out of range.</exception>
     public void Validate()
     {
         if (OutputMarkdownSubdirectory.IsEmpty)
@@ -107,6 +159,45 @@ public sealed record CSharpApiGeneratorOptions(
         for (var i = 0; i < Inputs.Length; i++)
         {
             ValidateInput(Inputs[i]);
+        }
+
+        ValidateEmitterSettings(this);
+    }
+
+    /// <summary>Validates emitter layout, budget, URL, and routing rules.</summary>
+    /// <param name="options">Options to validate.</param>
+    /// <exception cref="ArgumentException">When <see cref="MicrosoftLearnBaseUrl"/> or a routing rule field is empty or whitespace.</exception>
+    /// <exception cref="ArgumentNullException">When <see cref="PackageRouting"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">When layout, inline style, member threshold, or page budget is out of range.</exception>
+    private static void ValidateEmitterSettings(CSharpApiGeneratorOptions options)
+    {
+        if (options.Layout is < ZensicalPageLayout.MemberPages or > ZensicalPageLayout.PackagePages)
+        {
+            throw new ArgumentOutOfRangeException(nameof(Layout), options.Layout, "Unsupported page layout.");
+        }
+
+        if (options.InlineMemberStyle is < ZensicalInlineMemberStyle.Expanded or > ZensicalInlineMemberStyle.Collapsible)
+        {
+            throw new ArgumentOutOfRangeException(nameof(InlineMemberStyle), options.InlineMemberStyle, "Unsupported inline member style.");
+        }
+
+        ArgumentOutOfRangeException.ThrowIfNegative(options.MinimumMembersForSeparatePages, nameof(MinimumMembersForSeparatePages));
+        if (options.MaxPages is { } maxPages)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxPages, 0, nameof(MaxPages));
+        }
+
+        if (options.MicrosoftLearnBaseUrl.IsEmpty)
+        {
+            throw new ArgumentException("MicrosoftLearnBaseUrl must be non-empty.", nameof(MicrosoftLearnBaseUrl));
+        }
+
+        ArgumentNullException.ThrowIfNull(options.PackageRouting, nameof(PackageRouting));
+        for (var i = 0; i < options.PackageRouting.Length; i++)
+        {
+            var rule = options.PackageRouting[i];
+            ArgumentException.ThrowIfNullOrWhiteSpace(rule.FolderName);
+            ArgumentException.ThrowIfNullOrWhiteSpace(rule.AssemblyPrefix);
         }
     }
 

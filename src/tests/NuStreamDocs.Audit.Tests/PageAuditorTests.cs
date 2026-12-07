@@ -34,6 +34,54 @@ public class PageAuditorTests
         await Assert.That(rules).Contains(AuditRule.ImageMissingDimensions);
     }
 
+    /// <summary>HTML tags, attributes and refresh directives match regardless of ASCII case or quote style.</summary>
+    /// <param name="body">HTML fragment under test.</param>
+    /// <param name="expected">Expected findings in audit order.</param>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    [Arguments("<IMG>", new[] { AuditRule.ImageMissingAlt, AuditRule.ImageMissingDimensions })]
+    [Arguments("<INPUT><SeLeCt></SeLeCt><TEXTAREA></TEXTAREA>", new[] { AuditRule.UnlabeledFormControl, AuditRule.UnlabeledFormControl, AuditRule.UnlabeledFormControl })]
+    [Arguments("<img><META CONTENT='0;url=next' HTTP-EQUIV = 'ReFrEsH'>", new AuditRule[0])]
+    [Arguments("<img><meta http-equiv=REFRESH>", new AuditRule[0])]
+    [Arguments("<a href='/x'><IMG ALT='' WIDTH='1' HEIGHT='1'></a><button><SVG></SVG></button>", new AuditRule[0])]
+    [Arguments("<button><i ARIA-LABEL='Save'></i></button><INPUT ID='x'><LABEL FOR='x'>X</LABEL>", new AuditRule[0])]
+    [Arguments("<ScRiPt>const ignored = '<IMG>';</SCRIPT><TEXTAREA title='Edit'></textarea><IMG>", new[] { AuditRule.ImageMissingAlt, AuditRule.ImageMissingDimensions })]
+    public async Task MatchesHtmlNamesAndRedirectSyntax(string body, AuditRule[] expected) =>
+        await Assert.That(RulesFor(Wrap(body)).SequenceEqual(expected)).IsTrue();
+
+    /// <summary>A page without tags or beginning with a real refresh declaration has no findings.</summary>
+    /// <param name="html">The whole page, without a document wrapper.</param>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    [Arguments("Text and <!-- <img> -->")]
+    [Arguments("<MeTa http-equiv='refresh'><IMG>")]
+    public async Task TaglessPagesAndLeadingRedirectsHaveNoFindings(string html)
+    {
+        var findings = PageAuditor.Audit("redirect.html", Encoding.UTF8.GetBytes(html), AuditOptions.Default);
+        await Assert.That(ReferenceEquals(findings, Array.Empty<AuditDiagnostic>())).IsTrue();
+    }
+
+    /// <summary>Returning and reusing temporary storage does not change an earlier page's findings.</summary>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    public async Task ManyFindingsStayInOrderAndBelongToTheOriginalPage()
+    {
+        const int Images = 100;
+        const int FindingsPerImage = 2;
+        var html = Encoding.UTF8.GetBytes(Wrap(string.Concat(Enumerable.Repeat("<img>", Images))));
+        var first = PageAuditor.Audit("first.html", html, AuditOptions.Default);
+        var second = PageAuditor.Audit("second.html", html, AuditOptions.Default);
+        await Assert.That(first.Length).IsEqualTo(Images * FindingsPerImage);
+        await Assert.That(second.Length).IsEqualTo(first.Length);
+        await Assert.That(Array.TrueForAll(first, static finding => finding.Page.Value == "first.html")).IsTrue();
+        await Assert.That(Array.TrueForAll(second, static finding => finding.Page.Value == "second.html")).IsTrue();
+        for (var index = 0; index < first.Length; index += FindingsPerImage)
+        {
+            await Assert.That(first[index].Rule).IsEqualTo(AuditRule.ImageMissingAlt);
+            await Assert.That(first[index + 1].Rule).IsEqualTo(AuditRule.ImageMissingDimensions);
+        }
+    }
+
     /// <summary>An explicit empty alt and an aspect-ratio style suppress the image lints.</summary>
     /// <returns>Async test.</returns>
     [Test]

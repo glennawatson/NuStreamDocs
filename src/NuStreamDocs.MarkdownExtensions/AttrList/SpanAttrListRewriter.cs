@@ -35,12 +35,20 @@ internal static class SpanAttrListRewriter
     /// <param name="writer">Destination.</param>
     internal static void Rewrite(ReadOnlySpan<byte> source, IBufferWriter<byte> writer)
     {
-        if (LinkReferenceRewriter.MayContainReferences(source))
+        PageBuilderRental rental = default;
+        try
         {
-            source = LinkReferenceRewriter.Rewrite(source);
-        }
+            if (LinkReferenceRewriter.TryRewriteToRental(source, ref rental))
+            {
+                source = rental.Writer.WrittenSpan;
+            }
 
-        CodeAwareRewriter.Run(source, writer, TryRewrite);
+            CodeAwareRewriter.Run(source, writer, TryRewrite);
+        }
+        finally
+        {
+            rental.Dispose();
+        }
     }
 
     /// <summary>Copies escapes and raw tags intact, or rewrites a bracketed span at the cursor.</summary>

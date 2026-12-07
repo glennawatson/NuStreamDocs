@@ -11,6 +11,9 @@ namespace NuStreamDocs.MarkdownExtensions.Tests;
 /// <summary>Behavior tests for <c>MarkRewriter</c>.</summary>
 public class MarkRewriterTests
 {
+    /// <summary>Opening HTML tag emitted for a mark.</summary>
+    private const string OpeningTag = "<mark>";
+
     /// <summary>A matched <c>==text==</c> span becomes a <c>&lt;mark&gt;</c> element.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -27,7 +30,7 @@ public class MarkRewriterTests
     {
         var output = Rewrite("```\nx ==y== z\n```\n");
         await Assert.That(output).Contains("x ==y== z");
-        await Assert.That(output).DoesNotContain("<mark>");
+        await Assert.That(output).DoesNotContain(OpeningTag);
     }
 
     /// <summary>Mark tokens inside an inline-code span are left untouched.</summary>
@@ -36,7 +39,7 @@ public class MarkRewriterTests
     public async Task IgnoresInlineCodeSpans()
     {
         var output = Rewrite("call `foo ==bar== baz` ok");
-        await Assert.That(output).DoesNotContain("<mark>");
+        await Assert.That(output).DoesNotContain(OpeningTag);
     }
 
     /// <summary>An unmatched <c>==</c> opener is left as plain text.</summary>
@@ -46,6 +49,27 @@ public class MarkRewriterTests
     {
         var output = Rewrite("just == text without a closer");
         await Assert.That(output).IsEqualTo("just == text without a closer");
+    }
+
+    /// <summary>Only matched marks split literal runs, including inline and fenced code.</summary>
+    /// <param name="source">Markdown input.</param>
+    /// <param name="expected">Expected rewritten text.</param>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    [Arguments("", "")]
+    [Arguments("==one====two==", "<mark>one</mark><mark>two</mark>")]
+    [Arguments("α=1~2\n~~~\n==skip==\n~~~\n`==skip==` ==猫==!", "α=1~2\n~~~\n==skip==\n~~~\n`==skip==` <mark>猫</mark>!")]
+    public async Task PreservesInterveningLiteralRuns(string source, string expected) =>
+        await Assert.That(Rewrite(source)).IsEqualTo(expected);
+
+    /// <summary>A mark can span writer segments without losing its content or closing tag.</summary>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    public async Task WritesMarkAcrossBufferBoundary()
+    {
+        var sink = new ArrayBufferWriter<byte>(OpeningTag.Length);
+        MarkRewriter.Rewrite("==猫=="u8, sink);
+        await Assert.That(sink.WrittenSpan.SequenceEqual("<mark>猫</mark>"u8)).IsTrue();
     }
 
     /// <summary>Marks finish on the same line with a full closing run.</summary>

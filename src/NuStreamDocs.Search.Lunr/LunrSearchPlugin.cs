@@ -74,7 +74,7 @@ public sealed class LunrSearchPlugin : SearchPluginBase, IStaticAssetProvider
     /// <summary>Gets the script tags that load the Lunr runtime and search bindings.</summary>
     private static ReadOnlySpan<byte> HeadExtraBytes => """
            <script src="/assets/javascripts/lunr.min.js" defer></script>
-           <script src="/assets/javascripts/lunr-bind.js" defer></script>
+           <script src="/assets/javascripts/lunr-bind.js" data-search-root="../../" defer></script>
            """u8;
 
     /// <summary>Writes compression sidecars when the index is present and compression is enabled.</summary>

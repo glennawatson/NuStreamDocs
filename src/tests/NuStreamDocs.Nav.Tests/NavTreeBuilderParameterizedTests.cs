@@ -4,6 +4,7 @@
 
 using System.Text;
 using NuStreamDocs.Common;
+using NuStreamDocs.Yaml;
 
 namespace NuStreamDocs.Nav.Tests;
 
@@ -122,6 +123,21 @@ public class NavTreeBuilderParameterizedTests
         await Assert.That(Encoding.UTF8.GetString(root.Children[0].Title)).IsEqualTo("Getting Started with ReactiveUI");
     }
 
+    /// <summary>The larger heading prefix does not extend the configured YAML peek.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task LateYamlKeysDoNotHideOrRenamePage()
+    {
+        using ScratchTree temp = new();
+        var padding = new string('x', YamlByteScanner.FilePrefixLength);
+        await temp.WriteAsync(LeafPage, $"---\npad: {padding}\nnot_in_nav: true\ntitle: Wrong title\nOrder: 1\n---\n# Visible heading\n");
+        var root = NavTreeBuilder.Build(temp.Root, NavOptions.Default);
+        await Assert.That(root.Children.Length).IsEqualTo(1);
+        var leaf = root.Children[0];
+        await Assert.That(Encoding.UTF8.GetString(leaf.Title)).IsEqualTo("Visible heading");
+        await Assert.That(leaf.Order).IsEqualTo(int.MaxValue);
+    }
+
     /// <summary>Uses a complete ATX or Setext heading before a long page body.</summary>
     /// <param name="intro">Markdown before the long body.</param>
     /// <param name="expected">Expected title text.</param>
@@ -164,7 +180,7 @@ public class NavTreeBuilderParameterizedTests
         FilePath file = Path.Combine(temp.Root, LeafPage);
         using var handle = File.OpenHandle(file);
         var observedLength = wasOversized ? (long)Array.MaxLength + 1 : 0;
-        var title = NavTreeBuilder.ReadOpenLeafHeading(file, handle, observedLength);
+        var title = NavTreeBuilder.ReadOpenLeafHeading(file, handle, observedLength, "# Fresh title"u8);
         await Assert.That(Encoding.UTF8.GetString(title)).IsEqualTo("Fresh title");
     }
 

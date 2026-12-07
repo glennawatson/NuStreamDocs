@@ -123,6 +123,7 @@ public class FontsOptionsExtensionsTests
     public async Task AnEmptyFaceListStaysEmpty()
     {
         var source = FontsOptions.Default.ClearFaces();
-        await Assert.That(source.WithoutPreload().WithDisplay(FontDisplay.Optional).WithSubsets().Faces).IsEmpty();
+        await Assert.That(source.WithoutPreload().WithDisplay(FontDisplay.Optional).WithFallback(GenericFontFamily.Serif)
+            .WithThemeVariables().WithSubsets().Faces).IsEmpty();
     }
 }

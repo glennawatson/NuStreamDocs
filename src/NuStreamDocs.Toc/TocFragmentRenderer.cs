@@ -244,38 +244,11 @@ internal static class TocFragmentRenderer
     private static void WriteEscapedTitle<TSink>(ref TSink sink, ReadOnlySpan<byte> inner)
         where TSink : struct, IFragmentSink
     {
-        var i = 0;
-        var runStart = 0;
-        while (i < inner.Length)
+        var cursor = 0;
+        while (cursor < inner.Length)
         {
-            var b = inner[i];
-
-            // Nested tag — flush text-so-far, then skip past the close angle.
-            if (b is (byte)'<')
-            {
-                FlushEscaped(ref sink, inner[runStart..i]);
-                var tagTail = i + 1;
-                var closeRel = Utf8HtmlScanner.FindTagEnd(inner[tagTail..]);
-                if (closeRel < 0)
-                {
-                    runStart = inner.Length;
-                    break;
-                }
-
-                i = tagTail + closeRel + 1;
-                runStart = i;
-                continue;
-            }
-
-            i++;
+            FlushEscaped(ref sink, HeadingScanner.ReadHeadingTextRun(inner, ref cursor));
         }
-
-        if (runStart >= inner.Length)
-        {
-            return;
-        }
-
-        FlushEscaped(ref sink, inner[runStart..]);
     }
 
     /// <summary>Emits a run of text with HTML-special bytes replaced by entities.</summary>

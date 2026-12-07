@@ -17,6 +17,10 @@ internal static class LunrBindScript
                                               (function () {
                                                 "use strict";
 
+                                                var bindScript = document.currentScript;
+                                                var siteRoot = new URL(bindScript.dataset.searchRoot || "../../", bindScript.src);
+                                                function siteUrl(path) { return new URL(path.replace(/^\/+/, ""), siteRoot).href; }
+
                                                 /* Maximum results displayed in the dropdown. Lunr returns scored hits in
                                                    descending order; we cap to keep the panel scannable on small screens. */
                                                 var MAX_RESULTS = 20;
@@ -132,7 +136,7 @@ internal static class LunrBindScript
                                                   var indexPromise;
                                                   function loadIndex() {
                                                     if (!indexPromise) {
-                                                      indexPromise = fetch(indexMeta.content, { credentials: "same-origin" })
+                                                      indexPromise = fetch(siteUrl(indexMeta.content), { credentials: "same-origin" })
                                                         .then(function (res) {
                                                           if (!res.ok) { throw new Error("Search index request failed: " + res.status); }
                                                           return res.json();
@@ -171,7 +175,7 @@ internal static class LunrBindScript
 
                                                     var link = document.createElement("a");
                                                     link.className = "md-search__link";
-                                                    link.href = doc.location;
+                                                    link.href = siteUrl(doc.location);
 
                                                     var title = document.createElement("span");
                                                     title.className = "md-search__title";
@@ -204,16 +208,13 @@ internal static class LunrBindScript
                                                     }
 
                                                     loadIndex().then(function (state) {
-                                                      /* Lunr's default query: AND-of-terms, prefix-match per token. */
+                                                      /* Wildcard clauses bypass Lunr's stemmer. Keep an ordinary clause too
+                                                         so a complete word can match its own stemmed index entry. */
                                                       var terms = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
-                                                      var lunrQuery = terms.map(function (t) { return t + "*"; }).join(" ");
-                                                      var hits;
-                                                      try {
-                                                        hits = state.index.search(lunrQuery);
-                                                      } catch (e) {
-                                                        /* User typed a query that's not a valid Lunr expression — fall back to literal. */
-                                                        hits = state.index.search(trimmed);
-                                                      }
+                                                      var hits = state.index.query(function (q) {
+                                                        q.term(terms);
+                                                        q.term(terms, { wildcard: window.lunr.Query.wildcard.TRAILING, usePipeline: false });
+                                                      });
 
                                                       if (sectionPriorities.length > 0) {
                                                         for (var i = 0; i < hits.length; i++) {

@@ -141,6 +141,47 @@ public class DocBuilderFluentTests
         await Assert.That(filter.HasRules).IsTrue();
     }
 
+    /// <summary>Single and batch rules produce independent filter snapshots with the same path decisions.</summary>
+    /// <param name="cancellationToken">Cancellation for generated configurations.</param>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void FilterSnapshotsKeepTheirIncludeAndExcludeRules(CancellationToken cancellationToken) =>
+        Gen.Select(Gen.Int[0, 7], Gen.Int[0, 7], Gen.Bool).Sample(
+            sample =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (includes, excludes, batch) = sample;
+                GlobPattern[] patterns = ["guide.md", "api.md", "news.md"];
+                DocBuilder builder = new();
+                for (var i = 0; i < patterns.Length; i++)
+                {
+                    if ((includes & (1 << i)) != 0)
+                    {
+                        _ = batch ? builder.Include(patterns.AsSpan(i, 1)) : builder.Include(patterns[i]);
+                    }
+
+                    if ((excludes & (1 << i)) != 0)
+                    {
+                        _ = batch ? builder.Exclude(patterns.AsSpan(i, 1)) : builder.Exclude(patterns[i]);
+                    }
+                }
+
+                var snapshot = builder.BuildPathFilter();
+                _ = builder.Include("extra.md").Exclude("guide.md");
+                for (var i = 0; i < patterns.Length; i++)
+                {
+                    var bit = 1 << i;
+                    var expected = (includes == 0 || (includes & bit) != 0) && (excludes & bit) == 0;
+                    if (snapshot.Matches(patterns[i].Value) != expected)
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            },
+            iter: 256);
+
     /// <summary>GetOrAddPlugin returns the same instance on repeat calls.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -161,6 +202,21 @@ public class DocBuilderFluentTests
         var builder = new DocBuilder().UsePlugin<ExtraAssetsPlugin>().UsePlugin(expected);
 
         await Assert.That(builder.GetOrAddPlugin<RecordingPlugin>()).IsSameReferenceAs(expected);
+    }
+
+    /// <summary>Each value-type registration has its own identity across plugin snapshots.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task RepeatedValuePluginRegistrationsRetainDistinctInstances()
+    {
+        var builder = new DocBuilder().UsePlugin<ValuePlugin>().UsePlugin<ValuePlugin>();
+        var first = builder.BuildPluginArray();
+        var second = builder.BuildPluginArray();
+        await Assert.That(first[0].Name.SequenceEqual("value"u8)).IsTrue();
+        await Assert.That(first[1].Name.SequenceEqual(first[0].Name)).IsTrue();
+        await Assert.That(ReferenceEquals(first[0], first[1])).IsFalse();
+        await Assert.That(first[0]).IsSameReferenceAs(second[0]);
+        await Assert.That(first[1]).IsSameReferenceAs(second[1]);
     }
 
     /// <summary>Metadata supports UTF-8 arrays and clearing values with empty spans or missing text.</summary>
@@ -262,4 +318,11 @@ public class DocBuilderFluentTests
                 return PluginPhases.Partition(plugins).PostRenders.SequenceEqual(expected);
             },
             iter: 256);
+
+    /// <summary>Value-type plugin accepted by the generic registration API.</summary>
+    private readonly record struct ValuePlugin : IPlugin
+    {
+        /// <inheritdoc/>
+        public ReadOnlySpan<byte> Name => "value"u8;
+    }
 }

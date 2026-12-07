@@ -35,8 +35,17 @@ builder.UseCSharpApiGenerator(
 | Option | Default | Description |
 |---|---|---|
 | `OutputMarkdownSubdirectory` | `"api"` | Subdirectory under `docs/` (or synthetic route prefix in direct mode) where API pages land. |
-| `Mode` | `EmitMarkdown` | Writes `.md` files or streams synthetic pages directly (`UseCSharpApiGeneratorDirect`). |
+| `Mode` | `EmitMarkdown` | Writes `.md` files or extracts metadata directly (`UseCSharpApiGeneratorDirect`). |
 | `EmitIndexPage` | `true` | Generates `api/index.md` listing every documented namespace. |
 | `IndexTitle` | `"API Reference"` | Custom UTF-8 heading for the API landing page. |
-| `IndexIntroduction` | `null` | Optional UTF-8 introductory paragraph above the namespace table. |
+| `IndexIntroduction` | `null` | Optional UTF-8 introductory paragraph above the namespace list. |
 | `IndexOrder` | `null` | Optional integer `Order:` frontmatter value for sidebar placement. |
+| `Layout` | `ZensicalPageLayout.MemberPages` | Page granularity (`MemberPages`, `MemberKindPages`, `TypePages`, `NamespacePages`, or `PackagePages`). |
+| `InlineMemberStyle` | `ZensicalInlineMemberStyle.Expanded` | Renders inline members as expanded sections (`Expanded`) or collapsible details blocks (`Collapsible`). |
+| `MinimumMembersForSeparatePages` | `0` | Minimum overload-group count on a type before `MemberPages` or `MemberKindPages` splits subpages. |
+| `MaxPages` | `null` | Optional page-count ceiling; steps down to a coarser `Layout` when exceeded. |
+| `ExcludeObsolete` | `false` | Excludes types and members marked `[Obsolete]`. |
+| `IncludeHierarchyDiagrams` | `true` | Emits Mermaid class-hierarchy diagrams on documented types. |
+| `IncludeInSearch` | `true` | Includes emitted API pages in client-side search indexing (`false` adds `search.exclude: true`). |
+| `MicrosoftLearnBaseUrl` | `"https://learn.microsoft.com/dotnet/api/"` | Base URL used to link unwalked BCL types. |
+| `PackageRouting` | `[]` | Ordered `PackageRoutingRule` mappings from assembly prefixes to output package folders. |

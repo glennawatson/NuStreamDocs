@@ -4,7 +4,6 @@
 
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Common;
@@ -15,8 +14,6 @@ using SourceDocParser.Model;
 namespace NuStreamDocs.CSharpApiGenerator;
 
 /// <summary>Plugin that runs the C# reference generator before page discovery.</summary>
-/// <param name="options">Generator options.</param>
-/// <param name="logger">Logger for generator diagnostics.</param>
 /// <remarks>
 /// In <see cref="CSharpApiGeneratorMode.EmitMarkdown"/> mode the plugin generates the pages, hands
 /// each one to the build pipeline as a <see cref="SyntheticPage"/>, and records a lightweight
@@ -27,19 +24,24 @@ namespace NuStreamDocs.CSharpApiGenerator;
 /// mode it stashes the merged catalog on <see cref="LastExtraction"/> without invoking an emitter.
 /// </remarks>
 [System.Diagnostics.DebuggerDisplay("CSharpApiGeneratorPlugin: {LastExtraction}")]
-public sealed class CSharpApiGeneratorPlugin(CSharpApiGeneratorOptions options, ILogger logger) : IBuildDiscoverPlugin, ISyntheticNavProvider
+public sealed class CSharpApiGeneratorPlugin : IBuildDiscoverPlugin, ISyntheticNavProvider
 {
-    /// <summary>Forward-slash byte separating path segments in synthetic relative paths.</summary>
-    private const byte SlashByte = (byte)'/';
-
     /// <summary>Configured options.</summary>
-    private readonly CSharpApiGeneratorOptions _options = ValidateOptions(options);
+    private readonly CSharpApiGeneratorOptions _options;
 
     /// <summary>Optional logger handed to the pipeline.</summary>
-    private readonly ILogger _logger = logger;
+    private readonly ILogger _logger;
 
-    /// <summary>Backing store for <see cref="SyntheticNavEntries"/>; populated synchronously in <see cref="DiscoverAsync"/>.</summary>
-    private SyntheticNavEntry[] _navEntries = [];
+    /// <summary>Navigation entries for Markdown generation, or <c>null</c> for direct extraction, which never publishes navigation.</summary>
+    private SyntheticNavEntry[]? _navEntries;
+
+    /// <summary>Initializes a new instance of the <see cref="CSharpApiGeneratorPlugin"/> class.</summary>
+    /// <param name="options">Generator options.</param>
+    /// <param name="logger">Logger for generator diagnostics.</param>
+    public CSharpApiGeneratorPlugin(CSharpApiGeneratorOptions options, ILogger logger)
+        : this(options, logger, options.Mode)
+    {
+    }
 
     /// <summary>Initializes a new instance of the <see cref="CSharpApiGeneratorPlugin"/> class.</summary>
     /// <param name="options">Generator options.</param>
@@ -48,11 +50,23 @@ public sealed class CSharpApiGeneratorPlugin(CSharpApiGeneratorOptions options, 
     {
     }
 
+    /// <summary>Initializes a new instance of the <see cref="CSharpApiGeneratorPlugin"/> class with a registration-specific mode.</summary>
+    /// <param name="options">Generator options.</param>
+    /// <param name="logger">Logger for generator diagnostics.</param>
+    /// <param name="mode">Mode selected by the registration.</param>
+    internal CSharpApiGeneratorPlugin(CSharpApiGeneratorOptions options, ILogger logger, CSharpApiGeneratorMode mode)
+    {
+        options.Validate();
+        _options = options;
+        _logger = logger;
+        _navEntries = mode is CSharpApiGeneratorMode.Direct ? null : [];
+    }
+
     /// <summary>Gets the most recent direct-extract result, or <c>null</c> when the plugin ran in <see cref="CSharpApiGeneratorMode.EmitMarkdown"/> or has not yet run.</summary>
     public DirectExtractionResult? LastExtraction { get; private set; }
 
     /// <inheritdoc/>
-    public IReadOnlyList<SyntheticNavEntry> SyntheticNavEntries => _navEntries;
+    public IReadOnlyList<SyntheticNavEntry> SyntheticNavEntries => _navEntries ?? [];
 
     /// <inheritdoc/>
     public ReadOnlySpan<byte> Name => "csharp-apigenerator"u8;
@@ -63,7 +77,7 @@ public sealed class CSharpApiGeneratorPlugin(CSharpApiGeneratorOptions options, 
     /// <inheritdoc/>
     public async ValueTask DiscoverAsync(BuildDiscoverContext context, CancellationToken cancellationToken)
     {
-        if (_options.Mode is CSharpApiGeneratorMode.Direct)
+        if (_navEntries is null)
         {
             await RunDirectAsync(cancellationToken).ConfigureAwait(false);
             return;
@@ -87,30 +101,21 @@ public sealed class CSharpApiGeneratorPlugin(CSharpApiGeneratorOptions options, 
                 ? configured
                 : "API Reference"u8.ToArray();
             navEntries.Add(
-                new(BuildVirtualPath(subdir, "index.md"u8.ToArray()), indexTitle, _options.IndexOrder, false));
+                new(BuildVirtualPath(subdir, "index.md"), indexTitle, _options.IndexOrder, false));
         }
 
         _navEntries = [.. navEntries];
 
-        ConcurrentDictionary<byte[], byte> namespaces = new(ByteArrayComparer.Instance);
+        var namespaces = _options.EmitIndexPage ? new ConcurrentBag<ApiIndexWriter.NamespaceLink>() : null;
         var sink = new CallbackPageSink((relativePath, bytes) =>
         {
-            // Track the first path segment for the index page; relativePath comes from the
-            // SourceDocParser emitter as a forward-slashed string. Keep the conversion to
-            // UTF-8 bytes to a single Encoding pass at this boundary — everything else
-            // downstream stays byte-shaped.
-            var relBytes = Encoding.UTF8.GetBytes(relativePath);
-            var slashIdx = Array.IndexOf(relBytes, SlashByte);
-            if (slashIdx > 0)
+            UrlPath emittedPath = relativePath.Replace('\\', '/');
+            if (namespaces is not null)
             {
-                var head = relBytes.AsSpan(0, slashIdx);
-                if (!ApiIndexWriter.IsInfraDirectory(head))
-                {
-                    _ = namespaces.TryAdd(head.ToArray(), 0);
-                }
+                ApiIndexWriter.CollectNamespaceLinks(emittedPath, bytes, namespaces);
             }
 
-            var virtualPath = BuildVirtualPath(subdir, relBytes);
+            var virtualPath = BuildVirtualPath(subdir, emittedPath);
             _ = channel.Writer.TryWrite(new(virtualPath, bytes));
 
             // Path-only entry: the grafter derives section titles from directory names and page
@@ -133,30 +138,17 @@ public sealed class CSharpApiGeneratorPlugin(CSharpApiGeneratorOptions options, 
         context.SyntheticPages.RegisterStream(StreamFromChannelAsync(channel.Reader, cancellationToken));
     }
 
-    /// <summary>Validates and returns <paramref name="opts"/>.</summary>
-    /// <param name="opts">Options to validate.</param>
-    /// <returns>The validated options.</returns>
-    private static CSharpApiGeneratorOptions ValidateOptions(CSharpApiGeneratorOptions opts)
-    {
-        opts.Validate();
-        return opts;
-    }
-
     /// <summary>
     /// Builds the synthetic page's relative path: <c>{subdir}/{emitterRelative}</c> via the
     /// canonical <see cref="DirectoryPath.UrlJoin"/> helper so the join always uses forward
     /// slashes regardless of host OS.
     /// </summary>
     /// <param name="subdir">Configured output subdirectory (PathSegment, e.g. <c>api</c>).</param>
-    /// <param name="emitterRelative">UTF-8 bytes of the per-page relative path the emitter produced.</param>
+    /// <param name="emitterRelative">The forward-slashed relative path produced by the emitter.</param>
     /// <returns>Forward-slashed virtual path under <c>InputRoot</c>.</returns>
-    private static FilePath BuildVirtualPath(in PathSegment subdir, byte[] emitterRelative)
-    {
-        // Single UTF-8 → string decode at the BCL boundary; UrlJoin then composes with
-        // explicit '/' separators (no Path.Combine, so Windows / Linux match).
-        var emitterRelativePath = (UrlPath)Encoding.UTF8.GetString(emitterRelative);
-        return DirectoryPath.FromString(subdir).UrlJoin(emitterRelativePath);
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static FilePath BuildVirtualPath(in PathSegment subdir, in UrlPath emitterRelative) =>
+        DirectoryPath.FromString(subdir).UrlJoin(emitterRelative);
 
     /// <summary>Drains <paramref name="reader"/>; the channel is already fully written and completed by the time render enumerates this.</summary>
     /// <param name="reader">Channel reader the sink wrote pages into during <see cref="DiscoverAsync"/>.</param>
@@ -182,31 +174,28 @@ public sealed class CSharpApiGeneratorPlugin(CSharpApiGeneratorOptions options, 
     /// <summary>Builds and pushes the optional <c>{subdir}/index.md</c> landing page after the per-type pages have streamed.</summary>
     /// <param name="writer">Channel writer the index page is enqueued on.</param>
     /// <param name="subdir">Configured output subdirectory.</param>
-    /// <param name="namespaces">Distinct namespace folder names captured from the emitter callback.</param>
+    /// <param name="namespaces">Namespace landing pages, or null when no index is requested.</param>
     private void EmitIndexPageIfRequested(
         ChannelWriter<SyntheticPage> writer,
         in PathSegment subdir,
-        ConcurrentDictionary<byte[], byte> namespaces)
+        ConcurrentBag<ApiIndexWriter.NamespaceLink>? namespaces)
     {
-        if (!_options.EmitIndexPage || namespaces.IsEmpty)
+        if (namespaces is null || namespaces.IsEmpty)
         {
             return;
         }
 
-        var sorted = new byte[namespaces.Count][];
-        var i = 0;
-        foreach (var (key, _) in namespaces)
+        var sorted = namespaces.ToArray();
+        Array.Sort(sorted, static (a, b) =>
         {
-            sorted[i] = key;
-            i++;
-        }
-
-        Array.Sort(sorted, ByteArrayComparer.Instance);
+            var byName = a.Name.Span.SequenceCompareTo(b.Name.Span);
+            return byName is 0 ? a.Path.AsSpan().SequenceCompareTo(b.Path.AsSpan()) : byName;
+        });
         var indexBytes = ApiIndexWriter.BuildBytes(
             sorted,
             (_options.IndexTitle ?? []).AsSpan(),
             (_options.IndexIntroduction ?? []).AsSpan(),
             _options.IndexOrder);
-        _ = writer.TryWrite(new(BuildVirtualPath(subdir, "index.md"u8.ToArray()), indexBytes));
+        _ = writer.TryWrite(new(BuildVirtualPath(subdir, "index.md"), indexBytes));
     }
 }

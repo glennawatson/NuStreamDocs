@@ -102,7 +102,7 @@ public sealed class FeedContentLoader : IContentLoader
         }
         catch (HttpRequestException ex)
         {
-            ContentLoaderLoggingHelper.LogFetchFailed(_logger, "feed", _feedUrl.Value, ex.Message);
+            ContentFetchLogging.LogFetchFailed(_logger, "feed", _feedUrl.Value, ex.Message);
             throw new ContentLoaderException(
                 StringCompose.Concat("Failed to fetch feed ", _feedUrl.Value, ": ", ex.Message),
                 ex);

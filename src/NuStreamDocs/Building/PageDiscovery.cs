@@ -14,6 +14,9 @@ public static class PageDiscovery
     /// <summary>Markdown extension the discovery walker recognizes.</summary>
     private const string MarkdownExtension = ".md";
 
+    /// <summary>Maximum file visits between cooperative scheduler yields.</summary>
+    private const int FilesPerYield = 16;
+
     /// <summary>Enumerates markdown pages under <paramref name="inputRoot"/> without cancellation support.</summary>
     /// <param name="inputRoot">Absolute path to the docs root.</param>
     /// <returns>An async stream of <see cref="PageWorkItem"/>s.</returns>
@@ -66,8 +69,17 @@ public static class PageDiscovery
             SearchOption.AllDirectories).GetEnumerator();
         try
         {
+            var filesSinceYield = 0;
             while (enumerator.MoveNext())
             {
+                // Count excluded files too so a large filtered walk still yields.
+                filesSinceYield++;
+                if (filesSinceYield == FilesPerYield)
+                {
+                    filesSinceYield = 0;
+                    await Task.Yield();
+                }
+
                 cancellationToken.ThrowIfCancellationRequested();
                 FilePath path = enumerator.Current;
                 var relative = inputRoot.Relative(path);
@@ -81,10 +93,6 @@ public static class PageDiscovery
 
                 var flags = FrontmatterFlagReader.Read(path);
                 yield return new(path, relative, flags);
-
-                // Yield to the scheduler periodically so a watcher
-                // session doesn't hog a thread on a large initial walk.
-                await Task.Yield();
             }
         }
         finally

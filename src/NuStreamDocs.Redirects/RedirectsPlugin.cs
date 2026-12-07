@@ -131,7 +131,10 @@ public sealed class RedirectsPlugin : IBuildConfigurePlugin, IPageScanPlugin, IB
         }
 
         var redirects = MergeRedirects();
-        var headerRules = BuildHeaderRules();
+        var headerCount = _options.Headers.Length + (_options.DefaultCacheHeaders ? HeadersFileWriter.DefaultRuleCount : 0);
+
+        // Preserve the author's rule order and entries across the awaits without materializing the built-in rules.
+        var authorHeaders = _options.EmitHeadersFile ? _options.Headers.AsSpan().ToArray() : [];
 
         if (_options.EmitRedirectsFile && redirects.Count > 0)
         {
@@ -146,15 +149,15 @@ public sealed class RedirectsPlugin : IBuildConfigurePlugin, IPageScanPlugin, IB
             await WriteMetaRefreshPagesAsync(context.OutputRoot, redirects, cancellationToken).ConfigureAwait(false);
         }
 
-        if (_options.EmitHeadersFile && headerRules.Count > 0)
+        if (_options.EmitHeadersFile && headerCount > 0)
         {
             using var rental = PageBuilderPool.Rent();
-            HeadersFileWriter.WriteHeadersFile(headerRules, rental.Writer);
+            HeadersFileWriter.WriteHeadersFile(authorHeaders, rental.Writer, _options.DefaultCacheHeaders);
             await context.OutputRoot.File("_headers").WriteAllBytesAsync(rental.Writer.WrittenMemory, cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        RedirectsLogging.LogWritten(_logger, redirects.Count, headerRules.Count);
+        RedirectsLogging.LogWritten(_logger, redirects.Count, headerCount);
     }
 
     /// <summary>Merges the configured redirects with the ones scanned from frontmatter; configured entries win on a duplicate source.</summary>
@@ -181,20 +184,6 @@ public sealed class RedirectsPlugin : IBuildConfigurePlugin, IPageScanPlugin, IB
         }
 
         return merged;
-    }
-
-    /// <summary>Builds the <c>_headers</c> rule list: the default cache rules (when enabled) followed by the author's rules.</summary>
-    /// <returns>The combined rule list.</returns>
-    private List<HeaderRule> BuildHeaderRules()
-    {
-        List<HeaderRule> rules = [];
-        if (_options.DefaultCacheHeaders)
-        {
-            rules.AddRange(HeadersFileWriter.DefaultRules());
-        }
-
-        rules.AddRange(_options.Headers);
-        return rules;
     }
 
     /// <summary>Writes a meta-refresh HTML page for each redirect whose source path isn't already a rendered page.</summary>

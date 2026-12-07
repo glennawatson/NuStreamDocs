@@ -12,8 +12,7 @@ namespace NuStreamDocs.AllocReport;
 
 /// <summary>
 /// Console entry point for the allocation-report tool. Reads a
-/// <c>.nettrace</c> file produced by BenchmarkDotNet's
-/// <c>EventPipeProfiler</c> (with <c>GcVerbose</c>), aggregates
+/// <c>.nettrace</c> file containing verbose GC events, aggregates
 /// <c>GCAllocationTick</c> samples, and emits a markdown table of the
 /// top-N types and call stacks by sampled bytes. The output is meant to
 /// be greppable / pastable so a profile can be evaluated without a GUI.
@@ -247,7 +246,7 @@ internal static partial class Program
     /// <summary>Reports a trace without allocation samples.</summary>
     /// <param name="logger">Diagnostic destination.</param>
     [LoggerMessage(EventId = 3, Level = LogLevel.Error,
-        Message = "trace contained no GC allocation tick events. Make sure the benchmark was instrumented with [EventPipeProfiler(EventPipeProfile.GcVerbose)].")]
+        Message = "Trace contained no GC allocation ticks. Use --eventpipe in the benchmark host or enable verbose GC events when recording.")]
     private static partial void LogNoAllocationSamples(ILogger logger);
 
     /// <summary>Returns the share of sampled bytes represented by a row.</summary>

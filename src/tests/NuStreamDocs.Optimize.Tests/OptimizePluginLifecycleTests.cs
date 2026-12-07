@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using NuStreamDocs.Plugins;
+using NuStreamDocs.Tests;
 
 namespace NuStreamDocs.Optimize.Tests;
 
@@ -21,7 +22,9 @@ public class OptimizePluginLifecycleTests
     public async Task OptimizeFinalizeAsync()
     {
         using ScratchDir temp = new();
-        await new OptimizePlugin().FinalizeAsync(new(temp.Root, []), CancellationToken.None);
+        RecordingDiagnosticLogger logger = new();
+        await new OptimizePlugin(OptimizeOptions.Default, logger).FinalizeAsync(new(temp.Root, []), CancellationToken.None);
+        await Assert.That(logger.Messages).Contains("Optimize complete: 0 file(s) processed, 0 byte(s) saved");
     }
 
     /// <summary>HtmlMinifyPlugin.Name returns the registered string.</summary>

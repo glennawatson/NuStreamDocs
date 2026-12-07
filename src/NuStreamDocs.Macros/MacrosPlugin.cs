@@ -22,12 +22,6 @@ public sealed class MacrosPlugin : IPagePreRenderPlugin
     /// <summary>Logger used for missing-variable warnings.</summary>
     private readonly ILogger _logger;
 
-    /// <summary>Lookup delegate.</summary>
-    private readonly MacrosScanner.Lookup _lookup;
-
-    /// <summary>Missing-name callback, or null when warnings are disabled.</summary>
-    private readonly MacrosScanner.MissingCallback? _onMissing;
-
     /// <summary>Span-keyed alternate lookup over <see cref="MacrosOptions.Variables"/>.</summary>
     private readonly Dictionary<byte[], byte[]>.AlternateLookup<ReadOnlySpan<byte>> _variableLookup;
 
@@ -52,8 +46,6 @@ public sealed class MacrosPlugin : IPagePreRenderPlugin
         _options = options;
         _logger = logger;
         _variableLookup = options.Variables.AsUtf8Lookup();
-        _lookup = ResolveVariable;
-        _onMissing = options.WarnOnMissing ? WarnMissing : null;
     }
 
     /// <inheritdoc/>
@@ -76,7 +68,26 @@ public sealed class MacrosPlugin : IPagePreRenderPlugin
             return;
         }
 
-        MacrosScanner.Rewrite(source, _lookup, _options.EscapeHtml, _onMissing, writer);
+        MacrosScanner.Rewrite(source, this, _options.EscapeHtml, writer);
+    }
+
+    /// <summary>Resolves a variable name against the configured map.</summary>
+    /// <param name="name">UTF-8 name bytes.</param>
+    /// <param name="value">Resolved UTF-8 value bytes on hit.</param>
+    /// <returns>True when the name is in the dictionary.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool ResolveVariable(ReadOnlySpan<byte> name, out byte[] value) =>
+        _variableLookup.TryGetValue(name, out value!);
+
+    /// <summary>Logs an unresolved name at <c>Warning</c>.</summary>
+    /// <param name="name">UTF-8 name bytes.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void WarnMissing(ReadOnlySpan<byte> name)
+    {
+        if (_options.WarnOnMissing)
+        {
+            MacrosLoggingHelper.LogMissingVariable(_logger, Encoding.UTF8.GetString(name));
+        }
     }
 
     /// <summary>Copies <paramref name="source"/> through to <paramref name="writer"/> without scanning.</summary>
@@ -93,18 +104,4 @@ public sealed class MacrosPlugin : IPagePreRenderPlugin
         source.CopyTo(dst);
         writer.Advance(source.Length);
     }
-
-    /// <summary>Resolves a variable name against the configured map.</summary>
-    /// <param name="name">UTF-8 name bytes.</param>
-    /// <param name="value">Resolved UTF-8 value bytes on hit.</param>
-    /// <returns>True when the name is in the dictionary.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool ResolveVariable(ReadOnlySpan<byte> name, out byte[] value) =>
-        _variableLookup.TryGetValue(name, out value!);
-
-    /// <summary>Logs an unresolved name at <c>Warning</c>.</summary>
-    /// <param name="name">UTF-8 name bytes.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void WarnMissing(ReadOnlySpan<byte> name) =>
-        MacrosLoggingHelper.LogMissingVariable(_logger, Encoding.UTF8.GetString(name));
 }

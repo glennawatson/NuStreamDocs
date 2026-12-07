@@ -27,6 +27,9 @@ public sealed class MdiIconModelFuzzTests
     /// <summary>Maximum size of a project icon namespace.</summary>
     private const int MaxPrefix = 18;
 
+    /// <summary>Longest icon name in the embedded catalog.</summary>
+    private const int LongestCatalogName = 42;
+
     /// <summary>Checks that embedded hits emit a complete SVG and misses do not change an occupied sink.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     [Test]
@@ -43,6 +46,35 @@ public sealed class MdiIconModelFuzzTests
                     $"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{Encoding.UTF8.GetString(path)}\"/></svg>";
                 return found && !resolver.TryResolve(missing, output)
                     && output.WrittenSpan.SequenceEqual(Encoding.UTF8.GetBytes(expected));
+            },
+            seed: Seed,
+            iter: Samples,
+            threads: 1);
+
+    /// <summary>An invalid icon name of any catalog length leaves the caller's output unchanged.</summary>
+    /// <param name="cancellationToken">Cancels generated lookups.</param>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void MissingNamesAcrossLengthBucketsLeaveOutputUnchanged(CancellationToken cancellationToken) =>
+        Gen.String[Gen.Char.AlphaNumeric, 1, LongestCatalogName].Sample(
+            sample =>
+            {
+                var name = Encoding.ASCII.GetBytes(sample.PadRight(LongestCatalogName, '-'));
+                name[0] = (byte)'!';
+                ArrayBufferWriter<byte> output = new();
+                output.Write("prefix"u8);
+                MdiIconResolver resolver = new();
+                for (var length = 1; length <= name.Length; length++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var key = name.AsSpan(0, length);
+                    if (MdiIconBundle.TryGet(key, out _) || resolver.TryResolve(key, output))
+                    {
+                        return false;
+                    }
+                }
+
+                return output.WrittenSpan.SequenceEqual("prefix"u8);
             },
             seed: Seed,
             iter: Samples,

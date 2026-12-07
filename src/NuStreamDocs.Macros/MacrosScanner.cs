@@ -14,16 +14,6 @@ internal static class MacrosScanner
     /// <summary>Bytes triggering HTML entity escaping when <c>EscapeHtml</c> is on.</summary>
     private static readonly SearchValues<byte> EscapeChars = SearchValues.Create("&<>\"'"u8);
 
-    /// <summary>Resolves a UTF-8 name to its UTF-8 value.</summary>
-    /// <param name="name">UTF-8 name bytes.</param>
-    /// <param name="value">Resolved UTF-8 value bytes on hit; callers must not mutate.</param>
-    /// <returns>True when resolved.</returns>
-    internal delegate bool Lookup(ReadOnlySpan<byte> name, out byte[] value);
-
-    /// <summary>Invoked for each <c>{{ name }}</c> with no resolved value.</summary>
-    /// <param name="name">UTF-8 name bytes.</param>
-    internal delegate void MissingCallback(ReadOnlySpan<byte> name);
-
     /// <summary>Gets the two-byte opening marker.</summary>
     private static ReadOnlySpan<byte> Open => "{{"u8;
 
@@ -32,42 +22,38 @@ internal static class MacrosScanner
 
     /// <summary>Walks <paramref name="source"/> and writes the substituted output to <paramref name="writer"/>.</summary>
     /// <param name="source">UTF-8 markdown bytes.</param>
-    /// <param name="lookup">Resolves a name to a value; returns false when the name is unknown.</param>
+    /// <param name="plugin">Variable lookup and warning destination for this page.</param>
     /// <param name="escapeHtml">When true, resolved values are HTML-escaped before being written.</param>
-    /// <param name="onMissing">Optional callback invoked for unknown names; <c>null</c> to silently leave them in place.</param>
     /// <param name="writer">UTF-8 sink.</param>
     internal static void Rewrite(
         ReadOnlySpan<byte> source,
-        Lookup lookup,
+        MacrosPlugin plugin,
         bool escapeHtml,
-        MissingCallback? onMissing,
         IBufferWriter<byte> writer)
     {
         var cursor = 0;
         while (cursor < source.Length)
         {
-            cursor = ProcessOne(source, cursor, lookup, escapeHtml, onMissing, writer);
+            cursor = ProcessOne(source, cursor, plugin, escapeHtml, writer);
         }
     }
 
     /// <summary>Processes one segment: either a code region (passed through untouched) or a single non-code chunk where macros expand.</summary>
     /// <param name="source">UTF-8 source.</param>
     /// <param name="cursor">Current scan offset.</param>
-    /// <param name="lookup">Lookup callback.</param>
+    /// <param name="plugin">Variable lookup and warning destination for this page.</param>
     /// <param name="escapeHtml">Whether to HTML-escape resolved values.</param>
-    /// <param name="onMissing">Missing-name callback.</param>
     /// <param name="writer">UTF-8 sink.</param>
     /// <returns>Offset to resume from.</returns>
     private static int ProcessOne(
         ReadOnlySpan<byte> source,
         int cursor,
-        Lookup lookup,
+        MacrosPlugin plugin,
         bool escapeHtml,
-        MissingCallback? onMissing,
         IBufferWriter<byte> writer) =>
         TryConsumeCodeRegion(source, cursor, writer, out var afterCode)
             ? afterCode
-            : TryExpandMacro(source, cursor, lookup, escapeHtml, onMissing, writer);
+            : TryExpandMacro(source, cursor, plugin, escapeHtml, writer);
 
     /// <summary>Detects a fenced or inline-code region at <paramref name="cursor"/>; when found, copies it through verbatim.</summary>
     /// <param name="source">UTF-8 source.</param>
@@ -105,17 +91,15 @@ internal static class MacrosScanner
     /// <summary>Tries to expand a macro starting at <paramref name="cursor"/>; emits the substituted value or copies the literal byte through.</summary>
     /// <param name="source">UTF-8 source.</param>
     /// <param name="cursor">Current scan offset.</param>
-    /// <param name="lookup">Lookup callback.</param>
+    /// <param name="plugin">Variable lookup and warning destination for this page.</param>
     /// <param name="escapeHtml">Whether to HTML-escape resolved values.</param>
-    /// <param name="onMissing">Missing-name callback.</param>
     /// <param name="writer">UTF-8 sink.</param>
     /// <returns>Offset to resume from.</returns>
     private static int TryExpandMacro(
         ReadOnlySpan<byte> source,
         int cursor,
-        Lookup lookup,
+        MacrosPlugin plugin,
         bool escapeHtml,
-        MissingCallback? onMissing,
         IBufferWriter<byte> writer)
     {
         if (cursor + Open.Length > source.Length || !source[cursor..].StartsWith(Open))
@@ -143,13 +127,13 @@ internal static class MacrosScanner
             return cursor + 1;
         }
 
-        if (lookup(name, out var value))
+        if (plugin.ResolveVariable(name, out var value))
         {
             EmitValue(value, escapeHtml, writer);
             return trimmedStart + closeRel + Close.Length;
         }
 
-        onMissing?.Invoke(name);
+        plugin.WarnMissing(name);
         Write(writer, source[cursor..(trimmedStart + closeRel + Close.Length)]);
         return trimmedStart + closeRel + Close.Length;
     }

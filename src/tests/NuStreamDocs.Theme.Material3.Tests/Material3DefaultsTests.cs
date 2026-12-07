@@ -47,7 +47,7 @@ public class Material3DefaultsTests
 
         var html = await File.ReadAllTextAsync(Path.Combine(fixture.Site, PageOutputPath));
         await Assert.That(html).Contains("rel=\"icon\"");
-        await Assert.That(html).Contains("/assets/images/favicon.svg");
+        await Assert.That(html).Contains("href=\"assets/images/favicon.svg\"");
 
         var faviconAsset = Path.Combine(fixture.Site, AssetsDirectory, ImagesDirectory, "favicon.svg");
         await Assert.That(File.Exists(faviconAsset)).IsTrue();
@@ -71,7 +71,7 @@ public class Material3DefaultsTests
             .BuildAsync();
 
         var html = await File.ReadAllTextAsync(Path.Combine(fixture.Site, PageOutputPath));
-        await Assert.That(html).Contains("/images/favicons/favicon.ico");
+        await Assert.That(html).Contains("href=\"images/favicons/favicon.ico\"");
         await Assert.That(html).DoesNotContain("/assets/images/favicon.svg");
     }
 

@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Runtime.CompilerServices;
+using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Building;
 
 namespace NuStreamDocs.CSharpApiGenerator;
@@ -31,12 +32,10 @@ public static class DocBuilderCSharpApiGeneratorExtensions
             ILogger logger) => builder.UsePlugin(new CSharpApiGeneratorPlugin(options, logger));
 
         /// <summary>Registers <see cref="CSharpApiGeneratorPlugin"/> in <see cref="CSharpApiGeneratorMode.Direct"/> regardless of the supplied options' mode.</summary>
-        /// <param name="options">Generator options; the mode field is overridden to <see cref="CSharpApiGeneratorMode.Direct"/>.</param>
+        /// <param name="options">Generator options. The plugin uses direct extraction without changing these options.</param>
         /// <returns>The builder for chaining.</returns>
-        public DocBuilder UseCSharpApiGeneratorDirect(CSharpApiGeneratorOptions options)
-        {
-            var direct = options with { Mode = CSharpApiGeneratorMode.Direct };
-            return builder.UsePlugin(new CSharpApiGeneratorPlugin(direct));
-        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public DocBuilder UseCSharpApiGeneratorDirect(CSharpApiGeneratorOptions options) =>
+            builder.UsePlugin(new CSharpApiGeneratorPlugin(options, NullLogger.Instance, CSharpApiGeneratorMode.Direct));
     }
 }

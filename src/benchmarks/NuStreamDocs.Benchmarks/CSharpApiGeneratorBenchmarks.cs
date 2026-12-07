@@ -12,6 +12,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using NuStreamDocs.CSharpApiGenerator;
 using NuStreamDocs.Common;
+using NuStreamDocs.Plugins;
 using SourceDocParser;
 using SourceDocParser.Model;
 using ApiGenerator = NuStreamDocs.CSharpApiGenerator.CSharpApiGenerator;
@@ -88,6 +89,26 @@ public class CSharpApiGeneratorBenchmarks
     [Benchmark]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Task<ExtractionResult> Generate() => ApiGenerator.GenerateAsync(_options, _discard, null, CancellationToken.None);
+
+    /// <summary>Discovers API pages through the plugin and drains the synthetic page stream.</summary>
+    /// <returns>The number of synthetic pages, including the API index.</returns>
+    [Benchmark]
+    public async Task<int> DiscoverAndDrain()
+    {
+        var cancellationToken = CancellationToken.None;
+        var plugin = new CSharpApiGeneratorPlugin(_options);
+        var context = new BuildDiscoverContext(_fixture, _fixture, [], new());
+        await plugin.DiscoverAsync(context, cancellationToken).ConfigureAwait(false);
+
+        var count = 0;
+        await foreach (var page in context.SyntheticPages.DrainAsync(cancellationToken).ConfigureAwait(false))
+        {
+            _ = page;
+            count++;
+        }
+
+        return count;
+    }
 
     /// <summary>Builds the fixture and its XML docs without a PDB or SourceLink record.</summary>
     /// <param name="assembly">Assembly output path.</param>

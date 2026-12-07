@@ -72,4 +72,14 @@ public class RedirectFileWriterBenchmarks
         HeadersFileWriter.WriteHeadersFile(_headers, _output);
         return _output.WrittenCount;
     }
+
+    /// <summary>Writes the seven built-in rules followed by any authored rules.</summary>
+    /// <returns>The number of UTF-8 bytes written.</returns>
+    [Benchmark]
+    public int WriteHeadersWithDefaults()
+    {
+        _output.ResetWrittenCount();
+        HeadersFileWriter.WriteHeadersFile(_headers, _output, includeDefaults: true);
+        return _output.WrittenCount;
+    }
 }

@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Text;
+using CsCheck;
 using NuStreamDocs.Building;
 using NuStreamDocs.Common;
 using NuStreamDocs.Templating;
@@ -13,6 +14,62 @@ namespace NuStreamDocs.Theme.Material.Tests;
 /// <summary>End-to-end tests for the Material theme assembly.</summary>
 public class MaterialThemeTests
 {
+    /// <summary>The rendered head and published assets honor CSS and script registrations, source bytes, and script kind.</summary>
+    /// <param name="themeFirst">Whether the theme is registered before the asset provider.</param>
+    /// <param name="cancellationToken">Cancels asset writes and the build.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task GeneratedExtraAssetsMatchTheRenderedHead(bool themeFirst, CancellationToken cancellationToken)
+    {
+        const int Samples = 24;
+        const int MaxLength = 16;
+        const string AssetDirectory = "assets/extra";
+        return Gen.Select(Gen.String[Gen.Char['a', 'z'], 1, MaxLength], Gen.Bool).SampleAsync(
+            async (word, module) =>
+            {
+                using var fixture = TempBuildTree.Create();
+                var cssName = $"theme-{word}.css";
+                var jsName = $"script-{word}.js";
+                var file = Path.Combine(fixture.Root, cssName);
+                var css = $".{word} {{color:red}}";
+                var script = $"window.test = '{word}';";
+                await File.WriteAllTextAsync(file, css, cancellationToken);
+                await File.WriteAllTextAsync(Path.Combine(fixture.Docs, "index.md"), "# Home", cancellationToken);
+                var builder = new DocBuilder().WithInput(fixture.Docs).WithOutput(fixture.Site);
+                if (themeFirst)
+                {
+                    _ = builder.UseMaterialTheme();
+                }
+
+                _ = builder.AddExtraCss(file).AddExtraCssLink($"https://example.test/{word}.css?q=a&b=c");
+                var scriptBytes = Encoding.UTF8.GetBytes(script);
+                _ = module ? builder.AddExtraJsModuleInline(jsName, scriptBytes) : builder.AddExtraJsInline(jsName, scriptBytes);
+                if (!themeFirst)
+                {
+                    _ = builder.UseMaterialTheme();
+                }
+
+                await builder.BuildAsync(cancellationToken);
+
+                var directory = Path.Combine(fixture.Site, AssetDirectory);
+                var html = await File.ReadAllTextAsync(Path.Combine(fixture.Site, "index.html"), cancellationToken);
+                var publishedCss = await File.ReadAllTextAsync(Path.Combine(directory, cssName), cancellationToken);
+                var publishedScript = await File.ReadAllTextAsync(Path.Combine(directory, jsName), cancellationToken);
+                var localTag = $"<link rel=\"stylesheet\" href=\"{AssetDirectory}/{cssName}\">";
+                var remoteTag = $"<link rel=\"stylesheet\" href=\"https://example.test/{word}.css?q=a&amp;b=c\">";
+                var scriptTarget = $"src=\"{AssetDirectory}/{jsName}\" {(module ? "type=\"module\"" : "defer")}></script>";
+                var stylesheetAt = html.IndexOf(localTag + remoteTag, StringComparison.Ordinal);
+                return stylesheetAt >= 0 && html.IndexOf(scriptTarget, StringComparison.Ordinal) > stylesheetAt
+                    && publishedCss == css && publishedScript == script && Directory.GetFiles(directory).Length == 2;
+            },
+            seed: "0000007mYRGG",
+            iter: Samples,
+            threads: 1);
+    }
+
     /// <summary>Loading the theme should compile every shipped template and asset.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

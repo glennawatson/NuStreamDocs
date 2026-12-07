@@ -77,9 +77,8 @@ public class PagefindSearchPluginTests
     }
 
     /// <summary>
-    /// WriteHeadExtra omits the universal <c>nustreamdocs:search-index</c> meta tag — Pagefind
-    /// doesn't ship a JSON manifest the theme should fetch — and instead injects the loader +
-    /// bind-glue script tags.
+    /// The Pagefind head contains the binding script and its relative runtime location,
+    /// not a <c>nustreamdocs:search-index</c> JSON manifest.
     /// </summary>
     /// <returns>Async test.</returns>
     [Test]

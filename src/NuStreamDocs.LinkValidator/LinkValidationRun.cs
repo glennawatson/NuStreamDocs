@@ -9,6 +9,33 @@ namespace NuStreamDocs.LinkValidator;
 /// <summary>Shared parallel-fan-out for the per-page link validators.</summary>
 internal static class LinkValidationRun
 {
+    /// <summary>Gets the completed result for a site with no references to validate.</summary>
+    internal static Task<LinkDiagnostic[]> EmptyResult { get; } = Task.FromResult(Array.Empty<LinkDiagnostic>());
+
+    /// <summary>Checks whether the selected validator has no references to inspect.</summary>
+    /// <param name="site">Site being validated.</param>
+    /// <param name="assets">Whether to check asset rather than page references.</param>
+    /// <param name="parallelism">Requested degree of parallelism.</param>
+    /// <param name="cancellationToken">Cancellation for the scan.</param>
+    /// <returns>True when the validation can return an empty result without scheduling workers.</returns>
+    internal static bool HasNoLinks(ValidationCorpus? site, bool assets, int parallelism, CancellationToken cancellationToken)
+    {
+        if (parallelism <= 0 || site is null)
+        {
+            return false;
+        }
+
+        foreach (var page in site.Pages)
+        {
+            if (cancellationToken.IsCancellationRequested || page is null || (assets ? page.InternalAssets : page.InternalLinks) is not [])
+            {
+                return false;
+            }
+        }
+
+        return !cancellationToken.IsCancellationRequested;
+    }
+
     /// <summary>Validates every page in <paramref name="corpus"/> in parallel and returns the combined diagnostics.</summary>
     /// <param name="corpus">The pre-built corpus.</param>
     /// <param name="parallelism">Maximum parallel page checks.</param>

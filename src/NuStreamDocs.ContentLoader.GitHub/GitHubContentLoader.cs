@@ -155,7 +155,7 @@ public sealed class GitHubContentLoader : IContentLoader
         }
         catch (HttpRequestException ex)
         {
-            ContentLoaderLoggingHelper.LogFetchFailed(_logger, "github", url, ex.Message);
+            ContentFetchLogging.LogFetchFailed(_logger, "github", url, ex.Message);
             throw new ContentLoaderException(
                 StringCompose.Concat("GitHub tree request to ", url, " failed: ", ex.Message),
                 ex);

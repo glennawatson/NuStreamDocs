@@ -63,7 +63,7 @@ public sealed class WyamBlogPlugin(WyamBlogOptions options, ILogger logger) : IB
         _navEntries = sectionEntries;
 
         var postsRoot = context.InputRoot / _options.PostsSubdirectory;
-        _navEntries = await BlogContentGenerator.GenerateAsync(
+        _navEntries = await BlogContentGenerator.GenerateWithSectionEntriesAsync(
             _logger,
             new(
                 postsRoot,

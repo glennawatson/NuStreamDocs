@@ -24,14 +24,14 @@ public static class PageBuilderPool
     private const int MaxSharedPoolSize = 64;
 
     /// <summary>Cross-thread fallback pool.</summary>
-    private static readonly ConcurrentQueue<ArrayBufferWriter<byte>> SharedPool = new();
+    private static readonly ConcurrentQueue<PooledPageWriter> SharedPool = new();
 
     /// <summary>Live count of writers currently parked in <see cref="SharedPool"/>.</summary>
     private static int _sharedPoolCount;
 
     /// <summary>Per-thread parked writers ready for the next rental.</summary>
     [ThreadStatic]
-    private static ArrayBufferWriter<byte>?[]? _slots;
+    private static PooledPageWriter?[]? _slots;
 
     /// <summary>Rents a UTF-8 buffer writer using the default capacity hint.</summary>
     /// <returns>A <see cref="PageBuilderRental"/> the caller disposes.</returns>
@@ -63,8 +63,7 @@ public static class PageBuilderPool
                 }
 
                 slots[i] = null;
-                parked.ResetWrittenCount();
-                return new(parked);
+                return parked.Rent();
             }
         }
 
@@ -72,24 +71,23 @@ public static class PageBuilderPool
         // a writer on a different thread than the one now Renting.
         if (!SharedPool.TryDequeue(out var shared))
         {
-            return new(new(hintCapacity));
+            return new PooledPageWriter(hintCapacity).Rent();
         }
 
         _ = Interlocked.Decrement(ref _sharedPoolCount);
-        shared.ResetWrittenCount();
-        return new(shared);
+        return shared.Rent();
     }
 
     /// <summary>Returns <paramref name="writer"/> to the pool.</summary>
     /// <param name="writer">The writer to park, already reset by the rental.</param>
-    internal static void Return(ArrayBufferWriter<byte> writer)
+    internal static void Return(PooledPageWriter writer)
     {
-        if (writer.Capacity > MaxCachedCapacity)
+        if (writer.Writer.Capacity > MaxCachedCapacity)
         {
             return;
         }
 
-        _slots ??= new ArrayBufferWriter<byte>?[MaxParkedSlots];
+        _slots ??= new PooledPageWriter?[MaxParkedSlots];
         var slots = _slots;
         for (var i = 0; i < slots.Length; i++)
         {
@@ -102,7 +100,7 @@ public static class PageBuilderPool
             return;
         }
 
-        // Thread-static slots full — push to the shared queue so a later cross-thread
+        // Thread-static slots full: push to the shared queue so a later cross-thread
         // Rent on a different worker can pick it up. Capped to keep the pool bounded.
         if (Interlocked.Increment(ref _sharedPoolCount) <= MaxSharedPoolSize)
         {

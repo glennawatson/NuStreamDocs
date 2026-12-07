@@ -57,7 +57,7 @@ public class BuildManifestBranchTests
         await Assert.That(manifest.Count).IsEqualTo(0);
     }
 
-    /// <summary>Replace(queue) drains and indexes entries.</summary>
+    /// <summary>Replacing from a queue keeps the last duplicate without consuming the caller's entries.</summary>
     /// <returns>Async test.</returns>
     [Test]
     public async Task ReplaceFromQueue()
@@ -68,10 +68,30 @@ public class BuildManifestBranchTests
         byte[] secondHash = [9, 10, 11, 12, 13, 14, 15, 16];
         queue.Enqueue(new("a.md", firstHash, FirstOutputLength));
         queue.Enqueue(new("b.md", secondHash, SecondOutputLength));
+        queue.Enqueue(new("a.md", secondHash, SecondOutputLength));
+        var queueLength = queue.Count;
         manifest.Replace(queue);
+        await Assert.That(queue.Count).IsEqualTo(queueLength);
+        queue.Clear();
         await Assert.That(manifest.Count).IsEqualTo(ExpectedEntryCount);
         await Assert.That(manifest.TryGet("a.md", out var entry)).IsTrue();
-        await Assert.That(CryptographicOperations.FixedTimeEquals(entry.ContentHash, firstHash)).IsTrue();
+        await Assert.That(CryptographicOperations.FixedTimeEquals(entry.ContentHash, secondHash)).IsTrue();
+        await Assert.That(entry.OutputLengthBytes).IsEqualTo(SecondOutputLength);
+        manifest.Replace(queue);
+        await Assert.That(manifest.Count).IsEqualTo(0);
+    }
+
+    /// <summary>An empty replacement array removes every previously indexed page.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyArrayClearsPreviousEntries()
+    {
+        var manifest = BuildManifest.Empty();
+        manifest.Replace([new("a.md", [1], FirstOutputLength)]);
+        ManifestEntry[] empty = [];
+        manifest.Replace(empty);
+        await Assert.That(manifest.Count).IsEqualTo(0);
+        await Assert.That(manifest.TryGet("a.md", out _)).IsFalse();
     }
 
     /// <summary>TryGet returns false for unknown paths.</summary>
@@ -84,16 +104,20 @@ public class BuildManifestBranchTests
     }
 
     /// <summary>SaveAsync + LoadAsync round-trip preserves entries.</summary>
+    /// <param name="cancellationToken">Cancellation for manifest I/O.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task SaveLoadRoundTrip()
+    public async Task SaveLoadRoundTrip(CancellationToken cancellationToken)
     {
         using ScratchDir temp = new();
         var manifest = BuildManifest.Empty([.. "test-build"u8]);
         byte[] hash = [0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03, 0x04];
         manifest.Replace([new("p.md", hash, RoundTripOutputLength)]);
-        await manifest.SaveAsync(temp.Root, CancellationToken.None);
-        var loaded = await BuildManifest.LoadAsync(temp.Root, CancellationToken.None);
+        RecordingDiagnosticLogger logger = new();
+        await manifest.SaveAsync(temp.Root, cancellationToken, logger);
+        var loaded = await BuildManifest.LoadAsync(temp.Root, cancellationToken, logger);
+        await Assert.That(logger.Messages[0]).StartsWith("Saved build manifest to ");
+        await Assert.That(logger.Messages[1]).EndsWith("(1 entry/entries)");
         await Assert.That(loaded.Count).IsEqualTo(1);
         await Assert.That(loaded.TryGet("p.md", out var entry)).IsTrue();
         await Assert.That(CryptographicOperations.FixedTimeEquals(entry.ContentHash, hash)).IsTrue();

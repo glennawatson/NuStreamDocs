@@ -295,18 +295,30 @@ public class BuildPipelineTests
         await Assert.That(await File.ReadAllTextAsync(Path.Combine(fixture.Output, IndexOutputFileName), cancellationToken)).Contains("Generated type");
     }
 
-    /// <summary>Re-running with the same source bytes produces a cache hit (manifest hash match).</summary>
+    /// <summary>Identical source reuses the manifest; changing only the BOM still invalidates the cache.</summary>
+    /// <param name="cancellationToken">The test cancellation token.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task SecondBuildHitsCache()
+    public async Task SecondBuildHitsCache(CancellationToken cancellationToken)
     {
         using var fixture = TempBuildFixture.Create();
-        await File.WriteAllTextAsync(Path.Combine(fixture.Input, "page.md"), "# Page");
+        var source = Path.Combine(fixture.Input, "page.md");
+        var output = Path.Combine(fixture.Output, "page.html");
+        const string CachedHtml = "Unchanged cached output";
+        await File.WriteAllTextAsync(source, "# Page", cancellationToken);
 
-        var first = await BuildPipeline.RunAsync(fixture.Input, fixture.Output, []);
-        var second = await BuildPipeline.RunAsync(fixture.Input, fixture.Output, []);
+        var first = await BuildPipeline.RunAsync(fixture.Input, fixture.Output, [], BuildPipelineOptions.Default, cancellationToken);
+        await File.WriteAllTextAsync(output, CachedHtml, cancellationToken);
+        var second = await BuildPipeline.RunAsync(fixture.Input, fixture.Output, [], BuildPipelineOptions.Default, cancellationToken);
         await Assert.That(first).IsEqualTo(1);
         await Assert.That(second).IsEqualTo(1);
+        await Assert.That(await File.ReadAllTextAsync(output, cancellationToken)).IsEqualTo(CachedHtml);
+
+        byte[] sourceWithBom = [0xEF, 0xBB, 0xBF, .. "# Page"u8];
+        await File.WriteAllBytesAsync(source, sourceWithBom, cancellationToken);
+        var changed = await BuildPipeline.RunAsync(fixture.Input, fixture.Output, [], BuildPipelineOptions.Default, cancellationToken);
+        await Assert.That(changed).IsEqualTo(1);
+        await Assert.That(await File.ReadAllTextAsync(output, cancellationToken)).Contains("<h1");
     }
 
     /// <summary>Multiple preprocessors thread the bytes through every one (ping-pong scratch buffers).</summary>

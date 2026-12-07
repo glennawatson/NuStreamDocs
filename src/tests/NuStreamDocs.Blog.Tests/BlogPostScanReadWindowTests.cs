@@ -31,6 +31,16 @@ public class BlogPostScanReadWindowTests
             threads: 1);
     }
 
+    /// <summary>The excerpt strips a trailing space even when the generated suffix is empty.</summary>
+    /// <param name="cancellationToken">Cancels writing the fixture.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task EmptyPaddingDoesNotPreserveTrailingExcerptSpace(CancellationToken cancellationToken)
+    {
+        var matches = await CheckGeneratedPostAsync(0, false, true, true, true, cancellationToken);
+        await Assert.That(matches).IsTrue();
+    }
+
     /// <summary>An excerpt without a newline can end exactly at a full read window.</summary>
     /// <param name="length">Bytes of the unterminated excerpt.</param>
     /// <param name="cancellationToken">Cancels writing the fixture.</param>
@@ -142,7 +152,7 @@ public class BlogPostScanReadWindowTests
 
         var post = BlogPostScanner.Scan(fixture.Root, fixture.Root)[0];
         return Encoding.UTF8.GetString(post.Title) == (useHeader ? "Café notes" : "Window Post")
-            && Encoding.UTF8.GetString(post.Excerpt) == excerpt;
+            && Encoding.UTF8.GetString(post.Excerpt) == excerpt.TrimEnd(' ');
     }
 
     /// <summary>Owns a temporary directory containing one post.</summary>

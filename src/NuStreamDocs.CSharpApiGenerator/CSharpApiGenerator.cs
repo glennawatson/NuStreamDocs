@@ -44,9 +44,43 @@ public static class CSharpApiGenerator
                     secs),
             async () =>
             {
-                ZensicalDocumentationEmitter emitter = new();
+                ZensicalDocumentationEmitter emitter = new(options.ToEmitterOptions());
                 MetadataExtractor extractor = new();
                 return await extractor.RunAsync(source, sink, emitter, resolvedLogger, cancellationToken)
+                    .ConfigureAwait(false);
+            }).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads and groups API metadata according to <paramref name="options"/> without emitting Markdown files.</summary>
+    /// <param name="options">Generator options supplying inputs, package routing, and obsoletion filtering.</param>
+    /// <param name="logger">Optional logger; <see cref="NullLogger.Instance"/> by default.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The grouped API metadata and assembly load-failure count.</returns>
+    public static async Task<(GroupedApiMetadata Metadata, int LoadFailures)> ExtractGroupedAsync(
+        CSharpApiGeneratorOptions options,
+        ILogger? logger,
+        CancellationToken cancellationToken)
+    {
+        options.Validate();
+
+        var resolvedLogger = logger ?? NullLogger.Instance;
+        var source = AssemblySourceFactory.Create(options.Inputs, resolvedLogger);
+        using var sourceLifetime = source as IDisposable;
+
+        return await PhaseTimer.RunAsync(
+            resolvedLogger,
+            l => LogDirectExtractStartIfEnabled(l, options),
+            static (l, result, secs) =>
+                CSharpApiGeneratorLoggingHelper.LogDirectExtractComplete(
+                    l,
+                    result.Metadata.IncludedTypes.Length,
+                    0,
+                    secs),
+            async () =>
+            {
+                ZensicalDocumentationEmitter emitter = new(options.ToEmitterOptions());
+                MetadataExtractor extractor = new();
+                return await extractor.ExtractGroupedAsync(source, emitter.GroupingOptions, resolvedLogger, cancellationToken)
                     .ConfigureAwait(false);
             }).ConfigureAwait(false);
     }

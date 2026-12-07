@@ -58,16 +58,14 @@ public static class HighlightEmitter
         public void OnToken(int offset, int length, TokenClass tokenClass)
         {
             var text = _source.Slice(offset, length);
-            var className = TokenClassNames.Css(tokenClass);
-            if (className.IsEmpty)
+            var openingTag = TokenClassNames.OpeningTag(tokenClass);
+            if (openingTag.IsEmpty)
             {
                 HtmlEscape.EscapeCode(text, writer);
                 return;
             }
 
-            writer.Write("<span class=\""u8);
-            writer.Write(className);
-            writer.Write("\">"u8);
+            writer.Write(openingTag);
             HtmlEscape.EscapeCode(text, writer);
             writer.Write("</span>"u8);
         }

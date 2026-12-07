@@ -323,7 +323,8 @@ public class ExternalLinksPluginTests
 
         ArrayBufferWriter<byte> output = new(InitialOutputCapacity);
         PagePostRenderContext context = new("p.md", default, unused, output);
-        pruner.PostRender(in context);
+        IPagePostRenderPlugin postRender = pruner;
+        postRender.PostRender(in context);
         await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).IsEqualTo("<html><head></head><body><p>x</p></body></html>");
     }
 
@@ -358,7 +359,8 @@ public class ExternalLinksPluginTests
         ArrayBufferWriter<byte> output = new(InitialOutputCapacity);
         var bytes = Encoding.UTF8.GetBytes(html);
         PagePostRenderContext context = new("p.md", default, bytes, output);
-        plugin.PostRender(in context);
+        IPagePostRenderPlugin postRender = plugin;
+        postRender.PostRender(in context);
         return Encoding.UTF8.GetString(output.WrittenSpan);
     }
 

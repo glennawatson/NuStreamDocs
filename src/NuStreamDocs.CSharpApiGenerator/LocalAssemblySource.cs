@@ -33,7 +33,7 @@ internal sealed record LocalAssemblySource(
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var fallback = BuildFallbackIndex();
+        var fallback = BuildFallbackIndex(cancellationToken);
         yield return new(Tfm, ToStringArray(AssemblyPaths), fallback);
         await Task.CompletedTask.ConfigureAwait(false);
     }
@@ -41,24 +41,61 @@ internal sealed record LocalAssemblySource(
     /// <summary>Adds managed assemblies from a directory; the first directory wins on duplicate filenames.</summary>
     /// <param name="index">Destination index, keyed by filename.</param>
     /// <param name="directory">Directory to scan.</param>
-    private static void AddDllsFromDirectory(Dictionary<string, string> index, in DirectoryPath directory)
+    /// <param name="cancellationToken">Cancellation requested during enumeration.</param>
+    private static void AddDllsFromDirectory(Dictionary<string, string> index, in DirectoryPath directory, CancellationToken cancellationToken)
     {
         if (!directory.Exists())
         {
             return;
         }
 
-        var files = Directory.GetFiles(directory.Value, "*.dll", SearchOption.TopDirectoryOnly);
-        for (var i = 0; i < files.Length; i++)
+        var names = index.GetAlternateLookup<ReadOnlySpan<char>>();
+        foreach (var path in Directory.EnumerateFiles(directory.Value, "*.dll"))
         {
-            var file = new FilePath(files[i]);
-            if (!HasManagedMetadata(file))
+            cancellationToken.ThrowIfCancellationRequested();
+            var name = Path.GetFileName(path.AsSpan());
+            if (names.ContainsKey(name) || !HasManagedMetadata(path))
             {
                 continue;
             }
 
-            _ = index.TryAdd(file.FileName, file);
+            _ = names.TryAdd(name, path);
         }
+    }
+
+    /// <summary>Scans a directory once per discovery, keeping the common one-directory case out of the set.</summary>
+    /// <param name="index">Destination index.</param>
+    /// <param name="directory">Directory to scan.</param>
+    /// <param name="first">First nonempty directory seen.</param>
+    /// <param name="otherDirectories">Additional directories seen, if any.</param>
+    /// <param name="cancellationToken">Cancellation requested during discovery.</param>
+    private static void ScanOnce(
+        Dictionary<string, string> index,
+        in DirectoryPath directory,
+        ref DirectoryPath first,
+        ref HashSet<DirectoryPath>? otherDirectories,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (directory.IsEmpty || directory == first)
+        {
+            return;
+        }
+
+        if (first.IsEmpty)
+        {
+            first = directory;
+        }
+        else
+        {
+            otherDirectories ??= [];
+            if (!otherDirectories.Add(directory))
+            {
+                return;
+            }
+        }
+
+        AddDllsFromDirectory(index, directory, cancellationToken);
     }
 
     /// <summary>Determines whether a local DLL can supply assembly metadata.</summary>
@@ -98,22 +135,21 @@ internal sealed record LocalAssemblySource(
     }
 
     /// <summary>Builds a filename to absolute-path index for the resolver fallback.</summary>
+    /// <param name="cancellationToken">Cancellation requested during discovery.</param>
     /// <returns>A case-insensitive lookup keyed by filename.</returns>
-    private Dictionary<string, string> BuildFallbackIndex()
+    private Dictionary<string, string> BuildFallbackIndex(CancellationToken cancellationToken)
     {
         Dictionary<string, string> index = [with(StringComparer.OrdinalIgnoreCase)];
+        DirectoryPath firstDirectory = default;
+        HashSet<DirectoryPath>? otherDirectories = null;
         for (var i = 0; i < AssemblyPaths.Length; i++)
         {
-            var dir = AssemblyPaths[i].Directory;
-            if (!dir.IsEmpty)
-            {
-                AddDllsFromDirectory(index, dir);
-            }
+            ScanOnce(index, AssemblyPaths[i].Directory, ref firstDirectory, ref otherDirectories, cancellationToken);
         }
 
         for (var i = 0; i < FallbackSearchPaths.Length; i++)
         {
-            AddDllsFromDirectory(index, FallbackSearchPaths[i]);
+            ScanOnce(index, FallbackSearchPaths[i], ref firstDirectory, ref otherDirectories, cancellationToken);
         }
 
         return index;

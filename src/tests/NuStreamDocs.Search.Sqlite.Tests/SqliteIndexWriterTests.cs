@@ -2,10 +2,13 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Unicode;
 using CsCheck;
+using Microsoft.Extensions.Logging.Abstractions;
+using NuStreamDocs.Building;
 using SQLitePCL;
 
 namespace NuStreamDocs.Search.Sqlite.Tests;
@@ -21,6 +24,54 @@ public class SqliteIndexWriterTests
 
     /// <summary>Places the trailing search term beyond the stored excerpt.</summary>
     private const int ExcerptOverflowLength = 50;
+
+    /// <summary>Largest generated page batch for the database rebuild checks.</summary>
+    private const int ModelPageLimit = 24;
+
+    /// <summary>Complete set of combinations for the excluded-prefix and leading-slash flags.</summary>
+    private const int ModelPathFlags = 3;
+
+    /// <summary>Full-text queries on a published database find each generated page and include its metadata only when configured.</summary>
+    /// <param name="cancellationToken">Cancels the build and fixture writes.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task GeneratedSiteDatabaseSelectsTheMatchingPublishedPage(CancellationToken cancellationToken)
+    {
+        const int Samples = 24;
+        const int MaxLength = 12;
+        return Gen.Select(Gen.String[Gen.Char['a', 'z'], 1, MaxLength], Gen.Bool, Gen.Bool).SampleAsync(
+            async (word, pretty, includeTags) =>
+            {
+                using TempDir temp = new();
+                var docs = Directory.CreateDirectory(Path.Combine(temp.Root, "docs"));
+                var site = Path.Combine(temp.Root, "site");
+                var tag = $"metadata{word}";
+                var body = $"public{word}";
+                var source = $"---\ntags: {tag}\n---\n# First\n\n{body}";
+                await File.WriteAllTextAsync(Path.Combine(docs.FullName, "first.md"), source, cancellationToken);
+                await File.WriteAllTextAsync(Path.Combine(docs.FullName, "other.md"), "# Other\n\nOther searchable words", cancellationToken);
+                var outputDirectory = $"index-{word}";
+                var options = SqliteOptions.Default.WithOutputSubdirectory(outputDirectory);
+                if (includeTags)
+                {
+                    options = options.WithSearchableFrontmatterKeys("tags");
+                }
+
+                await new DocBuilder().WithInput(docs.FullName).WithOutput(site).UseDirectoryUrls(pretty)
+                    .UseSqliteSearch(options, NullLogger.Instance).BuildAsync(cancellationToken);
+                var db = Path.Combine(site, outputDirectory, DatabaseFileName);
+                var route = pretty ? "/first/" : "/first.html";
+                var bodyHits = QueryUrlsRanked(db, body);
+                var tagHits = QueryUrlsRanked(db, tag);
+                return bodyHits is [var found] && found == route
+                    && (includeTags ? tagHits is [var resultUrl] && resultUrl == route : tagHits.Count == 0)
+                    && File.Exists(Path.Combine(site, pretty ? "first/index.html" : "first.html"));
+            },
+            seed: "0000007mYRGG",
+            iter: Samples,
+            threads: 1);
+    }
 
     /// <summary>MATCH returns the page whose body contains the term.</summary>
     /// <returns>Async test.</returns>
@@ -173,6 +224,20 @@ public class SqliteIndexWriterTests
         await Assert.That(hits).DoesNotContain("/old.html");
     }
 
+    /// <summary>A borrowed batch replaces the old index and retains only eligible pages and body terms.</summary>
+    /// <param name="indexFullBody">Whether terms beyond the excerpt should be indexed.</param>
+    /// <param name="cancellationToken">Cancellation for the generated batches.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task RebuildFromBorrowedPagesMatchesGeneratedSearchResults(bool indexFullBody, CancellationToken cancellationToken) =>
+        Gen.Int[0, ModelPathFlags].Array[0, ModelPageLimit].SampleAsync(
+            sample => AssertRebuiltIndexMatches(sample, indexFullBody, cancellationToken),
+            iter: 48,
+            threads: 1);
+
     /// <summary>A failed open is reported and does not prevent writing the same path after the parent is created.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -243,6 +308,54 @@ public class SqliteIndexWriterTests
         await Assert.That(bytesA.SequenceEqual(bytesB)).IsTrue();
     }
 
+    /// <summary>Matches a rebuilt index against the source pages, not the indexer's filtering implementation.</summary>
+    /// <param name="flags">Page-directory and slash choices.</param>
+    /// <param name="indexFullBody">Whether the engine indexes long body tails.</param>
+    /// <param name="cancellationToken">Cancellation for the current batch.</param>
+    /// <returns>The asynchronous check.</returns>
+    private static async Task AssertRebuiltIndexMatches(int[] flags, bool indexFullBody, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using TempDir dir = new();
+        const string RetiredTerm = "retiredsample";
+        const string HeadTerm = "modelhead";
+        const string TailTerm = "modeltail";
+        const int SentinelCount = 2;
+        var engine = new SqliteEngine(["drafts/"u8.ToArray()], indexFullBody);
+        var path = engine.Write(dir.Root, [Doc(DocumentUrl, "Retired", RetiredTerm)]);
+        await Assert.That(QueryUrlsRanked(path.Value, RetiredTerm)).Contains(DocumentUrl);
+
+        var expected = new HashSet<string>(flags.Length, StringComparer.Ordinal);
+        var batch = new SearchDocument[flags.Length + SentinelCount];
+        batch[0] = Doc("/not-borrowed-first.html", "Sentinel", RetiredTerm);
+        batch[^1] = Doc("/not-borrowed-last.html", "Sentinel", RetiredTerm);
+        var body = $"{HeadTerm} {new string('x', SqliteOptions.ExcerptByteLimit)} {TailTerm}";
+        for (var i = 0; i < flags.Length; i++)
+        {
+            const int ExcludedFlag = 1;
+            const int SlashFlag = 2;
+            var excluded = (flags[i] & ExcludedFlag) != 0;
+            var slash = (flags[i] & SlashFlag) != 0 ? "/" : string.Empty;
+            var url = $"{slash}{(excluded ? "drafts" : "guide")}/entrée-{i.ToString(CultureInfo.InvariantCulture)}.html";
+            batch[i + 1] = Doc(url, "Title", body);
+            if (!excluded)
+            {
+                _ = expected.Add(url);
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var rebuilt = ((ISearchSpanEngine)engine).Write(dir.Root, batch.AsSpan(1, flags.Length));
+        await Assert.That(rebuilt).IsEqualTo(path);
+        await Assert.That(QueryUrlsRanked(rebuilt.Value, RetiredTerm)).IsEmpty();
+        var head = QueryUrlsRanked(rebuilt.Value, HeadTerm);
+        await Assert.That(head.Count).IsEqualTo(expected.Count);
+        await Assert.That(expected.SetEquals(head)).IsTrue();
+        var tail = QueryUrlsRanked(rebuilt.Value, TailTerm);
+        await Assert.That(tail.Count).IsEqualTo(indexFullBody ? expected.Count : 0);
+        await Assert.That(!indexFullBody || expected.SetEquals(tail)).IsTrue();
+    }
+
     /// <summary>Builds a <see cref="SearchDocument"/> from UTF-8-encoded fields.</summary>
     /// <param name="url">Root-relative URL.</param>
     /// <param name="title">Page title.</param>
@@ -275,9 +388,15 @@ public class SqliteIndexWriterTests
             {
                 _ = raw.sqlite3_bind_text(stmt, 1, ftsQuery);
                 var urls = new List<string>();
-                while (raw.sqlite3_step(stmt) == raw.SQLITE_ROW)
+                int step;
+                while ((step = raw.sqlite3_step(stmt)) == raw.SQLITE_ROW)
                 {
                     urls.Add(raw.sqlite3_column_text(stmt, 0).utf8_to_string());
+                }
+
+                if (step != raw.SQLITE_DONE)
+                {
+                    throw new InvalidOperationException($"MATCH failed: {step}");
                 }
 
                 return urls;

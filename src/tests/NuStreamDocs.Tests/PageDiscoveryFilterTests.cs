@@ -91,6 +91,30 @@ public class PageDiscoveryFilterTests
         await Assert.That(pages.Current.RelativePath.Value is "first.md" or "second.md").IsTrue();
     }
 
+    /// <summary>Cancellation between two pages is observed without waiting for another scheduler yield.</summary>
+    /// <param name="cancellationToken">Test cancellation.</param>
+    /// <returns>The asynchronous assertions.</returns>
+    [Test]
+    public async Task CancellationStopsAnActiveWalk(CancellationToken cancellationToken)
+    {
+        const int pagesToRead = 19;
+        using var fixture = TempBuildFixture.Create();
+        for (var i = 0; i <= pagesToRead; i++)
+        {
+            await File.WriteAllTextAsync(Path.Combine(fixture.Input, $"page-{i}.md"), "# Page", cancellationToken);
+        }
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        await using var pages = PageDiscovery.EnumerateAsync(fixture.Input, stop.Token).GetAsyncEnumerator(stop.Token);
+        for (var i = 0; i < pagesToRead; i++)
+        {
+            await Assert.That(await pages.MoveNextAsync()).IsTrue();
+        }
+
+        await stop.CancelAsync();
+        await Assert.That(() => pages.MoveNextAsync().AsTask()).Throws<OperationCanceledException>();
+    }
+
     /// <summary>Discovering a missing root completes without yielding any pages.</summary>
     /// <param name="cancellationToken">Test cancellation.</param>
     /// <returns>The asynchronous assertions.</returns>

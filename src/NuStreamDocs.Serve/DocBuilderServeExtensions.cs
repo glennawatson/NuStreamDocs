@@ -95,9 +95,6 @@ public static class DocBuilderServeExtensions
                 var app = await DevServer.StartAsync(builder.OutputRoot, options, broker, combinedToken)
                     .ConfigureAwait(false);
                 var url = DevServer.BuildUrl(options);
-                ServeLoggingHelper.LogServerStart(logger, url.Value, builder.InputRoot.Value, builder.OutputRoot.Value);
-
-                WatchAndServeLifecycle.TryOpenBrowser(options.OpenBrowser, url, Process.Start);
 
                 Exception? watchFailure = null;
                 try
@@ -108,6 +105,9 @@ public static class DocBuilderServeExtensions
                         options.DebounceMs,
                         options.IgnoredPathSegments,
                         logger);
+                    ServeLoggingHelper.LogServerStart(logger, url.Value, builder.InputRoot.Value, builder.OutputRoot.Value);
+                    WatchAndServeLifecycle.TryOpenBrowser(options.OpenBrowser, url, Process.Start);
+
                     await foreach (var changes in watcher.WaitAsync(combinedToken).ConfigureAwait(false))
                     {
                         await WatchAndServeLifecycle.RebuildAndSignalAsync(builder, broker, logger, changes, combinedToken).ConfigureAwait(false);

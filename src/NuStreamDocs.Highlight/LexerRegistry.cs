@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using NuStreamDocs.Common;
@@ -19,26 +20,40 @@ using NuStreamDocs.Highlight.Languages.Stylesheet;
 namespace NuStreamDocs.Highlight;
 
 /// <summary>Language-alias → <see cref="Lexer"/> registry. Lookup is byte-keyed and ASCII-case-insensitive.</summary>
-[System.Diagnostics.DebuggerDisplay("LexerRegistry: {_aliasesByLength}")]
+[System.Diagnostics.DebuggerDisplay("LexerRegistry: Custom buckets = {_customMask}")]
 public sealed class LexerRegistry
 {
-    /// <summary>Length-bucketed alias table.</summary>
-    private readonly byte[][][] _aliasesByLength;
+    /// <summary>Exclusive upper bound on an alias's UTF-8 byte length.</summary>
+    private const int MaxAliasLength = 64;
 
-    /// <summary>Length-bucketed lexer table parallel to <see cref="_aliasesByLength"/>.</summary>
-    private readonly Lexer[][] _lexersByLength;
+    /// <summary>Number of buckets indexed by length and the first byte.</summary>
+    private const int BucketCount = 32;
+
+    /// <summary>Alias buckets shared by all registries.</summary>
+    private static readonly LexerNameValue[][] BuiltIns = CreateBuiltIns();
+
+    /// <summary>Set bits indicate buckets with an explicit assignment.</summary>
+    private readonly uint _customMask;
+
+    /// <summary>Single assignment stored without an array.</summary>
+    private readonly LexerNameValue _single;
+
+    /// <summary>Multiple distinct assignments sorted by bucket.</summary>
+    private readonly LexerNameValue[]? _custom;
 
     /// <summary>Initializes a new instance of the <see cref="LexerRegistry"/> class.</summary>
-    /// <param name="aliasesByLength">Length-bucketed alias table.</param>
-    /// <param name="lexersByLength">Length-bucketed lexer table.</param>
-    private LexerRegistry(byte[][][] aliasesByLength, Lexer[][] lexersByLength)
+    /// <param name="customMask">Bits identifying custom buckets.</param>
+    /// <param name="single">Single assignment, when present.</param>
+    /// <param name="custom">Sorted assignments when more than one exists.</param>
+    private LexerRegistry(uint customMask, in LexerNameValue single, LexerNameValue[]? custom)
     {
-        _aliasesByLength = aliasesByLength;
-        _lexersByLength = lexersByLength;
+        _customMask = customMask;
+        _single = single;
+        _custom = custom;
     }
 
     /// <summary>Gets the default registry — every built-in language.</summary>
-    public static LexerRegistry Default { get; } = Build();
+    public static LexerRegistry Default { get; } = new(0, default, null);
 
     /// <summary>Builds a registry containing the built-ins plus <paramref name="extra"/> from string-shaped <c>(LanguageId, Lexer)</c> pairs.</summary>
     /// <param name="extra">Additional lexers to register; later entries with the same key win.</param>
@@ -47,28 +62,16 @@ public sealed class LexerRegistry
     /// <exception cref="ArgumentOutOfRangeException">When <paramref name="extra"/> is empty.</exception>
     public static LexerRegistry CreateFromStringLexers(params (string LanguageId, Lexer Lexer)[] extra)
     {
+        ArgumentNullException.ThrowIfNull(extra);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(extra.Length);
-        var values = new LexerNameValue[extra.Length];
-        for (var i = 0; i < values.Length; i++)
-        {
-            values[i] = new(
-                AsciiByteHelpers.ToLowerCaseInvariant(Encoding.UTF8.GetBytes(extra[i].LanguageId)),
-                extra[i].Lexer);
-        }
-
-        return Build(values);
+        return BuildCustom([], extra);
     }
 
     /// <summary>Builds a registry containing the built-ins plus <paramref name="extra"/>.</summary>
     /// <param name="extra">Additional lexers to register; later entries with the same key win.</param>
     /// <returns>A frozen registry.</returns>
-    public static LexerRegistry Build(params LexerNameValue[] extra)
-    {
-        var map = BuildBuiltInAliasMap();
-        ApplyExtras(map, extra);
-        var (aliases, lexers) = BucketByLength(map, nameof(extra));
-        return new(aliases, lexers);
-    }
+    public static LexerRegistry Build(params LexerNameValue[] extra) =>
+        extra.Length is 0 ? Default : BuildCustom(extra, []);
 
     /// <summary>Tries to resolve <paramref name="language"/> (case-insensitive ASCII) to a registered lexer.</summary>
     /// <param name="language">Language alias (UTF-8 bytes).</param>
@@ -77,24 +80,36 @@ public sealed class LexerRegistry
     public bool TryGet(ReadOnlySpan<byte> language, out Lexer? lexer)
     {
         lexer = null;
-        if ((uint)language.Length >= (uint)_aliasesByLength.Length)
+        if (language.Length >= MaxAliasLength)
         {
             return false;
         }
 
-        var aliasBucket = _aliasesByLength[language.Length];
-        var lexerBucket = _lexersByLength[language.Length];
-        for (var i = 0; i < aliasBucket.Length; i++)
+        var index = GetBucketIndex(language);
+        var bit = 1U << index;
+        return ((_customMask & bit) != 0 && TryGetCustom(this, language, index, bit, out lexer))
+            || TryGetBucket(BuiltIns[index], language, out lexer);
+    }
+
+    /// <summary>Searches candidate names without allocating a folded query.</summary>
+    /// <param name="bucket">Candidate assignments.</param>
+    /// <param name="language">Alias to resolve.</param>
+    /// <param name="lexer">Assigned lexer.</param>
+    /// <returns>Whether the bucket contains the name.</returns>
+    private static bool TryGetBucket(LexerNameValue[] bucket, ReadOnlySpan<byte> language, out Lexer? lexer)
+    {
+        for (var i = 0; i < bucket.Length; i++)
         {
-            if (!AsciiByteHelpers.EqualsIgnoreAsciiCase(language, aliasBucket[i]))
+            if (!AsciiByteHelpers.EqualsIgnoreAsciiCase(language, bucket[i].LanguageId))
             {
                 continue;
             }
 
-            lexer = lexerBucket[i];
+            lexer = bucket[i].Lexer;
             return true;
         }
 
+        lexer = null;
         return false;
     }
 
@@ -350,7 +365,7 @@ public sealed class LexerRegistry
 
     /// <summary>Builds the map of built-in language aliases.</summary>
     /// <returns>The built-in alias map.</returns>
-    private static Dictionary<byte[], Lexer> BuildBuiltInAliasMap()
+    private static LexerNameValue[][] CreateBuiltIns()
     {
         Dictionary<byte[], Lexer> map = [with (ByteArrayComparer.Instance)];
         RegisterCFamilyAliases(map);
@@ -363,79 +378,282 @@ public sealed class LexerRegistry
         RegisterStylesheetAliases(map);
         RegisterBuildAliases(map);
         RegisterAsmAliases(map);
-        return map;
+        return BuildBuckets(map);
     }
 
-    /// <summary>Overlays <paramref name="extra"/> onto <paramref name="map"/> with last-write-wins semantics.</summary>
-    /// <param name="map">Mutable alias map.</param>
-    /// <param name="extra">Extras to apply.</param>
-    private static void ApplyExtras(Dictionary<byte[], Lexer> map, LexerNameValue[] extra)
+    /// <summary>Registers either byte-shaped or string-shaped assignments without retaining caller storage.</summary>
+    /// <param name="bytes">Pre-encoded assignments, empty when strings are supplied.</param>
+    /// <param name="strings">String assignments, empty when bytes are supplied.</param>
+    /// <returns>A private overlay on the built-in registry.</returns>
+    private static LexerRegistry BuildCustom(ReadOnlySpan<LexerNameValue> bytes, ReadOnlySpan<(string Name, Lexer Lexer)> strings)
     {
-        for (var i = 0; i < extra.Length; i++)
+        var count = bytes.Length + strings.Length;
+        Dictionary<byte[], Lexer>? map = null;
+        LexerNameValue first = default;
+        LexerNameValue second = default;
+        Span<byte> scratch = stackalloc byte[MaxAliasLength];
+        uint mask = 0;
+        for (var i = 0; i < count; i++)
         {
-            var lexer = extra[i];
-            map[AsciiByteHelpers.ToLowerCaseInvariant(lexer.LanguageId)] = lexer.Lexer;
-        }
-    }
-
-    /// <summary>Buckets <paramref name="map"/> by alias byte-length.</summary>
-    /// <param name="map">Alias → lexer source.</param>
-    /// <param name="extraParameterName">Name of the public parameter to cite on length-cap violation.</param>
-    /// <returns>The length-bucketed alias and lexer tables.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">Thrown when <c>len &gt;= MaxAliasLength</c>.</exception>
-    private static (byte[][][] Aliases, Lexer[][] Lexers) BucketByLength(
-        Dictionary<byte[], Lexer> map,
-        string extraParameterName)
-    {
-        const int MaxAliasLength = 64;
-        var counts = new int[MaxAliasLength];
-        var maxLen = 0;
-        foreach (var kvp in map)
-        {
-            var len = kvp.Key.Length;
-            if (len >= MaxAliasLength)
+            var length = strings.IsEmpty ? CopyAlias(bytes[i].LanguageId, scratch) : EncodeAlias(strings[i].Name, scratch);
+            var name = scratch[..length];
+            var lexer = strings.IsEmpty ? bytes[i].Lexer : strings[i].Lexer;
+            var index = GetBucketIndex(name);
+            mask |= 1U << index;
+            if (map is null)
             {
-                throw new ArgumentOutOfRangeException(
-                    extraParameterName,
-                    BuildAliasTooLongMessage(kvp.Key, MaxAliasLength));
+                if (Assign(ref first, index, name, lexer) || Assign(ref second, index, name, lexer))
+                {
+                    continue;
+                }
+
+                map = new(ByteArrayComparer.Instance) { [first.LanguageId] = first.Lexer, [second.LanguageId] = second.Lexer };
             }
 
-            counts[len]++;
-            if (len > maxLen)
+            SetAssignment(map, index, name, lexer);
+        }
+
+        if (map is not null)
+        {
+            return new(mask, default, SortCustom(map));
+        }
+
+        if (second.LanguageId is null)
+        {
+            return new(mask, first, null);
+        }
+
+        return new(mask, default, GetBucketIndex(first.LanguageId) <= GetBucketIndex(second.LanguageId)
+            ? [first, second]
+            : [second, first]);
+    }
+
+    /// <summary>Reuses an existing key or copies new custom bytes on first insertion.</summary>
+    /// <param name="map">Distinct assignments.</param>
+    /// <param name="index">Candidate built-in bucket.</param>
+    /// <param name="name">Folded alias.</param>
+    /// <param name="lexer">Latest value.</param>
+    private static void SetAssignment(Dictionary<byte[], Lexer> map, int index, ReadOnlySpan<byte> name, Lexer lexer)
+    {
+        var key = FindBuiltInKey(index, name);
+        if (key is not null)
+        {
+            map[key] = lexer;
+            return;
+        }
+
+        var lookup = map.GetAlternateLookup<ReadOnlySpan<byte>>();
+        lookup[name] = lexer;
+    }
+
+    /// <summary>Updates a matching assignment or takes ownership of a previously empty slot.</summary>
+    /// <param name="slot">Assignment to inspect.</param>
+    /// <param name="index">Bucket index.</param>
+    /// <param name="name">Folded alias.</param>
+    /// <param name="lexer">Latest value.</param>
+    /// <returns>Whether the assignment fit.</returns>
+    private static bool Assign(ref LexerNameValue slot, int index, ReadOnlySpan<byte> name, Lexer lexer)
+    {
+        var key = slot.LanguageId;
+        if (key is null)
+        {
+            key = FindBuiltInKey(index, name) ?? name.ToArray();
+        }
+        else if (!name.SequenceEqual(key))
+        {
+            return false;
+        }
+
+        slot = new(key, lexer);
+        return true;
+    }
+
+    /// <summary>Finds the existing immutable key when an assignment overrides a built-in.</summary>
+    /// <param name="index">Candidate bucket.</param>
+    /// <param name="name">Folded key bytes.</param>
+    /// <returns>The shared key or null for a new alias.</returns>
+    private static byte[]? FindBuiltInKey(int index, ReadOnlySpan<byte> name)
+    {
+        foreach (var entry in BuiltIns[index])
+        {
+            if (name.SequenceEqual(entry.LanguageId))
             {
-                maxLen = len;
+                return entry.LanguageId;
             }
         }
 
-        var aliases = new byte[maxLen + 1][][];
-        var lexers = new Lexer[maxLen + 1][];
-        for (var len = 0; len <= maxLen; len++)
-        {
-            aliases[len] = counts[len] is 0 ? [] : new byte[counts[len]][];
-            lexers[len] = counts[len] is 0 ? [] : new Lexer[counts[len]];
-        }
-
-        var cursors = new int[maxLen + 1];
-        foreach (var (key, value) in map)
-        {
-            var len = key.Length;
-            var slot = cursors[len];
-            cursors[len]++;
-            aliases[len][slot] = key;
-            lexers[len][slot] = value;
-        }
-
-        return (aliases, lexers);
+        return null;
     }
 
-    /// <summary>Composes the alias-too-long exception message via the project's <see cref="StringCompose"/> helper (one explicit allocation per leaf concat).</summary>
-    /// <param name="aliasBytes">The offending alias bytes (UTF-8).</param>
-    /// <param name="cap">The byte-length cap that was exceeded.</param>
-    /// <returns>Composed message.</returns>
+    /// <summary>Encodes a string into bounded scratch space.</summary>
+    /// <param name="name">String alias.</param>
+    /// <param name="scratch">Scratch buffer for the folded name.</param>
+    /// <returns>The number of bytes written.</returns>
+    private static int EncodeAlias(string name, Span<byte> scratch)
+    {
+        ArgumentNullException.ThrowIfNull(name, "s");
+        if (!Encoding.UTF8.TryGetBytes(name, scratch, out var length) || length >= MaxAliasLength)
+        {
+            throw AliasTooLong(Encoding.UTF8.GetBytes(name));
+        }
+
+        return CopyAlias(scratch[..length], scratch);
+    }
+
+    /// <summary>Folds ASCII into scratch without interpreting other bytes.</summary>
+    /// <param name="name">Raw alias bytes.</param>
+    /// <param name="scratch">Destination for the folded name.</param>
+    /// <returns>The alias length.</returns>
+    private static int CopyAlias(ReadOnlySpan<byte> name, Span<byte> scratch)
+    {
+        if (name.Length >= MaxAliasLength)
+        {
+            throw AliasTooLong(name);
+        }
+
+        for (var i = 0; i < name.Length; i++)
+        {
+            scratch[i] = AsciiByteHelpers.ToAsciiLowerByte(name[i]);
+        }
+
+        return name.Length;
+    }
+
+    /// <summary>Indexes the common built-in table.</summary>
+    /// <param name="map">Distinct assignments.</param>
+    /// <returns>The built-in bucket table.</returns>
+    private static LexerNameValue[][] BuildBuckets(Dictionary<byte[], Lexer> map)
+    {
+        Span<int> counts = stackalloc int[BucketCount];
+        counts.Clear();
+        foreach (var key in map.Keys)
+        {
+            counts[GetBucketIndex(key)]++;
+        }
+
+        var buckets = new LexerNameValue[BucketCount][];
+        for (var i = 0; i < counts.Length; i++)
+        {
+            buckets[i] = counts[i] == 0 ? [] : new LexerNameValue[counts[i]];
+        }
+
+        counts.Clear();
+        foreach (var (key, lexer) in map)
+        {
+            var index = GetBucketIndex(key);
+            buckets[index][counts[index]] = new(key, lexer);
+            counts[index]++;
+        }
+
+        return buckets;
+    }
+
+    /// <summary>Groups distinct custom assignments into one exactly sized array.</summary>
+    /// <param name="map">Distinct assignments.</param>
+    /// <returns>Assignments sorted by bucket.</returns>
+    private static LexerNameValue[] SortCustom(Dictionary<byte[], Lexer> map)
+    {
+        Span<int> starts = stackalloc int[BucketCount + 1];
+        starts.Clear();
+        foreach (var key in map.Keys)
+        {
+            starts[GetBucketIndex(key) + 1]++;
+        }
+
+        for (var i = 1; i < starts.Length; i++)
+        {
+            starts[i] += starts[i - 1];
+        }
+
+        var entries = new LexerNameValue[map.Count];
+        foreach (var (key, lexer) in map)
+        {
+            var index = GetBucketIndex(key);
+            entries[starts[index]] = new(key, lexer);
+            starts[index]++;
+        }
+
+        return entries;
+    }
+
+    /// <summary>Selects the same bucket for both ASCII cases without folding the entire query.</summary>
+    /// <param name="name">UTF-8 alias.</param>
+    /// <returns>Candidate bucket index.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static string BuildAliasTooLongMessage(byte[] aliasBytes, int cap) =>
-        StringCompose.ConcatInt(
-            StringCompose.Concat("Lexer alias '", Encoding.UTF8.GetString(aliasBytes), "' exceeds the "),
-            cap,
-            "-byte cap.");
+    private static int GetBucketIndex(ReadOnlySpan<byte> name) =>
+        name.IsEmpty ? 0 : (name.Length + name[0]) & (BucketCount - 1);
+
+    /// <summary>Identifies an oversized registration.</summary>
+    /// <param name="name">Original alias bytes.</param>
+    /// <returns>Exception citing the public argument.</returns>
+    private static ArgumentOutOfRangeException AliasTooLong(ReadOnlySpan<byte> name) =>
+        new("extra", StringCompose.ConcatInt(
+            StringCompose.Concat("Lexer alias '", Encoding.UTF8.GetString(AsciiByteHelpers.ToLowerCaseInvariant(name)), "' exceeds the "),
+            MaxAliasLength,
+            "-byte cap."));
+
+    /// <summary>Searches the custom bucket for an assignment.</summary>
+    /// <param name="registry">Registry containing the custom assignments.</param>
+    /// <param name="name">Alias to resolve.</param>
+    /// <param name="index">Index of its bucket.</param>
+    /// <param name="bit">The bucket's bit in the active mask.</param>
+    /// <param name="lexer">Assigned lexer.</param>
+    /// <returns>Whether there is an override.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryGetCustom(LexerRegistry registry, ReadOnlySpan<byte> name, int index, uint bit, out Lexer? lexer)
+    {
+        var entries = registry._custom;
+        if (entries is null)
+        {
+            lexer = registry._single.Lexer;
+            return AsciiByteHelpers.EqualsIgnoreAsciiCase(name, registry._single.LanguageId);
+        }
+
+        if (entries.Length == BitOperations.PopCount(registry._customMask))
+        {
+            ref readonly var entry = ref entries[BitOperations.PopCount(registry._customMask & (bit - 1))];
+            lexer = entry.Lexer;
+            return AsciiByteHelpers.EqualsIgnoreAsciiCase(name, entry.LanguageId);
+        }
+
+        return SearchCustomBucket(entries, name, index, out lexer);
+    }
+
+    /// <summary>Searches a sorted table when multiple custom names share a bucket.</summary>
+    /// <param name="entries">Assignments sorted by bucket.</param>
+    /// <param name="name">Queried name.</param>
+    /// <param name="index">Queried bucket.</param>
+    /// <param name="lexer">Assigned lexer.</param>
+    /// <returns>Whether the bucket contains this name.</returns>
+    private static bool SearchCustomBucket(LexerNameValue[] entries, ReadOnlySpan<byte> name, int index, out Lexer? lexer)
+    {
+        var start = 0;
+        var end = entries.Length;
+        while (start < end)
+        {
+            var middle = start + ((end - start) >> 1);
+            if (GetBucketIndex(entries[middle].LanguageId) < index)
+            {
+                start = middle + 1;
+            }
+            else
+            {
+                end = middle;
+            }
+        }
+
+        for (var i = start; i < entries.Length && GetBucketIndex(entries[i].LanguageId) == index; i++)
+        {
+            if (!AsciiByteHelpers.EqualsIgnoreAsciiCase(name, entries[i].LanguageId))
+            {
+                continue;
+            }
+
+            lexer = entries[i].Lexer;
+            return true;
+        }
+
+        lexer = null;
+        return false;
+    }
 }

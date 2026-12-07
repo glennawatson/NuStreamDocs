@@ -188,7 +188,7 @@ public sealed class OpenApiContentLoader : IContentLoader
         }
         catch (HttpRequestException ex)
         {
-            ContentLoaderLoggingHelper.LogFetchFailed(_logger, "openapi", _specUrl.Value, ex.Message);
+            ContentFetchLogging.LogFetchFailed(_logger, "openapi", _specUrl.Value, ex.Message);
             throw new ContentLoaderException(
                 StringCompose.Concat("Failed to fetch OpenAPI spec ", _specUrl.Value, ": ", ex.Message),
                 ex);

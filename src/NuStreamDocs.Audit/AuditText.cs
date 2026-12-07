@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Text;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Audit;
@@ -43,16 +44,11 @@ internal static class AuditText
     /// <returns><see langword="true"/> when the element is not empty.</returns>
     internal static bool HasDiscernibleContent(ReadOnlySpan<byte> innerHtml)
     {
-        if (ContainsLikelyNamedDescendant(innerHtml))
-        {
-            return true;
-        }
-
         HtmlTagCursor cursor = new(innerHtml);
         var textStart = 0;
         while (cursor.MoveNext())
         {
-            if (HasText(innerHtml[textStart..cursor.TagStart]))
+            if (HasText(innerHtml[textStart..cursor.TagStart]) || IsLikelyNamedDescendant(cursor))
             {
                 return true;
             }
@@ -105,7 +101,7 @@ internal static class AuditText
             return false;
         }
 
-        if (!AsciiByteHelpers.EqualsIgnoreAsciiCase(html.Slice(nameStart, name.Length), name))
+        if (!Ascii.EqualsIgnoreCase(html.Slice(nameStart, name.Length), name))
         {
             return false;
         }
@@ -113,12 +109,14 @@ internal static class AuditText
         return after == html.Length || html[after] is (byte)'>' || AsciiByteHelpers.IsAsciiWhitespace(html[after]);
     }
 
-    /// <summary>True when <paramref name="innerHtml"/> contains a descendant that plausibly carries an accessible name.</summary>
-    /// <param name="innerHtml">Inner HTML bytes of an interactive element.</param>
-    /// <returns><see langword="true"/> when an image, inline SVG, picture, or <c>aria-label</c> appears.</returns>
-    private static bool ContainsLikelyNamedDescendant(ReadOnlySpan<byte> innerHtml) =>
-        innerHtml.IndexOf("aria-label"u8) >= 0
-        || innerHtml.IndexOf("<svg"u8) >= 0
-        || innerHtml.IndexOf("<img"u8) >= 0
-        || innerHtml.IndexOf("<picture"u8) >= 0;
+    /// <summary>Tests whether a descendant is a graphic or declares an accessible name.</summary>
+    /// <param name="cursor">Cursor on the descendant.</param>
+    /// <returns>Whether the descendant can name the interactive element.</returns>
+    private static bool IsLikelyNamedDescendant(HtmlTagCursor cursor) =>
+        !cursor.IsEndTag
+        && (AsciiByteHelpers.EqualsIgnoreAsciiCase(cursor.Name, "img"u8)
+            || AsciiByteHelpers.EqualsIgnoreAsciiCase(cursor.Name, "svg"u8)
+            || AsciiByteHelpers.EqualsIgnoreAsciiCase(cursor.Name, "picture"u8)
+            || cursor.HasAttribute("aria-label"u8)
+            || cursor.HasAttribute("aria-labelledby"u8));
 }

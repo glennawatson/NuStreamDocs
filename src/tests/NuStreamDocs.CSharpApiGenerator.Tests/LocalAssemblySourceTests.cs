@@ -3,6 +3,8 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Reflection.PortableExecutable;
+using CsCheck;
+using NuStreamDocs.Common;
 using SourceDocParser.Model;
 
 namespace NuStreamDocs.CSharpApiGenerator.Tests;
@@ -18,6 +20,9 @@ public class LocalAssemblySourceTests
 
     /// <summary>Duplicate File Name used by the test cases.</summary>
     private const string DuplicateFileName = "Dup.dll";
+
+    /// <summary>Managed test assembly copied into local fallback fixtures.</summary>
+    private const string ManagedPayload = "NuStreamDocs.CSharpApiGenerator.dll";
 
     /// <summary>CLR data directory offset in a PE32 optional header.</summary>
     private const int Pe32ClrDirectoryOffset = 208;
@@ -156,6 +161,72 @@ public class LocalAssemblySourceTests
         await Assert.That(group.FallbackIndex[DuplicateFileName]).IsEqualTo(winner);
     }
 
+    /// <summary>Repeated directories preserve input order and the first managed candidate for each name.</summary>
+    /// <param name="cancellationToken">Cancels the generated fixture and discovery.</param>
+    /// <returns>The asynchronous property check.</returns>
+    [Test]
+    public Task GeneratedFallbackIndexKeepsFirstManagedCandidate(CancellationToken cancellationToken)
+    {
+        const int Candidates = 6;
+        const int Samples = 16;
+        const string Seed = "0000007mYRGG";
+        return Gen.Bool.Array[Candidates].SampleAsync(
+            flags => CheckGeneratedIndexAsync(flags, cancellationToken),
+            seed: Seed,
+            iter: Samples,
+            threads: 1);
+    }
+
+    /// <summary>Compares three overlapping directories to a model built from fixture declarations.</summary>
+    /// <param name="managed">Whether each candidate contains managed assembly metadata.</param>
+    /// <param name="cancellationToken">Cancels the fixture and discovery.</param>
+    /// <returns>Whether both the fallback map and explicit inputs match.</returns>
+    private static async Task<bool> CheckGeneratedIndexAsync(bool[] managed, CancellationToken cancellationToken)
+    {
+        using TempDir scratch = new();
+        string[] directories = ["first", "second", "third"];
+        string[] names = ["Alpha.dll", "Beta.dll"];
+        var paths = new FilePath[managed.Length];
+        Dictionary<string, string> expected = [with(StringComparer.OrdinalIgnoreCase)];
+        var payload = Path.Combine(AppContext.BaseDirectory, ManagedPayload);
+        for (var i = 0; i < managed.Length; i++)
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(scratch.Root, directories[i / names.Length]));
+            var name = names[i % names.Length];
+            var path = Path.Combine(directory.FullName, name);
+            paths[i] = path;
+            if (managed[i])
+            {
+                File.Copy(payload, path);
+                _ = expected.TryAdd(name, path);
+            }
+            else
+            {
+                await File.WriteAllTextAsync(path, "not managed", cancellationToken);
+            }
+        }
+
+        FilePath[] inputs = [paths[0], paths[1], paths[0], paths[2]];
+        DirectoryPath[] fallbacks = [paths[0].Directory, paths[^1].Directory, paths[2].Directory, paths[^1].Directory];
+        LocalAssemblySource source = new(TargetFramework, inputs, fallbacks);
+        await using var groups = source.DiscoverAsync(cancellationToken).GetAsyncEnumerator(cancellationToken);
+        if (!await groups.MoveNextAsync() || groups.Current.FallbackIndex.Count != expected.Count)
+        {
+            return false;
+        }
+
+        foreach (var (name, path) in expected)
+        {
+            if (!groups.Current.FallbackIndex.TryGetValue(name.ToLowerInvariant(), out var resolved) || resolved != path)
+            {
+                return false;
+            }
+        }
+
+        return groups.Current.AssemblyPaths.AsSpan().SequenceEqual(
+            [inputs[0].Value, inputs[1].Value, inputs[2].Value, inputs[3].Value]);
+    }
+
     /// <summary>Creates a managed assembly file at the requested fixture path.</summary>
     /// <param name="dir">Containing directory.</param>
     /// <param name="name">File name.</param>
@@ -163,7 +234,7 @@ public class LocalAssemblySourceTests
     private static async Task<string> Touch(string dir, string name)
     {
         var path = Path.Combine(dir, name);
-        var source = Path.Combine(AppContext.BaseDirectory, "NuStreamDocs.CSharpApiGenerator.dll");
+        var source = Path.Combine(AppContext.BaseDirectory, ManagedPayload);
         await File.WriteAllBytesAsync(path, await File.ReadAllBytesAsync(source));
         return path;
     }

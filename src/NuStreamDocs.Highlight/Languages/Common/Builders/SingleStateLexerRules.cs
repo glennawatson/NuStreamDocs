@@ -173,11 +173,10 @@ internal static class SingleStateLexerRules
             return;
         }
 
-        var captured = keywords;
         rules.Add(new(
-            slice => TokenMatchers.MatchKeyword(slice, captured),
+            keywords.MatchKeyword,
             tokenClass,
-            LexerRule.NoStateChange) { FirstBytes = firstBytes ?? captured.FirstByteSet, RequiresLineStart = requiresLineStart, });
+            LexerRule.NoStateChange) { FirstBytes = firstBytes ?? keywords.FirstByteSet, RequiresLineStart = requiresLineStart, });
     }
 
     /// <summary>Appends the identifier rule to <paramref name="rules"/> — uses <paramref name="continueSet"/> when supplied, else the ASCII default.</summary>

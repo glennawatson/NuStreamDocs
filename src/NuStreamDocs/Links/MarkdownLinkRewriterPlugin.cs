@@ -62,7 +62,7 @@ public sealed class MarkdownLinkRewriterPlugin(bool? useDirectoryUrls) : IBuildC
     /// <returns>True for non-index markdown pages.</returns>
     private static bool IsNonIndexMarkdownPath(in FilePath relativePath)
     {
-        if (relativePath.IsEmpty)
+        if (!relativePath.AsSpan().EndsWith(".md", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }

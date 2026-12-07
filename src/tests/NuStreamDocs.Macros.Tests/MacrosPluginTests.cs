@@ -41,19 +41,25 @@ public class MacrosPluginTests
     }
 
     /// <summary>A missing macro is left in place and its name is reported when warnings are enabled.</summary>
+    /// <param name="warn">Whether to report unknown names.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task MissingMacroReportsItsNameWithoutDiscardingMarkup()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task MissingMacroReportsItsNameWithoutDiscardingMarkup(bool warn)
     {
-        var options = MacrosOptions.Default.WithVariable("known", "Ada") with { WarnOnMissing = true };
+        var options = MacrosOptions.Default.WithVariable("known", "Ada") with { WarnOnMissing = warn };
         WarningLogger logger = new();
         MacrosPlugin plugin = new(options, logger);
         ArrayBufferWriter<byte> writer = new();
         PagePreRenderContext context = new("p.md", "{{known}} {{unknown}}"u8, writer);
         plugin.PreRender(in context);
         await Assert.That(Encoding.UTF8.GetString(writer.WrittenSpan)).IsEqualTo("Ada {{unknown}}");
-        await Assert.That(logger.WarningCount).IsEqualTo(1);
-        await Assert.That(logger.Message).Contains("unknown");
+        await Assert.That(logger.WarningCount).IsEqualTo(warn ? 1 : 0);
+        if (warn)
+        {
+            await Assert.That(logger.Message).Contains("unknown");
+        }
     }
 
     /// <summary>Records the macro warnings this test enables.</summary>

@@ -5,9 +5,11 @@
 using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text;
+using CsCheck;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
+using NuStreamDocs.Tests;
 
 namespace NuStreamDocs.Layouts.Tests;
 
@@ -32,6 +34,35 @@ public class LayoutsPluginTests
     /// <summary>Number of markers needed to grow past the first rented token buffer.</summary>
     private const int DenseTemplateCount = 80;
 
+    /// <summary>Each configuration reads the current disk template and each page supplies its own content.</summary>
+    /// <param name="cancellationToken">Cancels configuration and disk writes.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task GeneratedTemplateEditsReplaceTheCachedEdition(CancellationToken cancellationToken)
+    {
+        const int Samples = 24;
+        const int MaximumEdits = 7;
+        const int MaximumWord = 20;
+        await Gen.String[Gen.Char.AlphaNumeric, 1, MaximumWord].Array[2, MaximumEdits].SampleAsync(
+            async edits =>
+            {
+                using var fixture = new LayoutFixture();
+                var plugin = new LayoutsPlugin(LayoutsOptions.Default.WithTemplateDirectory(fixture.Root));
+                for (var i = 0; i < edits.Length; i++)
+                {
+                    var edition = $"edition-{i}-{edits[i]}";
+                    var template = $"{edition}:{{{{ page.content }}}}";
+                    await File.WriteAllTextAsync(Path.Combine(fixture.Root, PageTemplateName), template, cancellationToken);
+                    await plugin.ConfigureAsync(new(default, default, [], new()), cancellationToken);
+                    var content = $"<p>{i}</p>";
+                    var output = LayoutFixture.RunWith(plugin, PageTemplateSource, content);
+                    await Assert.That(output).IsEqualTo($"{edition}:{content}");
+                }
+            },
+            iter: Samples,
+            threads: 1);
+    }
+
     /// <summary>A page without a <c>template:</c> frontmatter key passes the rendered HTML through unchanged.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -52,8 +83,12 @@ public class LayoutsPluginTests
         using var fixture = new LayoutFixture();
         const string Source = "---\ntemplate: nope.html\n---\n";
         const string Html = "<p>Body</p>";
-        var output = fixture.Run(Source, Html);
+        RecordingDiagnosticLogger logger = new();
+        var plugin = new LayoutsPlugin(LayoutsOptions.Default.WithTemplateDirectory(fixture.Root), logger);
+        var output = LayoutFixture.RunWith(plugin, Source, Html);
         await Assert.That(output).IsEqualTo(Html);
+        await Assert.That(logger.Messages.Count).IsEqualTo(1);
+        await Assert.That(logger.Messages[0]).Contains("nope.html");
     }
 
     /// <summary><c>{{ page.content }}</c> in the layout is replaced with the rendered HTML.</summary>
@@ -456,7 +491,8 @@ public class LayoutsPluginTests
                 Encoding.UTF8.GetBytes(source),
                 Encoding.UTF8.GetBytes(html),
                 sink);
-            plugin.PostRender(in ctx);
+            IPagePostRenderPlugin postRender = plugin;
+            postRender.PostRender(in ctx);
             return Encoding.UTF8.GetString(sink.WrittenSpan);
         }
 
