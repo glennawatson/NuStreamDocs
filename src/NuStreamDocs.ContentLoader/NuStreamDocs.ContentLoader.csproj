@@ -18,9 +18,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="NuStreamDocs.ContentLoader.Tests"/>
-    <InternalsVisibleTo Include="NuStreamDocs.ContentLoader.Feed"/>
-    <InternalsVisibleTo Include="NuStreamDocs.ContentLoader.GitHub"/>
-    <InternalsVisibleTo Include="NuStreamDocs.ContentLoader.OpenApi"/>
     <InternalsVisibleTo Include="NuStreamDocs.Benchmarks"/>
   </ItemGroup>
 

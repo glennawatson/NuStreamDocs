@@ -6,6 +6,7 @@ using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using NuStreamDocs.Plugins;
+using NuStreamDocs.Tests;
 
 namespace NuStreamDocs.Toc.Tests;
 
@@ -23,7 +24,10 @@ public class TocPluginTests
     [Test]
     public async Task RewritesHeadingsAndAddsPermalinks()
     {
-        var output = RunPostRender(new(), "<h1>Page</h1><h2>Section</h2>"u8);
+        RecordingDiagnosticLogger logger = new();
+        var output = RunPostRender(new(TocOptions.Default, logger), "<h1>Page</h1><h2>Section</h2>"u8);
+        await Assert.That(logger.Messages).Contains($"Toc start for {PagePath}");
+        await Assert.That(logger.Messages[1]).Contains("2 heading(s), 0 collision(s)");
         var rendered = Encoding.UTF8.GetString(output);
         await Assert.That(rendered).Contains("<h1 id=\"page\">");
         await Assert.That(rendered).Contains("<h2 id=\"section\">");

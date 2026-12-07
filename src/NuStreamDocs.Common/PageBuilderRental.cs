@@ -11,12 +11,23 @@ namespace NuStreamDocs.Common;
 [System.Diagnostics.DebuggerDisplay("PageBuilderRental: {Writer}")]
 public readonly struct PageBuilderRental : IDisposable, IEquatable<PageBuilderRental>
 {
+    /// <summary>Shared ownership state for this writer and its copies.</summary>
+    private readonly PooledPageWriter? _entry;
+
+    /// <summary>Identifies this rental even after its writer is rented again.</summary>
+    private readonly long _generation;
+
     /// <summary>Initializes a new instance of the <see cref="PageBuilderRental"/> struct.</summary>
     /// <param name="writer">The pooled writer this rental owns until dispose.</param>
-    internal PageBuilderRental(ArrayBufferWriter<byte> writer) => Writer = writer;
+    /// <param name="generation">Generation assigned when the writer left the pool.</param>
+    internal PageBuilderRental(PooledPageWriter writer, long generation)
+    {
+        _entry = writer;
+        _generation = generation;
+    }
 
     /// <summary>Gets the rented UTF-8 buffer writer.</summary>
-    public ArrayBufferWriter<byte> Writer { get; }
+    public ArrayBufferWriter<byte> Writer => (_entry?.Writer)!;
 
     /// <summary>Equality compares the rented writer reference.</summary>
     /// <param name="left">Left side.</param>
@@ -31,21 +42,13 @@ public readonly struct PageBuilderRental : IDisposable, IEquatable<PageBuilderRe
     /// <returns>True when the rentals own different writers.</returns>
     public static bool operator !=(in PageBuilderRental left, in PageBuilderRental right) => !left.Equals(right);
 
-    /// <summary>Resets the writer and returns it to the pool.</summary>
-    public void Dispose()
-    {
-        if (Writer is null)
-        {
-            return;
-        }
-
-        Writer.ResetWrittenCount();
-        PageBuilderPool.Return(Writer);
-    }
+    /// <summary>Returns the writer once, even when copies of the rental are disposed.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Dispose() => _entry?.Return(_generation);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool Equals(PageBuilderRental other) => ReferenceEquals(Writer, other.Writer);
+    public bool Equals(PageBuilderRental other) => ReferenceEquals(_entry, other._entry);
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => obj is PageBuilderRental other && Equals(other);

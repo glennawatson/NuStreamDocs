@@ -4,12 +4,26 @@
 
 using System.Runtime.CompilerServices;
 using System.Text;
+using CsCheck;
 
 namespace NuStreamDocs.Tags.Tests;
 
 /// <summary>Behavior tests for <c>TagsFrontmatterReader</c>.</summary>
 public class TagsFrontmatterReaderTests
 {
+    /// <summary>Predeclared tokens and their values after trimming and optional unquoting.</summary>
+    private static readonly (string Token, string Value)[] TokenModel =
+    [
+        ("alpha", "alpha"),
+        (" \"café, guide\" ", "café, guide"),
+        ("'a'', b'", "a'', b"),
+        ("\"x\\\", y\"", "x\\\", y"),
+        ("\"\"", string.Empty),
+        ("''", string.Empty),
+        (" \t ", string.Empty),
+        ("' padded '", " padded "),
+    ];
+
     /// <summary>Inline list shape (<c>tags: [a, b]</c>) is parsed.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -73,10 +87,102 @@ public class TagsFrontmatterReaderTests
     [Test]
     [Arguments("['a'', b', last]", "a'', b|last")]
     [Arguments("[\"a\\\", b\", last]", "a\\\", b|last")]
+    [Arguments("['a, b']", "a, b")]
     [Arguments("[first, ]", "first")]
     [Arguments("['unclosed, last]", "'unclosed|last")]
     public async Task Read_QuotedInlineSeparators_PreservesTagBoundaries(string list, string expected) =>
         await Assert.That(Join(Read($"---\ntags: {list}\n---\n"))).IsEqualTo(expected);
+
+    /// <summary>Generated documents preserve nonempty token values, ownership and the body offset.</summary>
+    [Test]
+    public void GeneratedTagListsMatchTheirDeclarations()
+    {
+        const string Seed = "0000007mYRGG";
+        const int Samples = 128;
+        const int MaximumTags = 64;
+        Gen.Select(Gen.Int[0, TokenModel.Length - 1].Array[0, MaximumTags], Gen.Bool, Gen.Bool).Sample(
+            MatchTagList,
+            seed: Seed,
+            iter: Samples,
+            threads: 1);
+    }
+
+    /// <summary>Large lists preserve values and order beyond the buffered prefix.</summary>
+    /// <param name="block">Whether to emit a block list.</param>
+    /// <param name="count">Number of tokens including empty entries.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments(false, 1800)]
+    [Arguments(true, 1800)]
+    [Arguments(false, 2600)]
+    [Arguments(true, 2600)]
+    public async Task OversizedTagListsMatchTheirDeclarations(bool block, int count)
+    {
+        var tokens = new int[count];
+        for (var i = 0; i < tokens.Length; i++)
+        {
+            tokens[i] = i % TokenModel.Length;
+        }
+
+        await Assert.That(MatchTagList(tokens, block, false)).IsTrue();
+    }
+
+    /// <summary>Checks token value, order, ownership and body offset against independent fixture declarations.</summary>
+    /// <param name="tokens">Token indexes from the model table.</param>
+    /// <param name="block">Whether to emit a block list.</param>
+    /// <param name="useCrlf">Whether to use Windows line endings.</param>
+    /// <returns>Whether the decoded result matches the fixture.</returns>
+    private static bool MatchTagList(int[] tokens, bool block, bool useCrlf)
+    {
+        var header = BuildGeneratedHeader(tokens, block, useCrlf, out var expected);
+        var source = Encoding.UTF8.GetBytes($"{header}# Markdown body");
+        var values = TagsFrontmatterReader.Read(source, out var bodyStart);
+        if (values.Length != expected.Count || bodyStart != Encoding.UTF8.GetByteCount(header))
+        {
+            return false;
+        }
+
+        var secondRead = TagsFrontmatterReader.Read(source, out _);
+        for (var i = 0; i < values.Length; i++)
+        {
+            if (Encoding.UTF8.GetString(values[i]) != expected[i] || ReferenceEquals(values[i], secondRead[i]))
+            {
+                return false;
+            }
+        }
+
+        return source.AsSpan(bodyStart).SequenceEqual("# Markdown body"u8);
+    }
+
+    /// <summary>Builds the requested YAML form and records the expected tag values.</summary>
+    /// <param name="tokens">Token indexes from the model table.</param>
+    /// <param name="block">Whether to emit a block list.</param>
+    /// <param name="useCrlf">Whether to use Windows line endings.</param>
+    /// <param name="expected">Nonempty values declared by the model.</param>
+    /// <returns>Frontmatter including both delimiters.</returns>
+    private static string BuildGeneratedHeader(int[] tokens, bool block, bool useCrlf, out List<string> expected)
+    {
+        var newline = useCrlf ? "\r\n" : "\n";
+        var frontmatter = new StringBuilder().Append("---").Append(newline).Append("tags:");
+        _ = frontmatter.Append(block ? newline : " [");
+        expected = [];
+        foreach (var i in tokens)
+        {
+            var (token, value) = TokenModel[i];
+            _ = frontmatter.Append(block ? "  - " : string.Empty).Append(token).Append(block ? newline : ",");
+            if (value.Length > 0)
+            {
+                expected.Add(value);
+            }
+        }
+
+        if (!block)
+        {
+            _ = frontmatter.Append(']').Append(newline);
+        }
+
+        return frontmatter.Append("---").Append(newline).ToString();
+    }
 
     /// <summary>Drives bytes through <c>TagsFrontmatterReader.Read</c>.</summary>
     /// <param name="markdown">Source text.</param>

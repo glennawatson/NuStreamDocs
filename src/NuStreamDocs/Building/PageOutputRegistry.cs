@@ -44,20 +44,21 @@ internal sealed class PageOutputRegistry
     /// <summary>Accepts a publishable page only when its output has not been reserved.</summary>
     /// <param name="item">Page discovered before dispatch to a rendering worker.</param>
     /// <param name="shell">Build options and diagnostics.</param>
+    /// <param name="outputPath">Destination reserved for the worker when registration succeeds.</param>
+    /// <param name="explicitOutput">Validated physical destination for a page with a distinct escaped URL.</param>
     /// <returns>Whether the page should enter the rendering pipeline.</returns>
-    internal bool TryRegister(in PageWorkItem item, in BuildPhaseShell shell)
+    internal bool TryRegister(in PageWorkItem item, in BuildPhaseShell shell, out FilePath outputPath, FilePath explicitOutput = default)
     {
         if (!shell.Options.IncludeDrafts && (item.Flags & PageFlags.Draft) != 0)
         {
+            outputPath = default;
             return false;
         }
 
-        var path = item.RelativePath.AsSpan();
-        var lastSeparator = path.LastIndexOfAny('/', '\\');
-        var isIndex = path[(lastSeparator + 1)..].Equals("index.md", StringComparison.OrdinalIgnoreCase);
-        var outputPath = BuildPipelinePageProcessor.OutputPathFor(shell.OutputRoot, item.RelativePath, shell.Options.UseDirectoryUrls);
-        var collisionPath = isIndex ? OutputPathBuilder.ForDirectoryUrls(shell.OutputRoot, item.RelativePath) : outputPath;
-        FilePath key = Path.GetFullPath(collisionPath);
+        outputPath = explicitOutput.IsEmpty
+            ? BuildPipelinePageProcessor.OutputPathFor(shell.OutputRoot, item.RelativePath, shell.Options.UseDirectoryUrls)
+            : shell.OutputRoot.File(explicitOutput.Value);
+        FilePath key = Path.GetFullPath(GetCollisionPath(item.RelativePath, outputPath, shell));
         if (_pages.TryAdd(key, new(item.RelativePath, outputPath, item.InMemorySource is not null)))
         {
             return true;
@@ -78,6 +79,25 @@ internal sealed class PageOutputRegistry
 
         BuildPipelineLoggingHelper.LogSourcePageConflict(shell.Log, item.RelativePath, existing.RelativePath, existing.OutputPath);
         return false;
+    }
+
+    /// <summary>Flat index pages keep their original output casing but reserve a canonical index name.</summary>
+    /// <param name="source">Source-relative page name.</param>
+    /// <param name="output">Destination of the page.</param>
+    /// <param name="shell">Build roots and URL policy.</param>
+    /// <returns>The path used to detect conflicting owners.</returns>
+    private static FilePath GetCollisionPath(in FilePath source, in FilePath output, in BuildPhaseShell shell)
+    {
+        var path = source.AsSpan();
+        if (shell.Options.UseDirectoryUrls || !path.EndsWith("index.md", StringComparison.OrdinalIgnoreCase))
+        {
+            return output;
+        }
+
+        var lastSeparator = path.LastIndexOfAny('/', '\\');
+        return path[(lastSeparator + 1)..].Length == "index.md".Length && !Path.GetFileName(output.AsSpan()).SequenceEqual("index.html")
+            ? OutputPathBuilder.ForDirectoryUrls(shell.OutputRoot, source)
+            : output;
     }
 
     /// <summary>The page whose content owns an output destination.</summary>

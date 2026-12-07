@@ -33,6 +33,9 @@ public class SphinxInventoryBenchmarks
     /// <summary>Large doc-site registry — exercises the registry snapshot + zlib compression cost.</summary>
     private const int LargeSite = 10_000;
 
+    /// <summary>Rotates between page links, ID fragments, and distinct fragments.</summary>
+    private const int LinkKinds = 3;
+
     /// <summary>Per-iteration output directory — re-created so each emit writes a fresh file.</summary>
     private DirectoryPath _outputDir;
 
@@ -52,7 +55,13 @@ public class SphinxInventoryBenchmarks
         {
             var idBytes = Encoding.UTF8.GetBytes(StringCompose.ConcatInt("Symbol_", i));
             var urlBytes = Encoding.UTF8.GetBytes(StringCompose.ConcatInt("api/Symbol_", i, ".html"));
-            registry.Register(idBytes, urlBytes, default);
+            var fragment = (i % LinkKinds) switch
+            {
+                0 => [],
+                1 => idBytes.AsSpan(),
+                _ => "method"u8,
+            };
+            registry.Register(idBytes, urlBytes, fragment);
         }
 
         _plugin = new(registry);

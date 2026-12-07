@@ -19,7 +19,8 @@ public class KeysPluginTests
     {
         ArrayBufferWriter<byte> sink = new();
         PagePreRenderContext ctx = new("p.md", "press ++ctrl+c++"u8, sink);
-        new KeysPlugin().PreRender(in ctx);
+        IPagePreRenderPlugin preRender = new KeysPlugin();
+        preRender.PreRender(in ctx);
         await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).Contains("<kbd");
     }
 

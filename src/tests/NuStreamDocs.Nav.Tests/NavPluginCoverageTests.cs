@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Text;
+using CsCheck;
 using NuStreamDocs.Common;
 using NuStreamDocs.Plugins;
 
@@ -14,6 +15,46 @@ public class NavPluginCoverageTests
 {
     /// <summary>Page path with no discovered navigation entry.</summary>
     private const string UnknownPage = "unknown.md";
+
+    /// <summary>Cancelled refresh preserves the previous tree, and a later successful refresh publishes every changed title.</summary>
+    /// <param name="cancellationToken">Cancels reads and writes outside the intentional cancellation.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task GeneratedCancelledRefreshRetainsTheLastPublishedTree(CancellationToken cancellationToken)
+    {
+        const int Samples = 32;
+        const int MaximumPages = 9;
+        await Gen.Int[1, MaximumPages].SampleAsync(
+            async count =>
+            {
+                using var fixture = TempDocsTree.Create();
+                var plugin = new NavPlugin();
+                BuildDiscoverContext context = new(fixture.Root, fixture.Output, [], new());
+                for (var i = 0; i < count; i++)
+                {
+                    await File.WriteAllTextAsync(Path.Combine(fixture.Root, $"page{i}.md"), $"# Initial {i}", cancellationToken);
+                }
+
+                await plugin.DiscoverAsync(context, cancellationToken);
+                var initial = plugin.GetRoot();
+                for (var i = 0; i < count; i++)
+                {
+                    await File.WriteAllTextAsync(Path.Combine(fixture.Root, $"page{i}.md"), $"# Changed title {i}", cancellationToken);
+                }
+
+                await Assert.That(() => plugin.DiscoverAsync(context, new(true)).AsTask()).Throws<OperationCanceledException>();
+                await Assert.That(plugin.GetRoot()).IsSameReferenceAs(initial);
+                await plugin.DiscoverAsync(context, cancellationToken);
+                var children = plugin.GetRoot()!.Children;
+                await Assert.That(children.Length).IsEqualTo(count);
+                for (var i = 0; i < count; i++)
+                {
+                    await Assert.That(Encoding.UTF8.GetString(children[i].Title)).IsEqualTo($"Changed title {i}");
+                }
+            },
+            iter: Samples,
+            threads: 1);
+    }
 
     /// <summary>Name returns "nav".</summary>
     /// <returns>Async test.</returns>

@@ -16,6 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="NuStreamDocs.Benchmarks"/>
     <InternalsVisibleTo Include="NuStreamDocs.Redirects.Tests"/>
   </ItemGroup>
 

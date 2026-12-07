@@ -2,7 +2,6 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Runtime.CompilerServices;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Autorefs;
@@ -10,9 +9,6 @@ namespace NuStreamDocs.Autorefs;
 /// <summary>Scans rendered HTML for heading and anchor <c>id="..."</c> attributes and publishes them to an <see cref="AutorefsRegistry"/>.</summary>
 public static class HeadingIdScanner
 {
-    /// <summary>Heading tag prefix length.</summary>
-    private const int HeadingTagPrefixLength = 2;
-
     /// <summary>Scans <paramref name="html"/> and registers every heading ID it finds.</summary>
     /// <param name="html">UTF-8 rendered HTML bytes.</param>
     /// <param name="pageUrlBytes">UTF-8 page URL bytes; the array reference is stored directly and must not be mutated after the call.</param>
@@ -25,57 +21,124 @@ public static class HeadingIdScanner
             throw new ArgumentException("Page URL must be non-empty.", nameof(pageUrlBytes));
         }
 
-        ScanHeadings(html, pageUrlBytes, registry);
-        ScanAnchorTags(html, pageUrlBytes, registry);
-    }
+        var firstId = html.IndexOf("id="u8);
+        if (firstId < 0)
+        {
+            return;
+        }
 
-    /// <summary>Registers every <c>&lt;hN id="..."&gt;</c> heading.</summary>
-    /// <param name="html">UTF-8 rendered HTML.</param>
-    /// <param name="pageUrlBytes">Per-page URL byte array.</param>
-    /// <param name="registry">Registry to publish into.</param>
-    private static void ScanHeadings(ReadOnlySpan<byte> html, byte[] pageUrlBytes, AutorefsRegistry registry)
-    {
+        if (CanRestartAtClosingAngles(html))
+        {
+            ScanIdCandidates(html, firstId, pageUrlBytes, registry);
+            return;
+        }
+
         var cursor = 0;
-        while (cursor < html.Length
-               && Utf8HtmlScanner.TryFindNextHeadingOpen(html, cursor, out var tagStart, out var tagEnd, out _))
+        while (Utf8HtmlScanner.TryReadNextTag(html, ref cursor, out var tagStart, out var tagEnd))
         {
             RegisterIdAttribute(html[tagStart..tagEnd], pageUrlBytes, registry);
-            cursor = tagEnd;
         }
     }
 
-    /// <summary>Registers every <c>&lt;a id="..."&gt;</c> empty anchor — the form the <c>[](){#id}</c> markdown shorthand expands to.</summary>
-    /// <param name="html">UTF-8 rendered HTML.</param>
-    /// <param name="pageUrlBytes">Per-page URL byte array.</param>
-    /// <param name="registry">Registry to publish into.</param>
-    private static void ScanAnchorTags(ReadOnlySpan<byte> html, byte[] pageUrlBytes, AutorefsRegistry registry)
+    /// <summary>Checks that every closing angle can be used as a markup boundary.</summary>
+    /// <param name="html">Rendered page bytes.</param>
+    /// <returns>False if declarations, text-only elements or quoted markup require a continuous tag walk.</returns>
+    private static bool CanRestartAtClosingAngles(ReadOnlySpan<byte> html)
     {
+        if (ContainsOpaqueMarkup(html))
+        {
+            return false;
+        }
+
         var cursor = 0;
         while (cursor < html.Length)
         {
-            var rel = html[cursor..].IndexOf("<a"u8);
-            if (rel < 0)
+            var opening = html[cursor..].IndexOfAny((byte)'"', (byte)'\'');
+            if (opening < 0)
             {
-                return;
+                break;
             }
 
-            var tagStart = cursor + rel;
-            var afterStub = tagStart + HeadingTagPrefixLength;
-            if (afterStub >= html.Length || !IsTagBoundary(html[afterStub]))
+            opening += cursor;
+            var quote = html[opening];
+            var afterOpening = opening + 1;
+            var next = html[afterOpening..].IndexOfAny(quote, (byte)'<', (byte)'>');
+            if (next < 0)
             {
-                cursor = afterStub;
+                break;
+            }
+
+            cursor = afterOpening + next + 1;
+            if (html[cursor - 1] == quote)
+            {
                 continue;
             }
 
-            var closeRel = Utf8HtmlScanner.FindClosingAngle(html[afterStub..]);
-            if (closeRel < 0)
+            // An apostrophe in prose does not start a quoted attribute. All earlier
+            // angle brackets have already been shown to lie outside attribute values.
+            var previous = html[..opening].LastIndexOfAny((byte)'<', (byte)'>');
+            if (previous >= 0 && html[previous] == (byte)'<')
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Checks for elements and declarations that can contain literal angle brackets.</summary>
+    /// <param name="html">Rendered page bytes.</param>
+    /// <returns>True when closing angles alone cannot delimit tags.</returns>
+    private static bool ContainsOpaqueMarkup(ReadOnlySpan<byte> html) =>
+        html.IndexOf("<!"u8) >= 0 || html.IndexOf("<?"u8) >= 0
+        || ContainsTextOnlyTag(html, "<s"u8) || ContainsTextOnlyTag(html, "<S"u8)
+        || ContainsTextOnlyTag(html, "<t"u8) || ContainsTextOnlyTag(html, "<T"u8);
+
+    /// <summary>Checks tag names at matching prefixes without parsing ordinary formatting tags.</summary>
+    /// <param name="html">Rendered page bytes.</param>
+    /// <param name="prefix">Opening angle bracket and first letter of a possible text-only element.</param>
+    /// <returns>True if the shared scanner treats a matching element as literal content.</returns>
+    private static bool ContainsTextOnlyTag(ReadOnlySpan<byte> html, ReadOnlySpan<byte> prefix)
+    {
+        var match = html.IndexOf(prefix);
+        while (match >= 0)
+        {
+            html = html[(match + 1)..];
+            if (Utf8HtmlScanner.IsTextOnlyElement(Utf8HtmlScanner.ReadTagName(html)))
+            {
+                return true;
+            }
+
+            match = html.IndexOf(prefix);
+        }
+
+        return false;
+    }
+
+    /// <summary>Inspects only fragments containing a potential ID when closing angles are known markup boundaries.</summary>
+    /// <param name="html">Rendered page bytes.</param>
+    /// <param name="candidate">First candidate ID attribute offset.</param>
+    /// <param name="pageUrlBytes">Page that owns each target.</param>
+    /// <param name="registry">Destination for reference IDs.</param>
+    private static void ScanIdCandidates(ReadOnlySpan<byte> html, int candidate, byte[] pageUrlBytes, AutorefsRegistry registry)
+    {
+        while (candidate >= 0)
+        {
+            var closing = html[candidate..].IndexOf((byte)'>');
+            if (closing < 0)
             {
                 return;
             }
 
-            var tagEnd = afterStub + closeRel + 1;
-            RegisterIdAttribute(html[tagStart..tagEnd], pageUrlBytes, registry);
-            cursor = tagEnd;
+            var end = candidate + closing;
+            var start = html[..end].LastIndexOfAny((byte)'<', (byte)'>');
+            if (start >= 0 && html[start] == (byte)'<')
+            {
+                RegisterIdAttribute(html[start..(end + 1)], pageUrlBytes, registry);
+            }
+
+            html = html[(end + 1)..];
+            candidate = html.IndexOf("id="u8);
         }
     }
 
@@ -85,6 +148,13 @@ public static class HeadingIdScanner
     /// <param name="registry">Registry to publish into.</param>
     private static void RegisterIdAttribute(ReadOnlySpan<byte> openTag, byte[] pageUrlBytes, AutorefsRegistry registry)
     {
+        var anchor = openTag[1] is (byte)'a' or (byte)'A'
+            && (openTag[2] is (byte)'>' or (byte)'/' || AsciiByteHelpers.IsAsciiWhitespace(openTag[2]));
+        if (!anchor && Utf8HtmlScanner.GetHeadingLevel(openTag) == 0)
+        {
+            return;
+        }
+
         var (idLocalStart, idLength) = Utf8HtmlScanner.FindAttributeValue(openTag, "id"u8);
         if (idLength <= 0)
         {
@@ -94,11 +164,4 @@ public static class HeadingIdScanner
         var idSpan = openTag.Slice(idLocalStart, idLength);
         registry.Register(idSpan, pageUrlBytes, idSpan);
     }
-
-    /// <summary>True when <paramref name="b"/> is a valid byte immediately after a tag-name (whitespace, <c>&gt;</c>, or <c>/</c>).</summary>
-    /// <param name="b">Candidate byte.</param>
-    /// <returns>True for a tag boundary.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool IsTagBoundary(byte b) =>
-        b is (byte)'>' or (byte)'/' || AsciiByteHelpers.IsAsciiWhitespace(b);
 }

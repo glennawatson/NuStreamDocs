@@ -25,13 +25,16 @@ public sealed class SyntheticPageSink
     private readonly ConcurrentBag<SyntheticPage> _pages = [];
 
     /// <summary>Registered async streams; drained after the eager bag.</summary>
-    private readonly ConcurrentBag<IAsyncEnumerable<SyntheticPage>> _streams = [];
+    private ConcurrentBag<IAsyncEnumerable<SyntheticPage>>? _streams;
+
+    /// <summary>Physical destinations for pages whose escaped URL differs from their literal filename.</summary>
+    private Dictionary<SyntheticPage, FilePath>? _explicitOutputs;
 
     /// <summary>Gets the count of eagerly-added synthetic pages.</summary>
     public int Count => _pages.Count;
 
     /// <summary>Gets the number of registered streams the pipeline will drain after the eager bag.</summary>
-    public int StreamCount => _streams.Count;
+    public int StreamCount => _streams?.Count ?? 0;
 
     /// <summary>Adds <paramref name="page"/> to the sink.</summary>
     /// <param name="page">The synthetic page to register.</param>
@@ -45,10 +48,42 @@ public sealed class SyntheticPageSink
     public void Add(in FilePath relativePath, byte[] markdownBytes) =>
         _pages.Add(new(relativePath, markdownBytes));
 
+    /// <summary>Renders Markdown to an exact site-relative filename without applying the directory URL policy.</summary>
+    /// <param name="relativeOutputPath">Forward-slashed relative path without empty or traversal segments.</param>
+    /// <param name="markdownBytes">UTF-8 Markdown for the generated page.</param>
+    /// <returns>The escaped route used by page plugins and links.</returns>
+    /// <exception cref="ArgumentException">The destination is empty, absolute, or contains a traversal segment.</exception>
+    public FilePath AddAtOutputPath(in FilePath relativeOutputPath, byte[] markdownBytes)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(relativeOutputPath.Value);
+        var physical = relativeOutputPath.Value;
+        ValidateOutputPath(relativeOutputPath);
+
+        var escaped = EscapePath(physical);
+
+        if (escaped.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+        {
+            // Keep a literal .md destination distinct from an input Markdown page in routing plugins.
+            escaped = string.Concat(escaped.AsSpan(0, escaped.Length - ".md".Length), "%2E", escaped.AsSpan(escaped.Length - "md".Length));
+        }
+
+        var page = new SyntheticPage(escaped, markdownBytes);
+        if (page.RelativePath != relativeOutputPath)
+        {
+            lock (_pages)
+            {
+                (_explicitOutputs ??= [])[page] = relativeOutputPath;
+            }
+        }
+
+        Add(page);
+        return page.RelativePath;
+    }
+
     /// <summary>Registers an async stream the pipeline will drain after the eager bag is consumed.</summary>
     /// <param name="stream">A lazy stream of pages; pulled one at a time so the producer can hold peak memory low.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void RegisterStream(IAsyncEnumerable<SyntheticPage> stream) => _streams.Add(stream);
+    public void RegisterStream(IAsyncEnumerable<SyntheticPage> stream) => LazyInitializer.EnsureInitialized(ref _streams).Add(stream);
 
     /// <summary>Returns the registered eagerly-added pages as an array snapshot.</summary>
     /// <returns>Snapshot array; safe to enumerate without further locking.</returns>
@@ -66,7 +101,12 @@ public sealed class SyntheticPageSink
             yield return page;
         }
 
-        foreach (var stream in _streams)
+        if (_streams is not { } streams)
+        {
+            yield break;
+        }
+
+        foreach (var stream in streams)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -76,5 +116,55 @@ public sealed class SyntheticPageSink
                 yield return page;
             }
         }
+    }
+
+    /// <summary>Gets the literal output path if routing needs a physical filename distinct from the public URL.</summary>
+    /// <param name="page">Registered page.</param>
+    /// <returns>The exact path, or an empty path to use the normal output policy.</returns>
+    internal FilePath GetExplicitOutput(in SyntheticPage page)
+    {
+        if (Volatile.Read(ref _explicitOutputs) is not { } outputs)
+        {
+            return default;
+        }
+
+        lock (_pages)
+        {
+            return outputs.GetValueOrDefault(page);
+        }
+    }
+
+    /// <summary>Rejects path components that could escape the publication root.</summary>
+    /// <param name="relativeOutputPath">Proposed relative output path.</param>
+    /// <exception cref="ArgumentException">The path is absolute, malformed, or traverses a parent directory.</exception>
+    private static void ValidateOutputPath(in FilePath relativeOutputPath)
+    {
+        var path = relativeOutputPath.AsSpan();
+        foreach (var range in path.Split('/'))
+        {
+            var part = path[range];
+            if (part.IsEmpty || part is "." or ".." || part.IndexOfAny('\\', ':', '\0') >= 0)
+            {
+                throw new ArgumentException("Expected a site-relative file path.", nameof(relativeOutputPath));
+            }
+        }
+    }
+
+    /// <summary>Encodes filename characters without escaping directory separators.</summary>
+    /// <param name="physical">A validated site-relative file path.</param>
+    /// <returns>The escaped relative path.</returns>
+    private static string EscapePath(string physical)
+    {
+        foreach (var character in physical)
+        {
+            if (char.IsAsciiLetterOrDigit(character) || character is '/' or '-' or '.' or '_' or '~')
+            {
+                continue;
+            }
+
+            return Uri.EscapeDataString(physical).Replace("%2F", "/", StringComparison.Ordinal);
+        }
+
+        return physical;
     }
 }

@@ -37,73 +37,24 @@ internal static class DocumentStructureAudit
         "Page has more than one <h1>.";
 
     /// <summary>Runs the document-structure lints over one page.</summary>
-    /// <param name="html">UTF-8 page HTML.</param>
+    /// <param name="state">Document state collected while scanning tags.</param>
     /// <param name="page">Site-relative URL of the page.</param>
     /// <param name="options">Audit options (rule toggles).</param>
     /// <param name="sink">Receives the findings.</param>
-    internal static void Check(ReadOnlySpan<byte> html, UrlPath page, AuditOptions options, List<AuditDiagnostic> sink)
+    internal static void Check(DocScanState state, UrlPath page, AuditOptions options, ref AuditFindings sink)
     {
-        var (missingLang, missingTitle, missingViewport, missingH1, multipleH1, headingSkip) = ScanDocument(html);
-        AddIf(sink, page, options, AuditRule.HtmlMissingLang, MissingLangMessage, missingLang);
-        AddIf(sink, page, options, AuditRule.DocumentMissingTitle, MissingTitleMessage, missingTitle);
-        AddIf(sink, page, options, AuditRule.DocumentMissingViewport, MissingViewportMessage, missingViewport);
-        AddIf(sink, page, options, AuditRule.HeadingMissingH1, MissingH1Message, missingH1);
-        AddIf(sink, page, options, AuditRule.HeadingMultipleH1, MultipleH1Message, multipleH1);
-        AddIf(sink, page, options, AuditRule.HeadingLevelSkipped, HeadingSkipMessage, headingSkip);
-    }
-
-    /// <summary>Adds a finding when both the lint is enabled and the condition fired.</summary>
-    /// <param name="sink">Receives the finding.</param>
-    /// <param name="page">Page URL.</param>
-    /// <param name="options">Audit options.</param>
-    /// <param name="rule">The lint.</param>
-    /// <param name="message">Diagnostic message.</param>
-    /// <param name="fired">Whether the condition holds for this page.</param>
-    private static void AddIf(
-        List<AuditDiagnostic> sink,
-        UrlPath page,
-        AuditOptions options,
-        AuditRule rule,
-        ApiCompatString message,
-        bool fired)
-    {
-        if (!fired || !options.IsRuleEnabled(rule))
-        {
-            return;
-        }
-
-        sink.Add(new(page, rule, message));
-    }
-
-    /// <summary>Walks the page once and derives the document-structure conditions the lints test.</summary>
-    /// <param name="html">UTF-8 page HTML.</param>
-    /// <returns>Tuple of (missing lang, missing title, missing viewport, missing h1, multiple h1, heading skip).</returns>
-    private static (bool MissingLang, bool MissingTitle, bool MissingViewport, bool MissingH1, bool MultipleH1, bool
-        HeadingSkip) ScanDocument(ReadOnlySpan<byte> html)
-    {
-        DocScanState state = default;
-        HtmlTagCursor cursor = new(html);
-        while (cursor.MoveNext())
-        {
-            if (!cursor.IsEndTag)
-            {
-                ApplyTag(ref state, cursor);
-            }
-        }
-
-        return (
-            state.SawHtml && !state.HtmlHasLang,
-            state.SawHead && !state.TitleHasText,
-            state.SawHead && !state.SawViewport,
-            state.AnyHeading && state.H1Count == 0,
-            state.H1Count > 1,
-            state.HeadingSkip);
+        AddIf(ref sink, page, options, AuditRule.HtmlMissingLang, MissingLangMessage, state.SawHtml && !state.HtmlHasLang);
+        AddIf(ref sink, page, options, AuditRule.DocumentMissingTitle, MissingTitleMessage, state.SawHead && !state.TitleHasText);
+        AddIf(ref sink, page, options, AuditRule.DocumentMissingViewport, MissingViewportMessage, state.SawHead && !state.SawViewport);
+        AddIf(ref sink, page, options, AuditRule.HeadingMissingH1, MissingH1Message, state.LastLevel != 0 && state.H1Count == 0);
+        AddIf(ref sink, page, options, AuditRule.HeadingMultipleH1, MultipleH1Message, state.H1Count > 1);
+        AddIf(ref sink, page, options, AuditRule.HeadingLevelSkipped, HeadingSkipMessage, state.HeadingSkip);
     }
 
     /// <summary>Folds one start tag into the running scan state.</summary>
     /// <param name="state">Running scan state.</param>
     /// <param name="cursor">Cursor positioned on the start tag.</param>
-    private static void ApplyTag(ref DocScanState state, HtmlTagCursor cursor)
+    internal static void ApplyTag(ref DocScanState state, HtmlTagCursor cursor)
     {
         var name = cursor.Name;
         if (AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "html"u8))
@@ -134,6 +85,29 @@ internal static class DocumentStructureAudit
         ApplyHeading(ref state, name);
     }
 
+    /// <summary>Adds a finding when both the lint is enabled and the condition fired.</summary>
+    /// <param name="sink">Receives the finding.</param>
+    /// <param name="page">Page URL.</param>
+    /// <param name="options">Audit options.</param>
+    /// <param name="rule">The lint.</param>
+    /// <param name="message">Diagnostic message.</param>
+    /// <param name="fired">Whether the condition holds for this page.</param>
+    private static void AddIf(
+        ref AuditFindings sink,
+        UrlPath page,
+        AuditOptions options,
+        AuditRule rule,
+        ApiCompatString message,
+        bool fired)
+    {
+        if (!fired || !options.IsRuleEnabled(rule))
+        {
+            return;
+        }
+
+        sink.Add(new(page, rule, message));
+    }
+
     /// <summary>Folds an <c>h1</c>-<c>h6</c> tag into the heading-outline portion of the scan state.</summary>
     /// <param name="state">Running scan state.</param>
     /// <param name="name">Tag name bytes.</param>
@@ -145,7 +119,6 @@ internal static class DocumentStructureAudit
             return;
         }
 
-        state.AnyHeading = true;
         state.H1Count += level == 1 ? 1 : 0;
         state.HeadingSkip |= state.LastLevel != 0 && level > state.LastLevel + 1;
         state.LastLevel = level;
@@ -174,23 +147,30 @@ internal static class DocumentStructureAudit
     }
 
     /// <summary>Mutable accumulator threaded through the single document scan.</summary>
-    /// <param name="SawHtml">Whether an <c>&lt;html&gt;</c> tag was seen.</param>
-    /// <param name="HtmlHasLang">Whether the <c>&lt;html&gt;</c> tag carried a non-empty <c>lang</c> attribute.</param>
-    /// <param name="SawHead">Whether a <c>&lt;head&gt;</c> tag was seen.</param>
-    /// <param name="TitleHasText">Whether a <c>&lt;title&gt;</c> with non-whitespace text was seen.</param>
-    /// <param name="SawViewport">Whether a responsive-viewport <c>&lt;meta&gt;</c> was seen.</param>
-    /// <param name="H1Count">Count of <c>&lt;h1&gt;</c> tags seen.</param>
-    /// <param name="AnyHeading">Whether any heading tag was seen.</param>
-    /// <param name="HeadingSkip">Whether the heading outline skipped a level.</param>
-    /// <param name="LastLevel">Level of the most recently seen heading (0 before the first).</param>
-    private record struct DocScanState(
-        bool SawHtml,
-        bool HtmlHasLang,
-        bool SawHead,
-        bool TitleHasText,
-        bool SawViewport,
-        int H1Count,
-        bool AnyHeading,
-        bool HeadingSkip,
-        int LastLevel);
+    internal ref struct DocScanState
+    {
+        /// <summary>Gets or sets the number of H1 tags seen.</summary>
+        public int H1Count { get; set; }
+
+        /// <summary>Gets or sets the last heading level, or zero before the first heading.</summary>
+        public int LastLevel { get; set; }
+
+        /// <summary>Gets or sets a value indicating whether the outline skipped a heading level.</summary>
+        public bool HeadingSkip { get; set; }
+
+        /// <summary>Gets or sets a value indicating whether an HTML start tag was seen.</summary>
+        public bool SawHtml { get; set; }
+
+        /// <summary>Gets or sets a value indicating whether the HTML tag has a nonempty language.</summary>
+        public bool HtmlHasLang { get; set; }
+
+        /// <summary>Gets or sets a value indicating whether a head tag was seen.</summary>
+        public bool SawHead { get; set; }
+
+        /// <summary>Gets or sets a value indicating whether a title contains non-whitespace text.</summary>
+        public bool TitleHasText { get; set; }
+
+        /// <summary>Gets or sets a value indicating whether responsive viewport metadata was seen.</summary>
+        public bool SawViewport { get; set; }
+    }
 }

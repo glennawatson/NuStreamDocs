@@ -2,7 +2,9 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using NuStreamDocs.Plugins;
+using NuStreamDocs.Tests;
 
 namespace NuStreamDocs.Redirects.Tests;
 
@@ -12,11 +14,41 @@ public class RedirectsPluginTests
     /// <summary>Hosting-provider redirect configuration filename.</summary>
     private const string RedirectsFileName = "_redirects";
 
+    /// <summary>Hosting-provider headers configuration filename.</summary>
+    private const string HeadersFileName = "_headers";
+
     /// <summary>Default page filename for directory URLs.</summary>
     private const string IndexFileName = "index.html";
 
     /// <summary>Gets the shared target for redirects without a corresponding source page.</summary>
     private static ReadOnlySpan<byte> NewTarget => "/new/"u8;
+
+    /// <summary>Configured headers follow the requested defaults, independent of mutations to public default rules.</summary>
+    /// <param name="useDefaults">Whether to prepend the built-in rules.</param>
+    /// <param name="cancellationToken">Cancellation for the file operations.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task AuthorHeadersFollowIndependentDefaults(bool useDefaults, CancellationToken cancellationToken)
+    {
+        using TempDir dir = new();
+        var options = RedirectsOptions.Default.AddHeaders("/custom"u8, ["X-First: one"u8.ToArray(), "X-Second: two"u8.ToArray()]);
+        var expected = new ArrayBufferWriter<byte>();
+        if (useDefaults)
+        {
+            HeadersFileWriter.WriteHeadersFile(HeadersFileWriter.DefaultRules(), expected);
+        }
+
+        HeadersFileWriter.WriteHeadersFile(options.Headers, expected);
+        var mutable = HeadersFileWriter.DefaultRules();
+        mutable[0].PathPattern[0] = (byte)'!';
+        mutable[0].HeaderLines[0][0] = (byte)'!';
+        var plugin = new RedirectsPlugin(options with { DefaultCacheHeaders = useDefaults });
+        await plugin.FinalizeAsync(new(dir.Root, []), cancellationToken);
+        var bytes = await File.ReadAllBytesAsync(Path.Combine(dir.Root, HeadersFileName), cancellationToken);
+        await Assert.That(bytes.AsSpan().SequenceEqual(expected.WrittenSpan)).IsTrue();
+    }
 
     /// <summary>Config and frontmatter redirects both land in <c>_redirects</c>; a meta-refresh page is written for each; <c>_headers</c> has the default cache rules.</summary>
     /// <returns>Async test.</returns>
@@ -38,7 +70,7 @@ public class RedirectsPluginTests
         await Assert.That(redirects).Contains("/old-api/  /ref/api/  301");
         await Assert.That(redirects).Contains("/older-api/  /ref/api/  301");
 
-        var headers = await File.ReadAllTextAsync(Path.Combine(dir.Root, "_headers"));
+        var headers = await File.ReadAllTextAsync(Path.Combine(dir.Root, HeadersFileName));
         await Assert.That(headers).Contains("/assets/fonts/*");
         await Assert.That(headers).Contains("immutable");
 
@@ -56,7 +88,8 @@ public class RedirectsPluginTests
         _ = Directory.CreateDirectory(Path.Combine(dir.Root, existingDirectory));
         await File.WriteAllTextAsync(Path.Combine(dir.Root, existingDirectory, IndexFileName), "<html>real page</html>");
 
-        var plugin = new RedirectsPlugin(RedirectsOptions.Default.Add("/existing/"u8, NewTarget));
+        RecordingDiagnosticLogger logger = new();
+        var plugin = new RedirectsPlugin(RedirectsOptions.Default.Add("/existing/"u8, NewTarget), logger);
         await plugin.ConfigureAsync(
             new(dir.Root, dir.Root, [], new()) { UseDirectoryUrls = true },
             CancellationToken.None);
@@ -64,6 +97,7 @@ public class RedirectsPluginTests
 
         await Assert.That(await File.ReadAllTextAsync(Path.Combine(dir.Root, existingDirectory, IndexFileName)))
             .IsEqualTo("<html>real page</html>");
+        await Assert.That(logger.Messages[0]).Contains("is already a rendered page");
         await Assert.That(await File.ReadAllTextAsync(Path.Combine(dir.Root, RedirectsFileName)))
             .Contains("/existing/  /new/  301");
     }
@@ -84,7 +118,7 @@ public class RedirectsPluginTests
         await plugin.ConfigureAsync(new(dir.Root, dir.Root, [], new()), CancellationToken.None);
         await plugin.FinalizeAsync(new(dir.Root, []), CancellationToken.None);
         await Assert.That(File.Exists(Path.Combine(dir.Root, RedirectsFileName))).IsFalse();
-        await Assert.That(File.Exists(Path.Combine(dir.Root, "_headers"))).IsFalse();
+        await Assert.That(File.Exists(Path.Combine(dir.Root, HeadersFileName))).IsFalse();
         await Assert.That(File.Exists(Path.Combine(dir.Root, "old", IndexFileName))).IsFalse();
         await Assert.That(plugin.Name.SequenceEqual("redirects"u8)).IsTrue();
     }

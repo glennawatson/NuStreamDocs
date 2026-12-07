@@ -273,7 +273,8 @@ public class SnippetsPluginTests
     {
         ArrayBufferWriter<byte> sink = new(LargeOutputCapacity);
         PagePreRenderContext ctx = new("auto.md", source, sink);
-        plugin.PreRender(in ctx);
+        IPagePreRenderPlugin preRender = plugin;
+        preRender.PreRender(in ctx);
         return Encoding.UTF8.GetString(sink.WrittenSpan);
     }
 

@@ -4,8 +4,12 @@
 
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Globalization;
+using System.IO.Pipes;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Win32.SafeHandles;
 using NuStreamDocs.Building;
 using NuStreamDocs.Caching;
 using NuStreamDocs.Common;
@@ -19,6 +23,9 @@ public class BuildPipelineResolveBufferTests
 {
     /// <summary>Source-relative path for direct page method fixtures.</summary>
     private const string TestPage = "page.md";
+
+    /// <summary>Output-relative path for direct page method fixtures.</summary>
+    private const string TestHtml = "page.html";
 
     /// <summary>The barrier sees only early output and each matching page is rewritten after it.</summary>
     /// <param name="registerMarkers">Whether to skip buffering pages without a marker.</param>
@@ -64,6 +71,118 @@ public class BuildPipelineResolveBufferTests
         await Assert.That(File.Exists(Path.Join(fixture.Output, "404.html"))).IsTrue();
     }
 
+    /// <summary>A cache hit borrows exactly the saved bytes and releases the file before scanning.</summary>
+    /// <param name="htmlLength">Number of bytes stored in the cached output.</param>
+    /// <param name="cancellationToken">Cancellation for both builds and fixture writes.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(0)]
+    [Arguments(513)]
+    [Arguments(131_071)]
+    public async Task CachedScanUsesSavedBytesAfterClosingTheFile(int htmlLength, CancellationToken cancellationToken)
+    {
+        using var fixture = TempBuildFixture.Create();
+        var inputPath = Path.Join(fixture.Input, TestPage);
+        var outputPath = Path.Join(fixture.Output, TestHtml);
+        await File.WriteAllTextAsync(inputPath, "# Saved page", cancellationToken);
+        var plugin = new SavedHtmlScan(outputPath);
+        _ = await BuildPipeline.RunAsync(fixture.Input, fixture.Output, [plugin], cancellationToken);
+
+        var savedHtml = RandomNumberGenerator.GetBytes(htmlLength);
+        await File.WriteAllBytesAsync(outputPath, savedHtml, cancellationToken);
+        plugin.Expected = savedHtml;
+        _ = await BuildPipeline.RunAsync(fixture.Input, fixture.Output, [plugin], cancellationToken);
+
+        await Assert.That(plugin.SawSavedBytes).IsTrue();
+        await Assert.That(plugin.LengthWhileOpenForWriting).IsEqualTo((long)htmlLength);
+    }
+
+    /// <summary>Cached HTML can be read sequentially when its output does not support offsets.</summary>
+    /// <param name="cancellationToken">Cancellation for pipe writes and reads.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task CachedHtmlLengthDoesNotRequireASeekableFile(CancellationToken cancellationToken)
+    {
+        await using AnonymousPipeServerStream stream = new(PipeDirection.Out);
+        try
+        {
+            var client = nint.Parse(stream.GetClientHandleAsString(), CultureInfo.InvariantCulture);
+            using SafeFileHandle handle = new(client, ownsHandle: false);
+            var length = BuildPipelinePageProcessor.CachedHtmlLength(handle);
+            var expected = "pipe body"u8.ToArray();
+            await stream.WriteAsync(expected, cancellationToken);
+            await stream.DisposeAsync();
+
+            ArrayBufferWriter<byte> destination = new();
+            await BuildPipelinePageProcessor.ReadCachedHtmlToEndAsync(handle, destination, length >= 0, cancellationToken);
+
+            await Assert.That(length).IsEqualTo(-1);
+            await Assert.That(destination.WrittenSpan.SequenceEqual(expected)).IsTrue();
+        }
+        finally
+        {
+            stream.DisposeLocalCopyOfClientHandle();
+        }
+    }
+
+    /// <summary>A file larger than a managed span is rejected before renting a buffer.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task OversizedCachedHtmlLengthThrowsAnIoException() =>
+        await Assert.That(static () => BuildPipelinePageProcessor.CheckedCachedHtmlLength((long)Array.MaxLength + 1))
+            .Throws<IOException>();
+
+    /// <summary>A short first read fills the rest of the buffer or rejects a truncated file.</summary>
+    /// <param name="truncated">Whether the stream ends before the expected length.</param>
+    /// <param name="cancellationToken">Cancellation for the fixture reads.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CachedHtmlCompletesAShortRead(bool truncated, CancellationToken cancellationToken)
+    {
+        using var fixture = TempBuildFixture.Create();
+        var path = Path.Join(fixture.Input, TestHtml);
+        var expected = "html saved on disk"u8.ToArray();
+        await File.WriteAllBytesAsync(path, expected, cancellationToken);
+        var length = truncated ? expected.Length + 1 : expected.Length;
+        var destination = new byte[length];
+        using var handle = File.OpenHandle(path, options: FileOptions.Asynchronous);
+        var firstRead = await RandomAccess.ReadAsync(handle, destination.AsMemory(0, 1), 0, cancellationToken);
+
+        if (truncated)
+        {
+            await Assert.That(() => BuildPipelinePageProcessor.CompleteCachedHtmlReadAsync(handle, destination, firstRead, cancellationToken).AsTask())
+                .Throws<EndOfStreamException>();
+        }
+        else
+        {
+            var completed = await BuildPipelinePageProcessor.CompleteCachedHtmlReadAsync(handle, destination, firstRead, cancellationToken);
+            await Assert.That(completed).IsEqualTo(expected.Length);
+            await Assert.That(destination.AsSpan().SequenceEqual(expected)).IsTrue();
+        }
+    }
+
+    /// <summary>A seekable output can contain more than one chunk despite its reported length being zero.</summary>
+    /// <param name="cancellationToken">Cancellation for the read.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task StreamingCachedHtmlRetainsBytesAfterTheFirstRead(CancellationToken cancellationToken)
+    {
+        const int SavedLength = 129;
+        const int InitialCapacity = 8;
+        using var fixture = TempBuildFixture.Create();
+        var path = Path.Join(fixture.Input, TestHtml);
+        var expected = RandomNumberGenerator.GetBytes(SavedLength);
+        await File.WriteAllBytesAsync(path, expected, cancellationToken);
+        using var handle = File.OpenHandle(path, options: FileOptions.Asynchronous);
+        ArrayBufferWriter<byte> destination = new(InitialCapacity);
+
+        await BuildPipelinePageProcessor.ReadCachedHtmlToEndAsync(handle, destination, canSeek: true, cancellationToken);
+
+        await Assert.That(destination.WrittenSpan.SequenceEqual(expected)).IsTrue();
+    }
+
     /// <summary>A failed rewrite returns the scratch writer in either phase.</summary>
     /// <param name="resolve">Whether the test fails in post-resolve rather than post-render.</param>
     /// <param name="cancellationToken">Cancellation for the page work.</param>
@@ -80,15 +199,16 @@ public class BuildPipelineResolveBufferTests
         var dispatch = new PerPageDispatch(phases, BuildManifest.Empty(), shell.PluginTiming, buffered, []);
         PageWorkItem item = new(default, TestPage, PageFlags.None) { InMemorySource = [.. "# Page"u8] };
 
+        var outputPath = BuildPipelinePageProcessor.OutputPathFor(shell.OutputRoot, item.RelativePath, false);
         if (resolve)
         {
-            _ = await BuildPipelinePageProcessor.ProcessOnePageAsync(item, shell.OutputRoot, false, dispatch, cancellationToken);
+            _ = await BuildPipelinePageProcessor.ProcessOnePageAsync(item, shell.OutputRoot, outputPath, dispatch, cancellationToken);
             await Assert.That(() => BuildPipelinePageProcessor.DrainBufferedPagesAsync(buffered, phases.PostResolves, new(), shell, cancellationToken))
                 .Throws<InvalidOperationException>();
         }
         else
         {
-            await Assert.That(() => BuildPipelinePageProcessor.ProcessOnePageAsync(item, shell.OutputRoot, false, dispatch, cancellationToken).AsTask())
+            await Assert.That(() => BuildPipelinePageProcessor.ProcessOnePageAsync(item, shell.OutputRoot, outputPath, dispatch, cancellationToken).AsTask())
                 .Throws<InvalidOperationException>();
         }
 
@@ -108,7 +228,8 @@ public class BuildPipelineResolveBufferTests
         var dispatch = new PerPageDispatch(phases, BuildManifest.Empty(), shell.PluginTiming, new(), []);
         PageWorkItem item = new(default, TestPage, PageFlags.None) { InMemorySource = [.. "# Page"u8] };
 
-        await Assert.That(() => BuildPipelinePageProcessor.ProcessOnePageAsync(item, shell.OutputRoot, false, dispatch, cancellationToken).AsTask())
+        var outputPath = BuildPipelinePageProcessor.OutputPathFor(shell.OutputRoot, item.RelativePath, false);
+        await Assert.That(() => BuildPipelinePageProcessor.ProcessOnePageAsync(item, shell.OutputRoot, outputPath, dispatch, cancellationToken).AsTask())
             .Throws<InvalidOperationException>();
 
         await Assert.That(first.ScratchBytesWritten).IsEqualTo(0);
@@ -158,7 +279,7 @@ public class BuildPipelineResolveBufferTests
         ConcurrentQueue<BufferedPage> pages = new();
         var held = PageBuilderPool.Rent();
         held.Writer.Write("unfinished"u8);
-        pages.Enqueue(new(TestPage, Path.Join(shell.OutputRoot, "page.html"), held, []));
+        pages.Enqueue(new(TestPage, Path.Join(shell.OutputRoot, TestHtml), held, []));
         using var canceled = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         await canceled.CancelAsync();
 
@@ -193,7 +314,7 @@ public class BuildPipelineResolveBufferTests
             .Throws<InvalidOperationException>();
 
         await Assert.That(plugin.PendingBytes).IsEqualTo(0);
-        await Assert.That(File.Exists(Path.Join(fixture.Output, "page.html"))).IsFalse();
+        await Assert.That(File.Exists(Path.Join(fixture.Output, TestHtml))).IsFalse();
     }
 
     /// <summary>Creates pipeline state for a page that is not expected to reach the filesystem.</summary>
@@ -289,6 +410,39 @@ public class BuildPipelineResolveBufferTests
             {
                 Scans++;
             }
+        }
+    }
+
+    /// <summary>Checks the saved bytes and takes exclusive access to the file during scanning.</summary>
+    /// <param name="outputPath">Path to the saved HTML.</param>
+    private sealed class SavedHtmlScan(string outputPath) : IPageScanPlugin
+    {
+        /// <inheritdoc/>
+        public ReadOnlySpan<byte> Name => "saved-html-scan"u8;
+
+        /// <inheritdoc/>
+        public PluginPriority ScanPriority => PluginPriority.Normal;
+
+        /// <summary>Gets or sets the exact bytes expected on the cached pass.</summary>
+        public byte[]? Expected { get; set; }
+
+        /// <summary>Gets whether the cached scan observed the source and saved HTML.</summary>
+        public bool SawSavedBytes { get; private set; }
+
+        /// <summary>Gets the file length observed after opening it for exclusive access.</summary>
+        public long LengthWhileOpenForWriting { get; private set; } = -1;
+
+        /// <inheritdoc/>
+        public void Scan(in PageScanContext context)
+        {
+            if (Expected is not { } expected)
+            {
+                return;
+            }
+
+            SawSavedBytes = context.Source.SequenceEqual("# Saved page"u8) && context.Html.SequenceEqual(expected);
+            using var writable = File.Open(outputPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            LengthWhileOpenForWriting = writable.Length;
         }
     }
 

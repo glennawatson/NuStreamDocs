@@ -5,6 +5,7 @@
 using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text;
+using CsCheck;
 using NuStreamDocs.Audit;
 using NuStreamDocs.Building;
 using NuStreamDocs.Common;
@@ -20,6 +21,55 @@ public class VideoPluginTests
 {
     /// <summary>Gets a sample Vimeo URL reused across short-circuit tests.</summary>
     private static ReadOnlySpan<byte> SampleVimeoBytes => "https://vimeo.com/76979871"u8;
+
+    /// <summary>The built Twitch iframe uses the configured or derived parent and publishes precisely the requested stylesheet.</summary>
+    /// <param name="cancellationToken">Cancels fixture operations and rendering.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task GeneratedBuildsPublishTheTwitchParentAndStylesheet(CancellationToken cancellationToken)
+    {
+        const int Samples = 24;
+        const int MaxLength = 12;
+        var identifier = Gen.String[Gen.Char['1', '9'], 1, MaxLength];
+        return Gen.Select(Gen.String[Gen.Char['a', 'z'], 1, MaxLength], identifier, Gen.Bool, Gen.Bool, Gen.Bool).SampleAsync(
+            async (word, videoId, explicitParent, stylesheet, lazy) =>
+            {
+                var temp = Directory.CreateTempSubdirectory();
+                try
+                {
+                    var docs = temp.CreateSubdirectory("docs");
+                    var site = Path.Combine(temp.FullName, "site");
+                    var host = $"site-{word}.example.org";
+                    var parent = explicitParent ? $"embed-{word}.example.org" : host;
+                    var options = VideoOptions.Default.WithIncludeStylesheet(stylesheet).WithLazyLoad(lazy);
+                    if (explicitParent)
+                    {
+                        options = options.WithTwitchParent(Encoding.UTF8.GetBytes(parent));
+                    }
+
+                    VideoPlugin plugin = new(options);
+                    await File.WriteAllTextAsync(Path.Combine(docs.FullName, "index.md"), $"https://www.twitch.tv/videos/{videoId}", cancellationToken);
+                    await new DocBuilder().WithInput(docs.FullName).WithOutput(site).WithSiteUrl($"https://{host}/docs/").UsePlugin(plugin).BuildAsync(cancellationToken);
+                    var html = await File.ReadAllTextAsync(Path.Combine(site, "index.html"), cancellationToken);
+                    ArrayBufferWriter<byte> head = new();
+                    plugin.WriteHeadExtra(head);
+                    StaticAssetComposer.WriteAll([plugin], new(site));
+                    const string PathToStylesheet = "assets/extensions/video.css";
+                    var css = Path.Combine(site, PathToStylesheet);
+                    return html.Contains($"parent={parent}", StringComparison.Ordinal) && html.Contains($"video={videoId}", StringComparison.Ordinal)
+                        && html.Contains("loading=\"lazy\"", StringComparison.Ordinal) == lazy && File.Exists(css) == stylesheet
+                        && (stylesheet ? Encoding.UTF8.GetString(head.WrittenSpan).Contains($"/{PathToStylesheet}", StringComparison.Ordinal) : head.WrittenCount == 0);
+                }
+                finally
+                {
+                    temp.Delete(true);
+                }
+            },
+            seed: "0000007mYRGG",
+            iter: Samples,
+            threads: 1);
+    }
 
     /// <summary>Plugin metadata, priorities, static assets, and head link toggle behave as documented.</summary>
     /// <returns>Async test.</returns>

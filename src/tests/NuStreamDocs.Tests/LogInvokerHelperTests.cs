@@ -2,7 +2,6 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NuStreamDocs.Logging;
@@ -30,7 +29,7 @@ public class LogInvokerHelperTests
     public async Task OneArgInvokes()
     {
         var ran = false;
-        LogInvokerHelper.Invoke(new EnabledLogger(), LogLevel.Information, "x", (_, _) => ran = true);
+        LogInvokerHelper.Invoke(new RecordingDiagnosticLogger(), LogLevel.Information, "x", (_, _) => ran = true);
         await Assert.That(ran).IsTrue();
     }
 
@@ -52,7 +51,7 @@ public class LogInvokerHelperTests
     [Arguments(true)]
     public async Task TwoArgsRespectLogLevel(bool enabled)
     {
-        ILogger logger = enabled ? new EnabledLogger() : NullLogger.Instance;
+        ILogger logger = enabled ? new RecordingDiagnosticLogger() : NullLogger.Instance;
         var result = string.Empty;
         LogInvokerHelper.Invoke(logger, LogLevel.Information, "plug", "in", (_, first, second) => result = first + second);
         await Assert.That(result).IsEqualTo(enabled ? "plugin" : string.Empty);
@@ -63,7 +62,7 @@ public class LogInvokerHelperTests
     [Test]
     public async Task PluginLogsDecodeUtf8OnlyWhenEnabled()
     {
-        var logger = new EnabledLogger();
+        var logger = new RecordingDiagnosticLogger();
         var name = "Éditeur"u8;
         BuildPipelineLoggingHelper.LogPluginConfigure(logger, name);
         BuildPipelineLoggingHelper.LogPluginFinalize(logger, name);
@@ -82,7 +81,7 @@ public class LogInvokerHelperTests
     {
         var calls = 0;
         LogInvokerHelper.Invoke(
-            new EnabledLogger(),
+            new RecordingDiagnosticLogger(),
             LogLevel.Information,
             "k",
             1,
@@ -123,31 +122,5 @@ public class LogInvokerHelperTests
             calls = UnexpectedCallCount;
             return x;
         }
-    }
-
-    /// <summary>Logger that always reports enabled and records the messages it receives.</summary>
-    private sealed class EnabledLogger : ILogger
-    {
-        /// <summary>Gets formatted log messages in arrival order.</summary>
-        public List<string> Messages { get; } = [];
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public IDisposable? BeginScope<TState>(TState state)
-            where TState : notnull =>
-            null;
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
     }
 }

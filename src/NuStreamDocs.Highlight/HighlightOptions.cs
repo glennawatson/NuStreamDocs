@@ -48,14 +48,19 @@ public sealed record HighlightOptions(
     /// <exception cref="ArgumentOutOfRangeException">When <paramref name="extra"/> is empty.</exception>
     public static HighlightOptions CreateFromStringLexers(params (string LexerName, Lexer Lexer)[] extra)
     {
+        ArgumentNullException.ThrowIfNull(extra);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(extra.Length);
         var values = new LexerNameValue[extra.Length];
 
         for (var i = 0; i < extra.Length; i++)
         {
-            values[i] = new(
-                AsciiByteHelpers.ToLowerCaseInvariant(Encoding.UTF8.GetBytes(extra[i].LexerName)),
-                extra[i].Lexer);
+            var name = Encoding.UTF8.GetBytes(extra[i].LexerName);
+            for (var j = 0; j < name.Length; j++)
+            {
+                name[j] = AsciiByteHelpers.ToAsciiLowerByte(name[j]);
+            }
+
+            values[i] = new(name, extra[i].Lexer);
         }
 
         return new(values, true, true, false, false, []);

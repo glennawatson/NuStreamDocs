@@ -20,8 +20,8 @@ public class ProgramTests
     /// <summary>External process failure used for diagnostic assertions.</summary>
     private const int FailureExitCode = 128;
 
-    /// <summary>Expected control bytes for literal emission.</summary>
-    private static readonly byte[] NonPrintableBytes = [0, 0x7F, 0xFF];
+    /// <summary>Default catalogue source file name.</summary>
+    private const string CatalogueFileName = "MdiIconData.g.cs";
 
     /// <summary>The public CLI rejects a null argument array before cloning.</summary>
     /// <returns>Async test.</returns>
@@ -35,21 +35,21 @@ public class ProgramTests
     [Test]
     [Arguments("--output")]
     [Arguments("-o")]
-    public async Task RunAsync_LocalIcons_GeneratesSortedCases(string flag)
+    public async Task RunAsync_LocalIcons_GeneratesIndexedPaths(string flag)
     {
         using var root = new TemporaryRepository();
         await using StringWriter diagnostics = new(CultureInfo.InvariantCulture);
         await using StringWriter output = new(CultureInfo.InvariantCulture);
-        var catalog = Path.Combine(root.Path, "generated", "MdiIconData.g.cs");
+        var catalog = Path.Combine(root.Path, "generated", CatalogueFileName);
         var result = await Program.RunAsync(["ignored", flag, catalog], root.Path, output, diagnostics, WriteSvgFixturesAsync, CancellationToken.None);
 
         var source = await File.ReadAllTextAsync(catalog, CancellationToken.None);
         await Assert.That(result).IsEqualTo(0);
-        await Assert.That(source).Contains("public const int Count = 4;");
-        await Assert.That(source).Contains("case 3: return TryGetLen3(name, out svg);");
-        await Assert.That(source).Contains("case 6: return TryGetLen6(name, out svg);");
-        await Assert.That(source).Contains("if (name.SequenceEqual(\"ape\"u8)) { svg = \"M1 2Z\"u8; return true; }");
-        await Assert.That(source.IndexOf("\"ant\"u8", StringComparison.Ordinal)).IsLessThan(source.IndexOf("\"ape\"u8", StringComparison.Ordinal));
+        await Assert.That(source).Contains("internal const int Count = 4;");
+        await Assert.That(source).Contains("internal const int MaxNameLength = 6;");
+        await Assert.That(source).Contains("(\"ale\"u8 +\n        \"ape\"u8 +");
+        await Assert.That(source).Contains("(\"M0 1Z\"u8 +\n        \"M1 2Z\"u8 +");
+        await Assert.That(source).Contains("0, 5, 10, 15, 20,");
         await Assert.That(diagnostics.ToString()).Contains("2 icon(s) skipped");
         await Assert.That(output.ToString()).Contains("Done.");
     }
@@ -61,10 +61,25 @@ public class ProgramTests
     {
         using var root = new TemporaryRepository();
         var result = await Program.RunAsync([], root.Path, TextWriter.Null, TextWriter.Null, CreateEmptySvgDirectoryAsync, CancellationToken.None);
-        var catalog = Path.Combine(root.Path, "src", "NuStreamDocs.Icons.MaterialDesign", "MdiIconData.g.cs");
+        var catalog = Path.Combine(root.Path, "src", "NuStreamDocs.Icons.MaterialDesign", CatalogueFileName);
 
         await Assert.That(result).IsEqualTo(0);
-        await Assert.That(await File.ReadAllTextAsync(catalog, CancellationToken.None)).Contains("public const int Count = 0;");
+        await Assert.That(await File.ReadAllTextAsync(catalog, CancellationToken.None)).Contains("internal const int Count = 0;");
+    }
+
+    /// <summary>A malformed UTF-8 path cannot replace the last complete catalogue.</summary>
+    /// <param name="cancellationToken">Test cancellation.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task WriteAsync_InvalidPathBytes_PreservesOutput(CancellationToken cancellationToken)
+    {
+        using var root = new TemporaryRepository();
+        var catalogue = Path.Combine(root.Path, CatalogueFileName);
+        await File.WriteAllTextAsync(catalogue, "original", cancellationToken);
+        await Assert.That(() => MdiCatalogueWriter.WriteAsync(catalogue, [("icon", [byte.MaxValue])], cancellationToken))
+            .Throws<DecoderFallbackException>();
+        await Assert.That(await File.ReadAllTextAsync(catalogue, cancellationToken)).IsEqualTo("original");
+        await Assert.That(Directory.GetFiles(root.Path)).Count().IsEqualTo(1);
     }
 
     /// <summary>Output validation rejects an outside path or a non-source extension before cloning.</summary>
@@ -180,21 +195,10 @@ public class ProgramTests
     public async Task AppendUtf8Literal_EscapesSourceCharacters()
     {
         StringBuilder output = new();
-        byte[] input = [.. "a\"\\\n\r\t"u8, .. NonPrintableBytes];
-        Program.AppendUtf8Literal(output, input);
+        MdiCatalogueWriter.AppendUtf8Literal(output, "a\"\\\n\r\t\0\u007Fé"u8);
 
-        await Assert.That(output.ToString()).IsEqualTo("\"a\\\"\\\\\\n\\r\\t\\x00\\x7F\\xFF\"u8");
+        await Assert.That(output.ToString()).IsEqualTo("\"a\\\"\\\\\\u000A\\u000D\\u0009\\u0000\\u007Fé\"u8");
     }
-
-    /// <summary>First-byte dispatch escapes characters meaningful inside C# char literals.</summary>
-    /// <param name="marker">Leading character.</param>
-    /// <param name="expected">Expected character literal content.</param>
-    /// <returns>Async test.</returns>
-    [Test]
-    [Arguments('\'', "\\'")]
-    [Arguments('\\', "\\\\")]
-    public async Task EscapeCharLiteral_QuoteAndBackslash_Escapes(char marker, string expected) =>
-        await Assert.That(Program.EscapeCharLiteral(marker).Value).IsEqualTo(expected);
 
     /// <summary>Creates an offline process independent of the shell and Git.</summary>
     /// <param name="argument">Argument passed to the local .NET host.</param>
@@ -215,7 +219,7 @@ public class ProgramTests
         [
             ("arrows.svg", "<svg><path d=\"M2 4Z\"/></svg>"),
             ("ape.svg", "<svg><path d=\"M1 2Z\"/></svg>"),
-            ("ant.svg", "<svg><path d=\"M0 1Z\"/></svg>"),
+            ("ale.svg", "<svg><path d=\"M0 1Z\"/></svg>"),
             ("bat.svg", "<svg><path d=\"M2 1Z\"/></svg>"),
             ("bad.svg", "<svg><line/></svg>"),
             ("open.svg", "<svg><path d=\"not terminated"),

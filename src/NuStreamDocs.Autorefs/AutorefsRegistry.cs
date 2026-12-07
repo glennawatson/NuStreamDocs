@@ -5,6 +5,7 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using System.Text;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Autorefs;
@@ -142,6 +143,36 @@ public sealed class AutorefsRegistry
         return result;
     }
 
+    /// <summary>Captures references with each page URL and optional fragment kept separate.</summary>
+    /// <returns>An unordered, read-only snapshot of the registered references.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ReferenceSnapshot CaptureReferences() => new(this);
+
+    /// <summary>Registers a batch of whole-page references in the supplied order.</summary>
+    /// <param name="references">Nonempty IDs and their URLs. The registry takes ownership of the byte arrays; the caller must not mutate them.</param>
+    /// <exception cref="ArgumentException">An ID is empty.</exception>
+    /// <exception cref="ArgumentNullException">An ID or URL array is null.</exception>
+    public void RegisterOwnedPages(ReadOnlySpan<(byte[] Id, byte[] Url)> references)
+    {
+        for (var i = 0; i < references.Length; i++)
+        {
+            var (id, url) = references[i];
+            ArgumentNullException.ThrowIfNull(id);
+            ArgumentNullException.ThrowIfNull(url);
+            if (id.Length is 0)
+            {
+                throw new ArgumentException("Reference IDs must be nonempty.", nameof(references));
+            }
+        }
+
+        PrepareForImport(this, references.Length);
+        for (var i = 0; i < references.Length; i++)
+        {
+            var (id, url) = references[i];
+            RegisterOwnedReference(this, id, url);
+        }
+    }
+
     /// <summary>Prepares an unsized registry for a batch of known references.</summary>
     /// <param name="registry">Registry that will receive the batch.</param>
     /// <param name="entryCount">Number of references in the batch, including any duplicates.</param>
@@ -206,6 +237,24 @@ public sealed class AutorefsRegistry
                 registry._compactCount = 0;
             }
         }
+    }
+
+    /// <summary>Writes a resolved URL and captures the same target for diagnostics.</summary>
+    /// <param name="id">UTF-8 reference ID.</param>
+    /// <param name="writer">Destination for the URL bytes, left untouched on a miss.</param>
+    /// <param name="targetPath">The decoded URL on success.</param>
+    /// <returns>True when the ID was registered.</returns>
+    internal bool TryResolveIntoWithDiagnostic(ReadOnlySpan<byte> id, IBufferWriter<byte> writer, out ApiCompatString targetPath)
+    {
+        var anchors = Volatile.Read(ref _anchors);
+        if (anchors is null || !anchors.AsUtf8Lookup().TryGetValue(id, out var storedId, out var anchor))
+        {
+            targetPath = default;
+            return false;
+        }
+
+        targetPath = anchor.WriteIntoAndDecode(writer, storedId);
+        return true;
     }
 
     /// <summary>Registers a borrowed or owned ID when the caller has not yet observed a concurrent table.</summary>
@@ -332,6 +381,34 @@ public sealed class AutorefsRegistry
         return fragment.SequenceEqual(id) ? [] : [.. fragment];
     }
 
+    /// <summary>An unordered, read-only snapshot of references captured from a registry.</summary>
+    [System.Diagnostics.DebuggerDisplay("ReferenceSnapshot: {Count}")]
+    public readonly record struct ReferenceSnapshot
+    {
+        /// <summary>Entries captured at the same instant, or null for a default snapshot.</summary>
+        private readonly KeyValuePair<byte[], Anchor>[]? _entries;
+
+        /// <summary>Initializes a new instance of the <see cref="ReferenceSnapshot"/> struct.</summary>
+        /// <param name="registry">Registry to snapshot.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal ReferenceSnapshot(AutorefsRegistry registry) => _entries = Volatile.Read(ref registry._anchors)?.ToArray();
+
+        /// <summary>Gets the number of captured references.</summary>
+        public int Count => _entries?.Length ?? 0;
+
+        /// <summary>Gets the ID, page URL, and fragment for a captured reference.</summary>
+        /// <param name="index">Zero-based position in this snapshot.</param>
+        /// <returns>The captured reference. A page link has an empty fragment.</returns>
+        public (ReadOnlyMemory<byte> Id, ReadOnlyMemory<byte> PageUrl, ReadOnlyMemory<byte> Fragment) this[int index]
+        {
+            get
+            {
+                var (id, anchor) = (_entries ?? [])[index];
+                return (id, anchor.PageUrl, anchor.Fragment is [] ? id : anchor.Fragment);
+            }
+        }
+    }
+
     /// <summary>Stored anchor — page URL plus optional fragment.</summary>
     /// <param name="PageUrl">UTF-8 page-relative URL.</param>
     /// <param name="Fragment">UTF-8 fragment, empty to use the ID or null for a whole-page reference.</param>
@@ -350,6 +427,29 @@ public sealed class AutorefsRegistry
 
             Utf8StringWriter.WriteByte(writer, (byte)'#');
             Utf8StringWriter.Write(writer, Fragment.Length is 0 ? id : Fragment);
+        }
+
+        /// <summary>Writes the URL and returns its decoded text for logging.</summary>
+        /// <param name="writer">Destination for the original UTF-8 bytes.</param>
+        /// <param name="id">Stored reference ID.</param>
+        /// <returns>The URL with replacement characters for malformed UTF-8.</returns>
+        public ApiCompatString WriteIntoAndDecode(IBufferWriter<byte> writer, ReadOnlySpan<byte> id)
+        {
+            var pageUrl = PageUrl.AsSpan();
+            var fragment = Fragment is [] ? id : Fragment.AsSpan();
+            var length = checked(pageUrl.Length + (Fragment is null ? 0 : 1 + fragment.Length));
+            var target = writer.GetSpan(length)[..length];
+            pageUrl.CopyTo(target);
+            if (Fragment is not null)
+            {
+                target[pageUrl.Length] = (byte)'#';
+                fragment.CopyTo(target[(pageUrl.Length + 1)..]);
+            }
+
+            // Advance invalidates the span. Decode the exact bytes before committing them.
+            ApiCompatString targetPath = Encoding.UTF8.GetString(target);
+            writer.Advance(length);
+            return targetPath;
         }
 
         /// <summary>Composes the stored URL into <c>page</c> or <c>page#fragment</c> form.</summary>

@@ -9,13 +9,13 @@ namespace NuStreamDocs.Tests;
 /// <summary>Coverage for the ExtraAssetsPlugin name accessor.</summary>
 public class ExtraAssetsPluginCoverageTests
 {
-    /// <summary>Extra assets use the default configuration order.</summary>
+    /// <summary>Extra assets resolve before normal-band head consumers.</summary>
     /// <returns>The asynchronous test.</returns>
     [Test]
-    public async Task ConfigurePriorityUsesNormalBand()
+    public async Task ConfigurePriorityPrecedesHeadConsumers()
     {
         ExtraAssetsPlugin plugin = new();
-        await Assert.That(plugin.ConfigurePriority).IsEqualTo(NuStreamDocs.Plugins.PluginPriority.Normal);
+        await Assert.That(plugin.ConfigurePriority < NuStreamDocs.Plugins.PluginPriority.Normal).IsTrue();
     }
 
     /// <summary>An empty file path cannot define a source.</summary>

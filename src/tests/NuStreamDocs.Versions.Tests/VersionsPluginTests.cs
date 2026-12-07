@@ -5,7 +5,10 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json;
+using CsCheck;
 using Microsoft.Extensions.Logging;
+using NuStreamDocs.Building;
 using NuStreamDocs.Plugins;
 
 namespace NuStreamDocs.Versions.Tests;
@@ -15,6 +18,66 @@ public class VersionsPluginTests
 {
     /// <summary>Version published by the plugin fixture.</summary>
     private const string PublishedVersion = "0.4.2";
+
+    /// <summary>Publishing two sibling sites and replacing either release updates only that entry in their shared manifest.</summary>
+    /// <param name="cancellationToken">Cancels all generated builds and manifest reads.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task GeneratedRebuildsPreserveSiblingVersionEntries(CancellationToken cancellationToken)
+    {
+        const int Samples = 16;
+        const int MaxLength = 16;
+        return Gen.Select(Gen.String[Gen.Char['a', 'z'], 1, MaxLength], Gen.Bool).SampleAsync(
+            async (word, replaceFirst) =>
+            {
+                var temp = Directory.CreateTempSubdirectory();
+                try
+                {
+                    var docs = temp.CreateSubdirectory("docs");
+                    var parent = temp.CreateSubdirectory("releases");
+                    await File.WriteAllTextAsync(Path.Combine(docs.FullName, "index.md"), "# Release", cancellationToken);
+                    var replaced = replaceFirst ? 0 : 1;
+                    string[] versions = [$"stable-{word}", $"preview-{word}"];
+                    foreach (var step in new[] { 0, 1, replaced })
+                    {
+                        var output = Path.Combine(parent.FullName, versions[step]);
+                        var updating = Directory.Exists(output);
+                        var title = updating ? $"Revised \"{word}\"" : versions[step];
+                        var options = updating ? new VersionOptions(versions[step], title, [Encoding.UTF8.GetBytes($"alias-{word}")]) : new VersionOptions(versions[step], title);
+                        await new DocBuilder().WithInput(docs.FullName).WithOutput(output).UseVersions(options).BuildAsync(cancellationToken);
+                    }
+
+                    await using var file = File.OpenRead(Path.Combine(parent.FullName, "versions.json"));
+                    using var json = await JsonDocument.ParseAsync(file, cancellationToken: cancellationToken);
+                    var entries = json.RootElement;
+                    if (entries.GetArrayLength() != versions.Length)
+                    {
+                        return false;
+                    }
+
+                    for (var i = 0; i < versions.Length; i++)
+                    {
+                        var entry = entries[i];
+                        var aliases = entry.GetProperty("aliases"u8);
+                        if (entry.GetProperty("version"u8).GetString() != versions[i] || entry.GetProperty("title"u8).GetString() != (i == replaced ? $"Revised \"{word}\"" : versions[i])
+                            || (i == replaced ? aliases.GetArrayLength() != 1 || aliases[0].GetString() != $"alias-{word}" : aliases.GetArrayLength() != 0))
+                        {
+                            return false;
+                        }
+                    }
+
+                    return true;
+                }
+                finally
+                {
+                    temp.Delete(true);
+                }
+            },
+            seed: "0000007mYRGG",
+            iter: Samples,
+            threads: 1);
+    }
 
     /// <summary>OnFinalize writes the manifest into the parent of the output root.</summary>
     /// <param name="cancellationToken">Cancels the finalize operation.</param>

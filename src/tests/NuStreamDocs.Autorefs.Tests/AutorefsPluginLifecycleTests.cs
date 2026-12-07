@@ -5,7 +5,9 @@
 using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text;
+using CsCheck;
 using Microsoft.Extensions.Logging;
+using NuStreamDocs.Building;
 using NuStreamDocs.Plugins;
 
 namespace NuStreamDocs.Autorefs.Tests;
@@ -18,6 +20,39 @@ public class AutorefsPluginLifecycleTests
 
     /// <summary>Gets the anchor whose target changes while rendered bytes are written.</summary>
     private static ReadOnlySpan<byte> EntryId => "entry"u8;
+
+    /// <summary>Each unresolved reference is reported against its actual page while successful references retain the published route.</summary>
+    /// <param name="cancellationToken">Cancels the site build.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task GeneratedMissingReferencesIdentifyTheReferencingPage(CancellationToken cancellationToken)
+    {
+        const int Samples = 20;
+        const int MaximumName = 18;
+        await Gen.Select(Gen.String[Gen.Char['a', 'z'], 1, MaximumName], Gen.Bool).SampleAsync(
+            async (word, pretty) =>
+            {
+                using TempDir temp = new();
+                var docs = Directory.CreateDirectory(Path.Combine(temp.Root, "docs")).FullName;
+                var site = Path.Combine(temp.Root, "site");
+                var logger = new RecordingLogger();
+                var found = $"found-{word}";
+                var missing = $"missing-{word}";
+                var markdown = $"<h1 id=\"{found}\">Target</h1>\n\n[Found][{found}] and [Missing][{missing}]";
+                await File.WriteAllTextAsync(Path.Combine(docs, SourcePage), markdown, cancellationToken);
+                var builder = new DocBuilder().WithInput(docs).WithOutput(site).UseDirectoryUrls(pretty).UseAutorefs(new(), logger);
+                _ = await builder.BuildAsync(cancellationToken);
+                var filename = pretty ? Path.Combine(site, "reference", "index.html") : Path.Combine(site, "reference.html");
+                var html = await File.ReadAllTextAsync(filename, cancellationToken);
+                var route = pretty ? "/reference/" : "/reference.html";
+                await Assert.That(html).Contains($"href=\"{route}#{found}\">Found</a>");
+                await Assert.That(html).Contains("href=\"#\">Missing</a>");
+                await Assert.That(logger.Messages).Contains($"Autorefs could not resolve {missing} on page {SourcePage}");
+                await Assert.That(logger.Messages).Contains("Autorefs resolution complete: 1 resolved, 1 missing");
+            },
+            iter: Samples,
+            threads: 1);
+    }
 
     /// <summary>ConfigureAsync registers the autoref cross-page marker and clears prior state.</summary>
     /// <returns>Async test.</returns>
@@ -103,20 +138,30 @@ public class AutorefsPluginLifecycleTests
     }
 
     /// <summary>A registry update while output is being written cannot make the debug diagnostic describe a different URL.</summary>
+    /// <param name="malformed">Whether the target has a fragment and malformed UTF-8.</param>
     /// <returns>Async test.</returns>
     [Test]
-    public async Task Rewrite_RegistryChangesDuringOutput_LogsTheWrittenTarget()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Rewrite_RegistryChangesDuringOutput_LogsTheWrittenTarget(bool malformed)
     {
-        var logger = new RecordingLogger();
         var registry = new AutorefsRegistry();
-        registry.Register(EntryId, [.. "/first.html"u8], default);
+        byte[] pageUrl = malformed ? [.. "/first.html/"u8, 0xE2] : [.. "/first.html"u8];
+        byte[] fragment = malformed ? [.. "part"u8, 0xFF] : [];
+        var expectedUrl = malformed ? [.. pageUrl, (byte)'#', .. fragment] : pageUrl;
+        var expectedTarget = malformed ? "/first.html/\uFFFD#part\uFFFD" : "/first.html";
+        registry.Register(EntryId, pageUrl, fragment);
         var output = new UpdatingWriter(registry);
+        var outputLengthAtLog = 0;
+        var logger = new RecordingLogger { OnResolved = () => outputLengthAtLog = output.Written.Length };
 
         var totals = AutorefsRewriter.RewriteSpan("@autoref:entry"u8, registry, output, logger, SourcePage);
 
-        await Assert.That(totals.Resolved).IsEqualTo(1);
-        await Assert.That(Encoding.UTF8.GetString(output.Written.Span)).IsEqualTo("/first.html");
-        await Assert.That(logger.Messages).Contains("Autorefs resolved entry -> /first.html");
+        await Assert.That(totals).IsEqualTo(new(Resolved: 1, Missing: 0));
+        await Assert.That(output.Written.Span.SequenceEqual(expectedUrl)).IsTrue();
+        await Assert.That(outputLengthAtLog).IsEqualTo(expectedUrl.Length);
+        await Assert.That(logger.Messages).Contains($"Autorefs resolved entry -> {expectedTarget}");
+        await Assert.That(logger.ResolvedFields).Contains(new KeyValuePair<string, object?>("TargetPath", expectedTarget));
         await Assert.That(registry.TryResolve(EntryId, out var current)).IsTrue();
         await Assert.That(Encoding.UTF8.GetString(current)).IsEqualTo("/second.html");
     }
@@ -136,6 +181,12 @@ public class AutorefsPluginLifecycleTests
         /// <summary>Gets the formatted diagnostics in emission order.</summary>
         public List<string> Messages { get; } = [];
 
+        /// <summary>Gets the structured fields on the latest resolved-reference diagnostic.</summary>
+        public IReadOnlyList<KeyValuePair<string, object?>> ResolvedFields { get; private set; } = [];
+
+        /// <summary>Gets an observer invoked when a resolved-reference diagnostic is emitted.</summary>
+        public Action? OnResolved { get; init; }
+
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IDisposable? BeginScope<TState>(TState state)
@@ -146,9 +197,17 @@ public class AutorefsPluginLifecycleTests
         public bool IsEnabled(LogLevel logLevel) => true;
 
         /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
             Messages.Add(formatter(state, exception));
+            if (logLevel is not LogLevel.Debug || state is not IReadOnlyList<KeyValuePair<string, object?>> fields)
+            {
+                return;
+            }
+
+            ResolvedFields = fields;
+            OnResolved?.Invoke();
+        }
     }
 
     /// <summary>Models another page publishing a new target as the link is written.</summary>

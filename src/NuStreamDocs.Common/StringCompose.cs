@@ -7,16 +7,9 @@ using System.Runtime.CompilerServices;
 
 namespace NuStreamDocs.Common;
 
-/// <summary>
-/// Centralised <see cref="string.Create{TState}(int, TState, System.Buffers.SpanAction{char, TState})"/>
-/// helpers for the common "constant fragment + variable fragment" composition shapes used at
-/// API boundaries across the project.
-/// </summary>
+/// <summary>Composes strings from text fragments and invariant integers without intermediate strings.</summary>
 /// <remarks>
-/// Every helper allocates exactly one <see cref="string"/> sized to the precomputed total length
-/// and fills it in place — no <c>string.Concat</c> trees, no <c>$"..."</c> compiler-lowering
-/// uncertainty, and no closure capture (every lambda is <c>static</c> and receives its inputs via
-/// the state parameter).
+/// A nonempty result is a new string, even when all but one input are empty.
 /// </remarks>
 public static class StringCompose
 {
@@ -32,11 +25,7 @@ public static class StringCompose
     /// <returns>Composed string.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static string Concat(string a, string b) =>
-        string.Create(a.Length + b.Length, (a, b), static (span, p) =>
-        {
-            p.a.AsSpan().CopyTo(span);
-            p.b.AsSpan().CopyTo(span[p.a.Length..]);
-        });
+        string.Concat(Fragment(a).AsSpan(), Fragment(b));
 
     /// <summary>Allocates one string equal to <paramref name="a"/> + <paramref name="b"/> + <paramref name="c"/>.</summary>
     /// <param name="a">First fragment.</param>
@@ -45,14 +34,7 @@ public static class StringCompose
     /// <returns>Composed string.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static string Concat(string a, string b, string c) =>
-        string.Create(a.Length + b.Length + c.Length, (a, b, c), static (span, p) =>
-        {
-            p.a.AsSpan().CopyTo(span);
-            var i = p.a.Length;
-            p.b.AsSpan().CopyTo(span[i..]);
-            i += p.b.Length;
-            p.c.AsSpan().CopyTo(span[i..]);
-        });
+        string.Concat(Fragment(a).AsSpan(), Fragment(b), Fragment(c));
 
     /// <summary>Allocates one string equal to <paramref name="a"/> + <paramref name="b"/> + <paramref name="c"/> + <paramref name="d"/>.</summary>
     /// <param name="a">First fragment.</param>
@@ -62,16 +44,7 @@ public static class StringCompose
     /// <returns>Composed string.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static string Concat(string a, string b, string c, string d) =>
-        string.Create(a.Length + b.Length + c.Length + d.Length, (a, b, c, d), static (span, p) =>
-        {
-            p.a.AsSpan().CopyTo(span);
-            var i = p.a.Length;
-            p.b.AsSpan().CopyTo(span[i..]);
-            i += p.b.Length;
-            p.c.AsSpan().CopyTo(span[i..]);
-            i += p.c.Length;
-            p.d.AsSpan().CopyTo(span[i..]);
-        });
+        string.Concat(Fragment(a).AsSpan(), Fragment(b), Fragment(c), Fragment(d));
 
     /// <summary>Allocates one string equal to <paramref name="a"/> + <paramref name="b"/> + <paramref name="c"/> + <paramref name="d"/> + <paramref name="e"/>.</summary>
     /// <param name="a">First fragment.</param>
@@ -81,19 +54,11 @@ public static class StringCompose
     /// <param name="e">Fifth fragment.</param>
     /// <returns>Composed string.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static string Concat(string a, string b, string c, string d, string e) =>
-        string.Create(a.Length + b.Length + c.Length + d.Length + e.Length, (a, b, c, d, e), static (span, p) =>
-        {
-            p.a.AsSpan().CopyTo(span);
-            var i = p.a.Length;
-            p.b.AsSpan().CopyTo(span[i..]);
-            i += p.b.Length;
-            p.c.AsSpan().CopyTo(span[i..]);
-            i += p.c.Length;
-            p.d.AsSpan().CopyTo(span[i..]);
-            i += p.d.Length;
-            p.e.AsSpan().CopyTo(span[i..]);
-        });
+    public static string Concat(string a, string b, string c, string d, string e)
+    {
+        ReadOnlySpan<string> fragments = [Fragment(a), Fragment(b), Fragment(c), Fragment(d), Fragment(e)];
+        return string.Concat(fragments);
+    }
 
     /// <summary>Allocates one string equal to <paramref name="prefix"/> + decimal-formatted <paramref name="value"/>.</summary>
     /// <param name="prefix">Constant prefix.</param>
@@ -151,4 +116,10 @@ public static class StringCompose
 
         return sign + d;
     }
+
+    /// <summary>Exposes a complete fragment without treating a null reference as empty text.</summary>
+    /// <param name="value">Required input fragment.</param>
+    /// <returns>The input characters.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static string Fragment(string value) => value.Length is 0 ? string.Empty : value;
 }

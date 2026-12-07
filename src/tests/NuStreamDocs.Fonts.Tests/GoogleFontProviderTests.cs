@@ -2,7 +2,10 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
+using CsCheck;
 
 namespace NuStreamDocs.Fonts.Tests;
 
@@ -14,6 +17,9 @@ public class GoogleFontProviderTests
 
     /// <summary>Expected normal weight in the fixture.</summary>
     private const int NormalWeight = 400;
+
+    /// <summary>Stable generated input seed.</summary>
+    private const string Seed = "0000007mYRGG";
 
     /// <summary>Gets the expected family.</summary>
     private static ReadOnlySpan<byte> FamilyBytes => "Source Sans 3"u8;
@@ -48,6 +54,32 @@ public class GoogleFontProviderTests
         await Assert.That(url)
             .IsEqualTo("https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;700&display=swap");
         await Assert.That(url).DoesNotContain("subset=");
+    }
+
+    /// <summary>Generated URLs agree with the decoder and formatted weight-list model.</summary>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void GeneratedStylesheetUrlsMatchCss2Model()
+    {
+        const int MaxFamilyBytes = 64;
+        const int MaxWeights = 8;
+        const int Samples = 192;
+        var weights = Gen.OneOf(Gen.Int, Gen.Const(int.MinValue), Gen.Const(int.MaxValue), Gen.Const(0));
+        Gen.Select(Gen.Byte.Array[0, MaxFamilyBytes], weights.Array[0, MaxWeights], Gen.Bool, Gen.Bool).Sample(
+            VerifyUrl,
+            seed: Seed,
+            iter: Samples,
+            threads: 1);
+    }
+
+    /// <summary>Checks that a supplementary character crossing the scratch boundary is not split.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task LongMalformedNameMatchesUtf8Replacement()
+    {
+        const int PrefixCharacters = 255;
+        byte[] family = [.. Encoding.UTF8.GetBytes(new string('x', PrefixCharacters)), .. "🌏 "u8, 0xf0, 0x9f];
+        await Assert.That(VerifyUrl(family, [NormalWeight], false, false)).IsTrue();
     }
 
     /// <summary>Resolving keeps only the requested subset's blocks (css2 returns all of them) and downloads just those woff2 files.</summary>
@@ -156,5 +188,45 @@ public class GoogleFontProviderTests
             cancellationToken);
         await Assert.That(resources.Length).IsEqualTo(1);
         await Assert.That(resources[0].Woff2Bytes.SequenceEqual(font)).IsTrue();
+    }
+
+    /// <summary>Compares the exact URL, including the old in-place weight ordering.</summary>
+    /// <param name="family">Arbitrary UTF-8 bytes, including malformed sequences.</param>
+    /// <param name="weights">Unsorted weight values.</param>
+    /// <param name="italic">Whether to request both style axes.</param>
+    /// <param name="signless">Whether a negative number has an empty sign.</param>
+    /// <returns>Whether the URL and mutated weights match the model.</returns>
+    private static bool VerifyUrl(byte[] family, int[] weights, bool italic, bool signless)
+    {
+        int[] sorted = [.. weights];
+        Array.Sort(sorted);
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NegativeSign = signless ? string.Empty : "minus";
+        var numbers = Array.ConvertAll(sorted, weight => weight.ToString(culture));
+        var selectors = string.Join(';', numbers);
+        if (italic)
+        {
+            string[] bothStyles = [.. Array.ConvertAll(numbers, static weight => $"0,{weight}"), .. Array.ConvertAll(numbers, static weight => $"1,{weight}")];
+            selectors = string.Join(';', bothStyles);
+        }
+
+        var name = Encoding.UTF8.GetString(family).Replace(' ', '+');
+        var expected = $"https://fonts.googleapis.com/css2?family={name}{(italic ? ":ital,wght@" : ":wght@")}{selectors}&display=swap";
+        var face = FontsOptions.Default.AddGoogleFont(FamilyBytes).Faces[0] with
+        {
+            FamilyBytes = family,
+            Weights = weights,
+            Styles = italic ? [FontStyle.Italic] : [],
+        };
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = culture;
+            return GoogleFontProvider.BuildStylesheetUrl(face).Value == expected && weights.AsSpan().SequenceEqual(sorted);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
     }
 }

@@ -88,7 +88,7 @@ public sealed class SqliteSearchPlugin : SearchPluginBase, IStaticAssetProvider
     /// <summary>Gets the script tags that load the SQLite runtime and search bindings.</summary>
     private static ReadOnlySpan<byte> HeadExtraBytes => """
            <script src="/assets/javascripts/sql.js-httpvfs.js" defer></script>
-           <script src="/assets/javascripts/sqlite-bind.js" defer></script>
+           <script src="/assets/javascripts/sqlite-bind.js" data-search-root="../../" defer></script>
            """u8;
 
     /// <summary>Logs the size of an existing search index when informational logging is enabled.</summary>

@@ -23,6 +23,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="NuStreamDocs.Benchmarks"/>
     <InternalsVisibleTo Include="NuStreamDocs.CSharpApiGenerator.Tests"/>
   </ItemGroup>
 

@@ -150,7 +150,8 @@ public class ReadingTimePluginTests
     {
         ArrayBufferWriter<byte> output = new(InitialOutputCapacity);
         PagePostRenderContext ctx = new("p.md", source, html, output);
-        plugin.PostRender(in ctx);
+        IPagePostRenderPlugin postRender = plugin;
+        postRender.PostRender(in ctx);
         return Encoding.UTF8.GetString(output.WrittenSpan);
     }
 }

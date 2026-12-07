@@ -132,4 +132,14 @@ public class OpenApiPageBuilderTests
         var rendered = Encoding.UTF8.GetString(pages[0].MarkdownBytes);
         await Assert.That(rendered).IsEqualTo("---\ntitle: \"default\"\n---\n\n# default\n\n## GET /plain\n\n## POST /plain\n\n");
     }
+
+    /// <summary>The final character of a YAML title is escaped even if no ordinary text follows it.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Build_TagEndsWithQuote_EscapesTheWholeTitle()
+    {
+        var pages = OpenApiPageBuilder.Build([.. """{"paths":{"/query":{"get":{"tags":["Quoted\""]}}}}"""u8], default);
+        await Assert.That(pages).HasSingleItem();
+        await Assert.That(Encoding.UTF8.GetString(pages[0].MarkdownBytes)).StartsWith("---\ntitle: \"Quoted\\\"\"\n---\n");
+    }
 }

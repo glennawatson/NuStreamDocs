@@ -24,6 +24,7 @@ public class AttributedSpanTests
     [Arguments("[use `]` here]{ .name }", """<span class="name">use <code>]</code> here</span>""")]
     [Arguments("[ordinary [nested] text]{ .name }", """<span class="name">ordinary [nested] text</span>""")]
     [Arguments("[site]{ .link } and [plain]{ .note }\n\n[site]: https://example.test", """<a href="https://example.test">site</a>{ .link } and <span class="note">plain</span>""")]
+    [Arguments("Prose [site]: /literal near [plain]{ .note }", """Prose [site]: /literal near <span class="note">plain</span>""")]
     public async Task ValidSpansRenderInlineContent(string source, string expected)
     {
         var markdown = Rewrite(source);

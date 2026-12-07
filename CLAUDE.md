@@ -291,8 +291,8 @@ wins inside `src/NuStreamDocs/` and the project's plugin assemblies.
 
 ## Performance & Idiomatic C# Rules
 
-These rules apply to **production code** (everything under `src/` that isn't a test project). Test projects (
-`src/tests/**`) are exempt from the allocation-discipline rules — `foreach`, LINQ, and `List<T>` are fine in tests where
+These rules apply to **production code**, not test projects or benchmark projects. Test projects
+(`src/tests/**`) are exempt from the allocation-discipline rules: `foreach`, LINQ, and `List<T>` are fine in tests where
 readability beats micro-optimization. The pattern-matching, switch-expression, and list-pattern rules still apply to
 tests because they're style-not-perf.
 

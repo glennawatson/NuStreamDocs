@@ -5,8 +5,8 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <RoslynCommonAnalyzersVersion>5.3.0</RoslynCommonAnalyzersVersion>
-    <SourceDocParserVersion>2.8.1</SourceDocParserVersion>
+    <RoslynCommonAnalyzersVersion>5.5.1</RoslynCommonAnalyzersVersion>
+    <SourceDocParserVersion>2.9.0</SourceDocParserVersion>
   </PropertyGroup>
 
   <ItemGroup>

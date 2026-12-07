@@ -114,7 +114,7 @@ public static class Utf8StringWriter
     /// <summary>Grows a contiguous writer once for a known append without requesting space it already owns.</summary>
     /// <param name="writer">Contiguous destination.</param>
     /// <param name="length">Additional bytes the caller will write.</param>
-    internal static void ReserveContiguousAppend(ArrayBufferWriter<byte> writer, int length)
+    public static void ReserveContiguousAppend(ArrayBufferWriter<byte> writer, int length)
     {
         var free = writer.FreeCapacity;
         if (length <= free)

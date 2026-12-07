@@ -22,6 +22,31 @@ public class AnalyticsFuzzTests
     /// <summary>Fixed seed for matching cases across target frameworks.</summary>
     private const string Seed = "0000007mYRGG";
 
+    /// <summary>Pinned scripts carry the full digest and only remote script URLs need an anonymous CORS request.</summary>
+    /// <returns>The generated integrity checks.</returns>
+    [Test]
+    public async Task GeneratedPinnedScriptsPreserveDigestAndOriginPolicy()
+    {
+        const int Sha256Length = 32;
+        const int Sha384Length = 48;
+        const int Sha512Length = 64;
+        await Gen.Select(Gen.Byte.Array[Sha512Length], Gen.OneOf(Sha256Length, Sha384Length, Sha512Length), Gen.Bool).SampleAsync(
+            static async (bytes, length, remote) =>
+            {
+                var algorithm = length switch { Sha256Length => "sha256", Sha384Length => "sha384", _ => "sha512" };
+                var integrity = $"{algorithm}-{Convert.ToBase64String(bytes, 0, length)}";
+                var url = remote ? "https://assets.example.test/beacon-1.js" : "/assets/beacon-1.js";
+                var options = new AnalyticsOptions(AnalyticsProvider.CloudflareWebAnalytics, [.. "fixture"u8], Encoding.UTF8.GetBytes(url)) { ScriptIntegrity = Encoding.UTF8.GetBytes(integrity) };
+                var html = Render(options);
+                await Assert.That(ReadScriptAddress(html)).IsEqualTo(url);
+                await Assert.That(html).Contains($"integrity=\"{integrity}\"");
+                await Assert.That(html.Contains("crossorigin=\"anonymous\"", StringComparison.Ordinal)).IsEqualTo(remote);
+                await Assert.That(() => _ = new AnalyticsPlugin(options with { ScriptUrl = [] })).Throws<ArgumentException>();
+            },
+            iter: Samples,
+            threads: 1);
+    }
+
     /// <summary>Generators span every supported provider and its distinct head output.</summary>
     [Test]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

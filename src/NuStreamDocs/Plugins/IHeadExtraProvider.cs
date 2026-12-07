@@ -9,8 +9,8 @@ namespace NuStreamDocs.Plugins;
 /// <summary>
 /// Optional contract for plugins contributing markup inside every rendered page's
 /// <c>&lt;head&gt;</c> (icon fonts, preconnect tags, meta tags). Theme plugins discover providers
-/// during configure and concatenate their fragments into the page template's <c>head_extras</c>
-/// slot.
+/// during configure. After every provider has configured, themes concatenate the fragments in
+/// registration order into the page template's <c>head_extras</c> slot.
 /// </summary>
 public interface IHeadExtraProvider
 {

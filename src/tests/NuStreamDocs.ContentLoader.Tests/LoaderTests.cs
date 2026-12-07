@@ -26,6 +26,58 @@ public class LoaderTests
     /// <summary>Gets the configured request header name as UTF-8 bytes.</summary>
     private static ReadOnlySpan<byte> LoaderHeaderBytes => "X-Loader"u8;
 
+    /// <summary>Scoped request headers, method and content survive success or failure without modifying the caller's next request.</summary>
+    /// <param name="cancellationToken">Cancels all transport calls.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task GeneratedHttpRequestsDoNotChangeTheCallersClient(CancellationToken cancellationToken)
+    {
+        const int Samples = 40;
+        const int MaximumLength = 28;
+        await Gen.Select(Gen.String[Gen.Char.AlphaNumeric, 1, MaximumLength], Gen.Bool, Gen.Bool).SampleAsync(
+            async (token, post, success) =>
+            {
+                var status = success ? HttpStatusCode.OK : HttpStatusCode.BadRequest;
+                var endpoint = new Uri($"https://fixture.test/{token}");
+                var requestBody = post ? Encoding.UTF8.GetBytes($"{{\"id\":\"{token}\"}}") : [];
+                Task<byte[]>? content = null;
+                using var fixture = new HttpClientFixture(request =>
+                {
+                    content = request.Content?.ReadAsByteArrayAsync(cancellationToken);
+                    return (status, RemoteBody);
+                });
+                var loader = new HttpContentLoader(
+                    endpoint.AbsoluteUri,
+                    requestBody,
+                    [([.. LoaderHeaderBytes], Encoding.UTF8.GetBytes(token))],
+                    ContentMapping.ForRoute(SlugRoute),
+                    () => fixture.Client,
+                    NullLogger.Instance);
+                if (success)
+                {
+                    var pages = await loader.LoadAsync(new(default), cancellationToken);
+                    await Assert.That(pages[0].RelativePath.Value).IsEqualTo("p/remote.md");
+                }
+                else
+                {
+                    await Assert.That(async () => _ = await loader.LoadAsync(new(default), cancellationToken)).Throws<ContentLoaderException>();
+                }
+
+                var sent = fixture.Handler.Requests[0];
+                await Assert.That(sent.Method).IsEqualTo(post ? HttpMethod.Post : HttpMethod.Get);
+                string[] sentValues = [.. sent.Headers.GetValues(LoaderHeaderName)];
+                await Assert.That(sentValues).HasSingleItem();
+                await Assert.That(sentValues[0]).IsEqualTo(token);
+                var actual = content is null ? [] : await content;
+                await Assert.That(actual.AsSpan().SequenceEqual(requestBody)).IsTrue();
+                using var independent = await fixture.Client.GetAsync(endpoint, cancellationToken);
+                await Assert.That(independent.StatusCode).IsEqualTo(status);
+                await Assert.That(fixture.Handler.Requests[^1].Headers.Contains(LoaderHeaderName)).IsFalse();
+            },
+            iter: Samples,
+            threads: 1);
+    }
+
     /// <summary>Decoded JSON string and scalar fields produce the same routes, regardless of escape representation.</summary>
     /// <param name="cancellationToken">Cancellation for temporary files and content loading.</param>
     /// <returns>The asynchronous property checks.</returns>
@@ -220,16 +272,19 @@ public class LoaderTests
     [Test]
     public async Task HttpLoaderWrapsFailures()
     {
+        const string Endpoint = "https://api.example.test/things";
+        var logger = new FetchFailureLogger();
         var loader = new HttpContentLoader(
-            (UrlPath)"https://api.example.test/things",
+            (UrlPath)Endpoint,
             [],
             [],
             ContentMapping.ForRoute("api/{id}.md"u8),
             static () => new(new StubHttpHandler(static _ => (HttpStatusCode.InternalServerError, "boom"))),
-            NullLogger.Instance);
+            logger);
 
-        await Assert.That(async () => _ = await loader.LoadAsync(new(default), CancellationToken.None))
+        var error = await Assert.That(async () => _ = await loader.LoadAsync(new(default), CancellationToken.None))
             .Throws<ContentLoaderException>();
+        await logger.AssertFailureAsync("http", Endpoint, error);
     }
 
     /// <summary>The raw-document loader passes each fetched body through verbatim at its route.</summary>

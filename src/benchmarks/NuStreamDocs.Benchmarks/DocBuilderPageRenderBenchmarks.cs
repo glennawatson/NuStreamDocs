@@ -8,7 +8,6 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using BenchmarkDotNet.Attributes;
-using BenchmarkDotNet.Diagnosers;
 using NuStreamDocs.Building;
 using NuStreamDocs.MarkdownExtensions.AttrList;
 using NuStreamDocs.Mermaid;
@@ -24,7 +23,7 @@ namespace NuStreamDocs.Benchmarks;
 /// </remarks>
 [DebuggerDisplay("DocBuilderPageRenderBenchmarks: writer={_writer}")]
 [ShortRunJob]
-[EventPipeProfiler(EventPipeProfile.GcVerbose)]
+[MemoryDiagnoser]
 public class DocBuilderPageRenderBenchmarks
 {
     /// <summary>Approximate size of each page, in bytes.</summary>

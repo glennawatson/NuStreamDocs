@@ -230,13 +230,12 @@ public static class AutorefsRewriter
         }
 
         // Use one lookup for both output and diagnostics even if another page updates the registry.
-        if (!registry.TryResolve(id, out var url))
+        if (!registry.TryResolveIntoWithDiagnostic(id, sink, out var targetPath))
         {
             return false;
         }
 
-        sink.Write(url);
-        AutorefsLoggingHelper.LogReferenceResolved(logger, url, id);
+        AutorefsLoggingHelper.LogReferenceResolved(logger, id, targetPath);
         return true;
     }
 }

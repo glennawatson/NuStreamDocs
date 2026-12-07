@@ -116,7 +116,18 @@ public static class HtmlTextExtractor
     /// <returns>True when a complete tag was read.</returns>
     private static bool TryReadTag(ref ReadOnlySpan<byte> html, out ReadOnlySpan<byte> name, out bool isClose)
     {
+        const int CompactTagWidth = 2; // The single-letter name and closing angle bracket.
         var tail = html[1..];
+        var nameOffset = tail.StartsWith("/"u8) ? 1 : 0;
+        var nameAndTail = tail[nameOffset..];
+        if (nameAndTail.Length >= CompactTagWidth && nameAndTail[1] is (byte)'>' && char.IsAsciiLetter((char)nameAndTail[0]))
+        {
+            name = nameAndTail[..1];
+            isClose = nameOffset != 0;
+            html = nameAndTail[CompactTagWidth..];
+            return true;
+        }
+
         var end = Utf8HtmlScanner.FindTagEnd(tail);
         if (end < 0)
         {
@@ -126,7 +137,7 @@ public static class HtmlTextExtractor
         }
 
         var tag = tail[..end];
-        isClose = tag.StartsWith("/"u8);
+        isClose = nameOffset != 0;
         name = Utf8HtmlScanner.ReadTagName(isClose ? tag[1..] : tag);
         html = tail[(end + 1)..];
         if (!isClose && (AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "script"u8) || AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "style"u8)))
@@ -157,9 +168,15 @@ public static class HtmlTextExtractor
 
         var boundary = html.IndexOfAny(TextBoundaries);
         var length = boundary < 0 ? html.Length : boundary;
+        emittedSpace = length < html.Length && html[length] == (byte)' ';
+        if (emittedSpace)
+        {
+            // The first literal space is already normalized and can travel with the word.
+            length++;
+        }
+
         var run = html[..length];
         html = html[length..];
-        emittedSpace = false;
         return run;
     }
 }

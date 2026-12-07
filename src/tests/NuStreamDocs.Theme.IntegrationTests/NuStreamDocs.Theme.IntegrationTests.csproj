@@ -22,6 +22,8 @@
     <ProjectReference Include="..\..\NuStreamDocs.Videos\NuStreamDocs.Videos.csproj"/>
     <ProjectReference Include="..\..\NuStreamDocs.Announcement\NuStreamDocs.Announcement.csproj"/>
     <ProjectReference Include="..\..\NuStreamDocs.Csp\NuStreamDocs.Csp.csproj"/>
+    <ProjectReference Include="..\..\NuStreamDocs.TableSort\NuStreamDocs.TableSort.csproj"/>
+    <ProjectReference Include="..\..\NuStreamDocs.Transitions\NuStreamDocs.Transitions.csproj"/>
   </ItemGroup>
 
 </Project>

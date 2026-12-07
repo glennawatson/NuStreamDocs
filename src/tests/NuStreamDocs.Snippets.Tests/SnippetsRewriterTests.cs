@@ -5,6 +5,7 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Text;
+using CsCheck;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Snippets.Tests;
@@ -12,6 +13,44 @@ namespace NuStreamDocs.Snippets.Tests;
 /// <summary>Behavior tests for <c>SnippetsRewriter</c>.</summary>
 public class SnippetsRewriterTests
 {
+    /// <summary>Back edges truncate only their own include, leaving surrounding text and independent includes intact.</summary>
+    /// <param name="cancellationToken">Cancels fixture writes.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task GeneratedIncludeCyclesKeepIndependentSiblings(CancellationToken cancellationToken)
+    {
+        const int Samples = 32;
+        const int MaximumDepth = 5;
+        await Gen.Select(Gen.Int[1, MaximumDepth], Gen.Int[0, MaximumDepth]).SampleAsync(
+            async (depth, ancestor) =>
+            {
+                using var fixture = new SnippetFixture();
+                for (var i = 0; i < depth; i++)
+                {
+                    var next = i + 1 == depth ? ancestor % depth : i + 1;
+                    var source = $"before-{i}\n--8<-- \"p{next}.md\"\nafter-{i}\n";
+                    await File.WriteAllTextAsync(Path.Combine(fixture.Root, $"p{i}.md"), source, cancellationToken);
+                }
+
+                await File.WriteAllTextAsync(Path.Combine(fixture.Root, "kept.md"), "kept\n", cancellationToken);
+                var actual = fixture.Rewrite("--8<-- \"p0.md\"\n--8<-- \"kept.md\"\n");
+                var prefix = new StringBuilder();
+                var suffix = new StringBuilder();
+                for (var i = 0; i < depth; i++)
+                {
+                    _ = prefix.Append($"before-{i}\n");
+                    _ = suffix.Append($"after-{depth - 1 - i}\n");
+                }
+
+                _ = suffix.Append("kept\n");
+                await Assert.That(actual).StartsWith(prefix.ToString());
+                await Assert.That(actual).Contains("snippet cycle detected");
+                await Assert.That(actual).EndsWith(suffix.ToString());
+            },
+            iter: Samples,
+            threads: 1);
+    }
+
     /// <summary>A simple include splices the file contents inline.</summary>
     /// <returns>Async test.</returns>
     [Test]

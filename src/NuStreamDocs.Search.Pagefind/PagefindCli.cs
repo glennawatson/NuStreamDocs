@@ -31,6 +31,7 @@ public static class PagefindCli
     /// <param name="logger">Diagnostic logger.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>True when Pagefind ran and exited cleanly; false when skipped (binary missing with non-strict, or <c>RunCli=false</c>).</returns>
+    /// <exception cref="FileNotFoundException">No executable was found and strict mode is enabled.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Task<bool> RunAsync(
         DirectoryPath siteRoot,
@@ -46,6 +47,7 @@ public static class PagefindCli
     /// <param name="processFactory">Creates an invocation owned by this call.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>True when indexing succeeds; false when disabled, unavailable, or a tolerated failure.</returns>
+    /// <exception cref="FileNotFoundException">No executable was found and strict mode is enabled.</exception>
     internal static async Task<bool> RunAsync(
         DirectoryPath siteRoot,
         PagefindOptions options,
@@ -72,6 +74,7 @@ public static class PagefindCli
     /// <param name="processFactory">Creates the process owned by this invocation.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>True only if indexing succeeds.</returns>
+    /// <exception cref="FileNotFoundException">No executable was found and strict mode is enabled.</exception>
     internal static Task<bool> RunResolvedAsync(
         FilePath? binary,
         DirectoryPath siteRoot,
@@ -85,7 +88,13 @@ public static class PagefindCli
             return InvokeAsync(binaryPath, siteRoot, options, logger, processFactory, cancellationToken);
         }
 
-        PagefindCliLogging.LogBinaryMissing(logger, RuntimeInformation.RuntimeIdentifier);
+        var runtimeIdentifier = RuntimeInformation.RuntimeIdentifier;
+        if (options.StrictBinaryRequired)
+        {
+            throw new FileNotFoundException(StringCompose.Concat("Pagefind CLI binary not found for RID ", runtimeIdentifier, "."));
+        }
+
+        PagefindCliLogging.LogBinaryMissing(logger, runtimeIdentifier);
         return Task.FromResult(false);
     }
 

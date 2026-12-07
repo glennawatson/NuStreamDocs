@@ -4,7 +4,10 @@
 
 using System.Net;
 using System.Runtime.CompilerServices;
+using System.Text;
+using CsCheck;
 using NuStreamDocs.Autorefs;
+using NuStreamDocs.ContentLoader.Tests;
 using NuStreamDocs.Plugins;
 
 namespace NuStreamDocs.Xrefs.Tests;
@@ -12,6 +15,49 @@ namespace NuStreamDocs.Xrefs.Tests;
 /// <summary>Tests xref registration, default priorities, and import transport boundaries.</summary>
 public class XrefsPluginCoverageTests
 {
+    /// <summary>An unsuccessful remote catalog must not overwrite an entry imported from another server.</summary>
+    /// <param name="cancellationToken">Cancels the two remote imports.</param>
+    /// <returns>The asynchronous property checks.</returns>
+    [Test]
+    public async Task GeneratedRemoteCatalogsPublishOnlySuccessfulImports(CancellationToken cancellationToken)
+    {
+        const int MaximumName = 24;
+        const int Samples = 20;
+        await Gen.Select(Gen.String[Gen.Char.AlphaNumeric, 1, MaximumName], Gen.Bool, Gen.Bool).SampleAsync(
+            async (name, failedFirst, cancel) =>
+            {
+                var map = $$"""{"references":[{"uid":"{{name}}","href":"{{name}}.html"}]}""";
+                var expectedRequests = cancel ? 0 : 1;
+                await using var good = new LoopbackHttpServer(expectedRequests, map);
+                await using var missing = new LoopbackHttpServer(expectedRequests, map, HttpStatusCode.NotFound);
+                var first = failedFirst ? missing : good;
+                var second = failedFirst ? good : missing;
+                var imports = new XrefImport[] { new(first.Endpoint, failedFirst ? "/bad/" : "/good/"), new(second.Endpoint, failedFirst ? "/good/" : "/bad/") };
+                var registry = new AutorefsRegistry();
+                registry.Register("local:existing"u8, [.. "/existing.html"u8], []);
+                var plugin = new XrefsPlugin(registry, XrefsOptions.Default with { Imports = imports });
+                using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                if (cancel)
+                {
+                    await stop.CancelAsync();
+                }
+
+                await plugin.ConfigureAsync(default, stop.Token);
+                await Assert.That(registry.TryResolve("local:existing"u8, out _)).IsTrue();
+                var present = registry.TryResolve(Encoding.UTF8.GetBytes(name), out var target);
+                await Assert.That(present).IsEqualTo(!cancel);
+                if (present)
+                {
+                    await Assert.That(Encoding.UTF8.GetString(target!)).IsEqualTo($"/good/{name}.html");
+                }
+
+                await Assert.That((await good.Requests).Length).IsEqualTo(expectedRequests);
+                await Assert.That((await missing.Requests).Length).IsEqualTo(expectedRequests);
+            },
+            iter: Samples,
+            threads: 1);
+    }
+
     /// <summary>One-arg ctor with a shared registry sets Registry.</summary>
     /// <returns>Async test.</returns>
     [Test]

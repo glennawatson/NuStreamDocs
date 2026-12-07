@@ -106,49 +106,44 @@ public static class FontsOptionsExtensions
         /// <returns>The updated options.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public FontsOptions WithFallback(GenericFontFamily fallback) =>
-            ReplaceLast(options, f => f with { Fallback = fallback });
+            options.Faces is [.., var last] ? ReplaceLast(options, last with { Fallback = fallback }) : options;
 
         /// <summary>Sets the most recently added face's <c>font-display</c> descriptor.</summary>
         /// <param name="display">CSS <c>font-display</c> descriptor.</param>
         /// <returns>The updated options.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public FontsOptions WithDisplay(FontDisplay display) =>
-            ReplaceLast(options, f => f with { Display = display });
+            options.Faces is [.., var last] ? ReplaceLast(options, last with { Display = display }) : options;
 
         /// <summary>Marks the most recently added face as not preloaded.</summary>
         /// <returns>The updated options.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public FontsOptions WithoutPreload() =>
-            ReplaceLast(options, static f => f with { Preload = false });
+            options.Faces is [.., var last] ? ReplaceLast(options, last with { Preload = false }) : options;
 
         /// <summary>Sets the CSS custom properties the most recently added face should drive.</summary>
         /// <param name="themeVariables">UTF-8 names of CSS custom properties (e.g. <c>"--md-text-font"u8</c>).</param>
         /// <returns>The updated options.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public FontsOptions WithThemeVariables(params byte[][] themeVariables) =>
-            ReplaceLast(options, f => f with { ThemeVariables = themeVariables });
+            options.Faces is [.., var last] ? ReplaceLast(options, last with { ThemeVariables = themeVariables }) : options;
 
         /// <summary>Replaces the subsets of the most recently added face.</summary>
         /// <param name="subsets">UTF-8 subset names; <c>"all"u8</c> requests every subset the provider offers.</param>
         /// <returns>The updated options.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public FontsOptions WithSubsets(params byte[][] subsets) =>
-            ReplaceLast(options, f => f with { Subsets = subsets is [_, ..] ? subsets : DefaultSubsets() });
+            options.Faces is [.., var last] ? ReplaceLast(options, last with { Subsets = subsets is [_, ..] ? subsets : DefaultSubsets() }) : options;
     }
 
-    /// <summary>Returns the options with the last declared face replaced by <paramref name="transform"/> applied to it.</summary>
+    /// <summary>Returns the options with a new last face, preserving the caller's original array.</summary>
     /// <param name="options">Source options.</param>
-    /// <param name="transform">Transformation applied to the last face.</param>
+    /// <param name="last">Replacement for the existing last face.</param>
     /// <returns>The updated options (unchanged when there are no faces).</returns>
-    private static FontsOptions ReplaceLast(in FontsOptions options, Func<FontFace, FontFace> transform)
+    private static FontsOptions ReplaceLast(in FontsOptions options, in FontFace last)
     {
-        if (options.Faces is not [.., var last])
-        {
-            return options;
-        }
-
         var faces = (FontFace[])options.Faces.Clone();
-        faces[^1] = transform(last);
+        faces[^1] = last;
         return options with { Faces = faces };
     }
 

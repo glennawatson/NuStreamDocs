@@ -10,9 +10,6 @@ namespace NuStreamDocs.Yaml;
 /// <summary>Detects boolean build-pipeline flags (<c>draft</c>, <c>not_in_nav</c>) in a page's YAML frontmatter by peeking only the first ~1 KiB of the file.</summary>
 public static class FrontmatterFlagReader
 {
-    /// <summary>Maximum bytes read off the front of each page; covers any plausible frontmatter region.</summary>
-    private const int FrontmatterPeekBytes = 1024;
-
     /// <summary>Gets the UTF-8 bytes of <c>draft:</c>.</summary>
     private static ReadOnlySpan<byte> DraftKey => "draft:"u8;
 
@@ -32,13 +29,13 @@ public static class FrontmatterFlagReader
         try
         {
             using var handle = File.OpenHandle(absolutePath);
-            var size = (int)Math.Min(FrontmatterPeekBytes, RandomAccess.GetLength(handle));
+            var size = (int)Math.Min(YamlByteScanner.FrontmatterPeekBytes, RandomAccess.GetLength(handle));
             if (size <= 0)
             {
                 return PageFlags.None;
             }
 
-            Span<byte> buffer = stackalloc byte[FrontmatterPeekBytes];
+            Span<byte> buffer = stackalloc byte[YamlByteScanner.FrontmatterPeekBytes];
             var read = RandomAccess.Read(handle, buffer[..size], 0);
             return ReadFlags(buffer[..read]);
         }

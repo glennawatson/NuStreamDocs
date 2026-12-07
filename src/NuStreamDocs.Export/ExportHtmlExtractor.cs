@@ -11,24 +11,27 @@ namespace NuStreamDocs.Export;
 /// <summary>Extracts chapter content, plain-text title, and deterministic section IDs from rendered HTML pages.</summary>
 internal static class ExportHtmlExtractor
 {
-    /// <summary>Prefix prepended to every generated chapter anchor ID.</summary>
-    private const string SectionPrefix = "nd-page-";
-
     /// <summary>Length of the <c>.md</c> file extension.</summary>
     private const int MarkdownExtensionLength = 3;
 
-    /// <summary>ASCII uppercase-to-lowercase offset.</summary>
-    private const int AsciiLowerOffset = 'a' - 'A';
+    /// <summary>Largest source path normalized in a single pass on the stack.</summary>
+    private const int StackPathLength = 1024;
+
+    /// <summary>ASCII bit that lowercases letters and leaves decimal digits unchanged.</summary>
+    private const int AsciiCaseBit = 0x20;
+
+    /// <summary>Largest heading stripped of nested markup on the stack.</summary>
+    private const int StackHeadingLength = 256;
 
     /// <summary>Gets the UTF-8 pilcrow sequence (<c>U+00B6</c>) appended by permalink renderers.</summary>
     private static ReadOnlySpan<byte> Utf8Pilcrow => [0xC2, 0xB6];
 
     /// <summary>Extracts an <see cref="ExportPageEntry"/> from a rendered page.</summary>
     /// <param name="relativePath">Relative Markdown source path.</param>
-    /// <param name="servedUrl">Served URL bytes.</param>
+    /// <param name="servedUrl">Served URL bytes owned by the chapter.</param>
     /// <param name="html">Rendered page HTML bytes.</param>
     /// <returns>Harvested page entry.</returns>
-    internal static ExportPageEntry Extract(string relativePath, ReadOnlySpan<byte> servedUrl, ReadOnlySpan<byte> html)
+    internal static ExportPageEntry Extract(string relativePath, byte[] servedUrl, ReadOnlySpan<byte> html)
     {
         var normalizedKey = relativePath.Replace('\\', '/');
         var sectionId = BuildSectionId(normalizedKey);
@@ -54,7 +57,7 @@ internal static class ExportHtmlExtractor
             title = Encoding.UTF8.GetBytes(normalizedKey);
         }
 
-        return new(normalizedKey, servedUrl.ToArray(), sectionId, title, bodySlice.Trim(" \t\r\n"u8).ToArray());
+        return new(normalizedKey, servedUrl, sectionId, title, bodySlice.Trim(" \t\r\n"u8).ToArray());
     }
 
     /// <summary>Builds a lowercase ASCII anchor ID (<c>nd-page-...</c>) from <paramref name="relativePath"/>.</summary>
@@ -62,39 +65,88 @@ internal static class ExportHtmlExtractor
     /// <returns>UTF-8 anchor ID bytes.</returns>
     internal static byte[] BuildSectionId(string relativePath)
     {
-        var stem = relativePath.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
-            ? relativePath[..^MarkdownExtensionLength]
-            : relativePath;
-
-        StringBuilder builder = new(SectionPrefix.Length + stem.Length);
-        _ = builder.Append(SectionPrefix);
-        var prevDash = true;
-        for (var i = 0; i < stem.Length; i++)
+        var stem = relativePath.AsSpan();
+        if (stem.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
         {
-            var ch = stem[i];
+            stem = stem[..^MarkdownExtensionLength];
+        }
+
+        var prefix = "nd-page-"u8;
+        if (stem.Length <= StackPathLength)
+        {
+            Span<byte> scratch = stackalloc byte[stem.Length];
+            var length = WriteSectionSlug(stem, scratch);
+            return Utf8Concat.Concat(prefix, length == 0 ? "root"u8 : scratch[..length]);
+        }
+
+        var slugLength = SectionSlugLength(stem);
+        if (slugLength == 0)
+        {
+            return "nd-page-root"u8.ToArray();
+        }
+
+        var result = new byte[prefix.Length + slugLength];
+        prefix.CopyTo(result);
+        _ = WriteSectionSlug(stem, result.AsSpan(prefix.Length));
+        return result;
+    }
+
+    /// <summary>Counts ASCII letters, digits and the separators between words in a long path.</summary>
+    /// <param name="stem">Source path without the Markdown extension.</param>
+    /// <returns>Normalized length.</returns>
+    private static int SectionSlugLength(ReadOnlySpan<char> stem)
+    {
+        var length = 0;
+        var inWord = false;
+        foreach (var ch in stem)
+        {
             if (char.IsAsciiLetterOrDigit(ch))
             {
-                _ = builder.Append(ch is >= 'A' and <= 'Z' ? (char)(ch + AsciiLowerOffset) : ch);
-                prevDash = false;
+                if (!inWord && length != 0)
+                {
+                    length++;
+                }
+
+                length++;
+                inWord = true;
             }
-            else if (!prevDash)
+            else
             {
-                _ = builder.Append('-');
-                prevDash = true;
+                inWord = false;
             }
         }
 
-        if (builder.Length > SectionPrefix.Length && builder[^1] == '-')
+        return length;
+    }
+
+    /// <summary>Writes lowercase ASCII words separated by one dash.</summary>
+    /// <param name="stem">Source path without the Markdown extension.</param>
+    /// <param name="destination">Output storage large enough for the normalized slug.</param>
+    /// <returns>Normalized length.</returns>
+    private static int WriteSectionSlug(ReadOnlySpan<char> stem, Span<byte> destination)
+    {
+        var written = 0;
+        var separated = false;
+        foreach (var ch in stem)
         {
-            builder.Length--;
+            if (!char.IsAsciiLetterOrDigit(ch))
+            {
+                separated = written != 0;
+                continue;
+            }
+
+            if (separated)
+            {
+                destination[written] = (byte)'-';
+                written++;
+                separated = false;
+            }
+
+            destination[written] = (byte)(ch | AsciiCaseBit);
+            written++;
         }
 
-        if (builder.Length == SectionPrefix.Length)
-        {
-            _ = builder.Append("root");
-        }
-
-        return Encoding.UTF8.GetBytes(builder.ToString());
+        return written;
     }
 
     /// <summary>Extracts the inner slice between an opening tag prefix (such as <c>&lt;article</c>) and <paramref name="closeTag"/>.</summary>
@@ -147,28 +199,49 @@ internal static class ExportHtmlExtractor
             return [];
         }
 
-        ArrayBufferWriter<byte> plain = new(source.Length);
-        var inTag = false;
-        for (var i = 0; i < source.Length; i++)
+        if (source.IndexOfAny((byte)'<', (byte)'>') < 0)
         {
-            var b = source[i];
-            if (b == (byte)'<')
-            {
-                inTag = true;
-            }
-            else if (b == (byte)'>')
-            {
-                inTag = false;
-            }
-            else if (!inTag)
-            {
-                var dst = plain.GetSpan(1);
-                dst[0] = b;
-                plain.Advance(1);
-            }
+            return CopyHeadingText(source);
         }
 
-        var cleaned = plain.WrittenSpan.Trim(" \t\r\n"u8);
+        byte[]? rented = null;
+        Span<byte> plain = source.Length <= StackHeadingLength
+            ? stackalloc byte[source.Length]
+            : (rented = ArrayPool<byte>.Shared.Rent(source.Length));
+        try
+        {
+            var written = 0;
+            var inTag = false;
+            foreach (var b in source)
+            {
+                if (b is (byte)'<' or (byte)'>')
+                {
+                    inTag = b == (byte)'<';
+                }
+                else if (!inTag)
+                {
+                    plain[written] = b;
+                    written++;
+                }
+            }
+
+            return CopyHeadingText(plain[..written]);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+    }
+
+    /// <summary>Copies the visible title without edge whitespace or a trailing permalink marker.</summary>
+    /// <param name="plain">Heading text with no markup.</param>
+    /// <returns>Owned UTF-8 title.</returns>
+    private static byte[] CopyHeadingText(ReadOnlySpan<byte> plain)
+    {
+        var cleaned = plain.Trim(" \t\r\n"u8);
         if (cleaned.EndsWith(Utf8Pilcrow))
         {
             cleaned = cleaned[..^Utf8Pilcrow.Length].TrimEnd(" \t"u8);

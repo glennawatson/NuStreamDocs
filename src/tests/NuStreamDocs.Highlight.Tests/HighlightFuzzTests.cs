@@ -11,6 +11,7 @@ using System.Xml.Linq;
 using CsCheck;
 using NuStreamDocs.Highlight.Languages.CFamily;
 using NuStreamDocs.Highlight.Languages.Data;
+using NuStreamDocs.Highlight.Languages.Scripting;
 
 namespace NuStreamDocs.Highlight.Tests;
 
@@ -31,6 +32,30 @@ public class HighlightFuzzTests
 
     /// <summary>Gets generated non-empty ASCII names.</summary>
     private static Gen<string> Names => Gen.String[Gen.Char.AlphaNumeric, 1, MaximumName];
+
+    /// <summary>JavaScript and TypeScript recognize shared keywords only at identifier boundaries.</summary>
+    [Test]
+    public void RelatedLanguagesMatchSharedKeywordsAtIdentifierBoundaries()
+    {
+        var tokens = Gen.OneOf(
+            ("if", TokenClass.Keyword),
+            ("const", TokenClass.KeywordDeclaration),
+            ("string", TokenClass.KeywordType),
+            ("true", TokenClass.KeywordConstant));
+        Gen.Select(tokens, Names).Sample(
+            static (token, suffix) =>
+            {
+                var (keyword, classification) = token;
+                var bytes = Encoding.UTF8.GetBytes(keyword);
+                var longer = Encoding.UTF8.GetBytes($"{keyword}_{suffix}");
+                var delimited = Encoding.UTF8.GetBytes($"{keyword};");
+                var js = FindKeywordRule(JavaScriptLexer.Instance, bytes, classification);
+                var ts = FindKeywordRule(TypeScriptLexer.Instance, bytes, classification);
+                return js.Match(delimited) == bytes.Length && ts.Match(delimited) == bytes.Length
+                    && js.Match(longer) == 0 && ts.Match(longer) == 0;
+            },
+            iter: Samples);
+    }
 
     /// <summary>Every lexer partitions arbitrary bytes without dropping, duplicating or overrunning input.</summary>
     /// <param name="cancellationToken">Test cancellation token.</param>
@@ -92,6 +117,42 @@ public class HighlightFuzzTests
             },
             iter: Samples,
             threads: 1);
+
+    /// <summary>Every token class emits its stylesheet name and preserves literal code in both renderers.</summary>
+    /// <param name="cancellationToken">Test cancellation token.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task TokenClassesPreserveTheirMarkupInBothRenderers(CancellationToken cancellationToken)
+    {
+        var names = " w n nf nc nb na k kc kd kt o p s s1 s2 se mi mf mh c1 cm cs cp gi gd gh gu".Split(' ');
+        await Assert.That(names.Length).IsEqualTo(Enum.GetValues<TokenClass>().Length);
+        for (var index = -1; index < names.Length; index++)
+        {
+            var cls = (TokenClass)index;
+            var name = index < 0 ? string.Empty : names[index];
+            await Assert.That(Encoding.UTF8.GetString(TokenClassNames.Css(cls))).IsEqualTo(name);
+            Lexer lexer = new([[new(static bytes => bytes.Length, cls, LexerRule.NoStateChange)]]);
+            await Gen.String[Gen.Char[' ', '~'], 1, MaximumInputBytes].SampleAsync(
+                async text =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var input = Encoding.UTF8.GetBytes(text);
+                    var escaped = text.Replace("&", "&amp;", StringComparison.Ordinal)
+                        .Replace("<", "&lt;", StringComparison.Ordinal)
+                        .Replace(">", "&gt;", StringComparison.Ordinal)
+                        .Replace("\"", "&quot;", StringComparison.Ordinal);
+                    var expected = name.Length is 0 ? escaped : $"<span class=\"{name}\">{escaped}</span>";
+                    ArrayBufferWriter<byte> output = new();
+                    HighlightEmitter.Emit(lexer, input, output);
+                    await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).IsEqualTo(expected);
+                    output.ResetWrittenCount();
+                    AnnotatedHighlightEmitter.Emit(lexer, input, false, [], 0, default, output);
+                    await Assert.That(Encoding.UTF8.GetString(output.WrittenSpan)).IsEqualTo($"<span class=\"nd-line\">{expected}</span>");
+                },
+                iter: Samples,
+                threads: 1);
+        }
+    }
 
     /// <summary>A quoted attribute's content never masks a real top-level title.</summary>
     /// <param name="cancellationToken">Test cancellation token.</param>
@@ -179,21 +240,33 @@ public class HighlightFuzzTests
     public async Task KeywordTablesAgreeWithOrdinalSets(CancellationToken cancellationToken)
     {
         const int MaximumKeywords = 12;
-        await Gen.Select(Names.Array[1, MaximumKeywords], Names).SampleAsync(
-            async (names, other) =>
+        const int StackLengthBoundary = 128;
+        const int LongKeywordLength = 256;
+        var widths = Gen.OneOf(0, StackLengthBoundary - 1, StackLengthBoundary, LongKeywordLength);
+        await Gen.Select(Names.Array[1, MaximumKeywords], Names, widths).SampleAsync(
+            async (generated, other, width) =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                string[] names = [generated[0].PadRight(width, 'x'), .. generated];
                 var lowerNames = Array.ConvertAll(names, static name => name.ToLowerInvariant());
                 var first = names[0];
                 var exact = new HashSet<string>(names, StringComparer.Ordinal);
                 var ignoreCase = new HashSet<string>(lowerNames, StringComparer.OrdinalIgnoreCase);
                 var exactBytes = ByteKeywordSet.Create(Array.ConvertAll(names, Encoding.UTF8.GetBytes));
                 var foldedBytes = ByteKeywordSet.CreateIgnoreCase(Array.ConvertAll(lowerNames, Encoding.UTF8.GetBytes));
-                foreach (var probe in new[] { first, first.ToUpperInvariant(), other, string.Empty })
+                var packed = ByteKeywordSet.CreateFromSpaceSeparated(Encoding.UTF8.GetBytes(string.Join('\t', names)), " "u8);
+                var packedFolded = ByteKeywordSet.CreateFromSpaceSeparatedIgnoreCase(" "u8, Encoding.UTF8.GetBytes(string.Join(' ', lowerNames)));
+                await Assert.That(MatchesInitials(exactBytes, names)).IsTrue();
+                await Assert.That(MatchesInitials(packed, names)).IsTrue();
+
+                string[] probes = [.. names, first.ToUpperInvariant(), other, string.Empty];
+                foreach (var probe in probes)
                 {
                     var bytes = Encoding.UTF8.GetBytes(probe);
                     await Assert.That(exactBytes.Contains(bytes)).IsEqualTo(exact.Contains(probe));
                     await Assert.That(foldedBytes.Contains(bytes)).IsEqualTo(ignoreCase.Contains(probe));
+                    await Assert.That(packed.Contains(bytes)).IsEqualTo(exact.Contains(probe));
+                    await Assert.That(packedFolded.Contains(bytes)).IsEqualTo(ignoreCase.Contains(probe));
                 }
             },
             iter: Samples,
@@ -287,6 +360,25 @@ public class HighlightFuzzTests
             threads: 1);
     }
 
+    /// <summary>Finds the rule that classifies an entire known keyword.</summary>
+    /// <param name="lexer">The public lexer.</param>
+    /// <param name="keyword">Expected UTF-8 keyword.</param>
+    /// <param name="classification">Expected classification.</param>
+    /// <returns>The matching rule.</returns>
+    /// <exception cref="InvalidOperationException">The lexer has no matching keyword rule.</exception>
+    private static LexerRule FindKeywordRule(Lexer lexer, ReadOnlySpan<byte> keyword, TokenClass classification)
+    {
+        foreach (var rule in lexer.States[0])
+        {
+            if (rule.TokenClass == classification && rule.Match(keyword) == keyword.Length)
+            {
+                return rule;
+            }
+        }
+
+        throw new InvalidOperationException("Missing keyword rule.");
+    }
+
     /// <summary>Checks contiguous non-empty token ranges and valid classifications.</summary>
     /// <param name="lexer">Lexer being exercised.</param>
     /// <param name="name">Lexer name for diagnostics.</param>
@@ -315,6 +407,29 @@ public class HighlightFuzzTests
         }
 
         return ((int)reader.TokenStartIndex, (int)(reader.BytesConsumed - reader.TokenStartIndex));
+    }
+
+    /// <summary>Checks the first-byte index against the initial letters of the generated ASCII keywords.</summary>
+    /// <param name="keywords">Index under test.</param>
+    /// <param name="names">Generated keyword names.</param>
+    /// <returns>Whether every possible initial has the expected membership.</returns>
+    private static bool MatchesInitials(ByteKeywordSet keywords, string[] names)
+    {
+        var expected = new bool[byte.MaxValue + 1];
+        foreach (var name in names)
+        {
+            expected[name[0]] = true;
+        }
+
+        for (var i = 0; i < expected.Length; i++)
+        {
+            if (keywords.FirstByteSet.Contains((byte)i) != expected[i])
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Verifies one lexer partitions the source without losing or duplicating bytes.</summary>

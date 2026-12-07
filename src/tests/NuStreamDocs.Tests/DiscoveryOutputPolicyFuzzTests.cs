@@ -51,6 +51,33 @@ public class DiscoveryOutputPolicyFuzzTests
             iter: PathTrials,
             threads: 1);
 
+    /// <summary>Index aliases share a reservation without changing the destination selected for the first page.</summary>
+    [Test]
+    public void Registration_PreservesIndexCasingAndReservesAliases()
+    {
+        using var fixture = TempBuildFixture.Create();
+        _ = Directory.CreateDirectory(fixture.Output);
+        Gen.Select(Names, Gen.Bool, Gen.Bool, Gen.Bool, Gen.Bool).Sample(
+            (folder, directoryUrls, uppercase, backslash, prefixed) =>
+            {
+                var options = BuildPipelineOptions.Default with { UseDirectoryUrls = directoryUrls };
+                var shell = new BuildPhaseShell(fixture.Input, fixture.Output, options, new(), NullLogger.Instance);
+                var stem = prefixed ? "not-index" : "index";
+                FilePath path = $"{folder}{(backslash ? '\\' : '/')}{(uppercase ? stem.ToUpperInvariant() : stem)}.MD";
+                PageWorkItem original = new(default, path, PageFlags.None);
+                PageWorkItem alias = new(default, $"{folder}/index.md", PageFlags.None);
+                var firstAccepted = shell.PageOutputs.TryRegister(original, shell, out var destination);
+                var secondAccepted = shell.PageOutputs.TryRegister(alias, shell, out _);
+                var expected = directoryUrls
+                    ? OutputPathBuilder.ForDirectoryUrls(fixture.Output, path)
+                    : OutputPathBuilder.ForFlatUrls(fixture.Output, path);
+                return firstAccepted && destination == expected && secondAccepted == prefixed;
+            },
+            seed: Seed,
+            iter: PathTrials,
+            threads: 1);
+    }
+
     /// <summary>Checks that only Markdown extensions change and an index page is never nested again.</summary>
     [Test]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -108,18 +135,18 @@ public class DiscoveryOutputPolicyFuzzTests
     [Test]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Task Cleanup_GeneratedOwnership_KeepsCurrentPagesAndAuthoredAssets(CancellationToken cancellationToken) =>
-        Gen.Select(Names, Gen.Bool, Gen.Bool, Gen.Bool).SampleAsync(
-            async (name, nested, retained, authored) =>
+        Gen.Select(Names, Gen.Bool, Gen.Bool, Gen.Bool, Gen.Bool, Gen.Bool).SampleAsync(
+            async (name, nested, retained, authored, markdown, sameRoot) =>
             {
                 using var fixture = TempBuildFixture.Create();
-                var file = $"page-{name}.html";
+                var file = $"page-{name}{(markdown ? ".md" : ".html")}";
                 FilePath relative = nested ? $"{Guide}/{file}" : file;
                 DirectoryPath outputRoot = fixture.Output;
-                DirectoryPath inputRoot = fixture.Input;
+                DirectoryPath inputRoot = sameRoot ? outputRoot : fixture.Input;
                 var output = outputRoot.File(relative);
                 _ = Directory.CreateDirectory(output.Directory);
                 await File.WriteAllTextAsync(output, OriginalOutput, cancellationToken);
-                if (authored)
+                if (authored && !sameRoot)
                 {
                     var source = inputRoot.File(relative);
                     _ = Directory.CreateDirectory(source.Directory);
@@ -130,8 +157,9 @@ public class DiscoveryOutputPolicyFuzzTests
                 var shell = new BuildPhaseShell(inputRoot, outputRoot, BuildPipelineOptions.Default, new PluginTimingTable(), NullLogger.Instance);
                 BuildOutputCleanup.RemoveObsolete([relative], retained ? [relative] : [], comparer, shell);
 
-                await Assert.That(File.Exists(output)).IsEqualTo(retained || authored);
-                if (retained || authored)
+                var keep = retained || sameRoot || (authored && !markdown);
+                await Assert.That(File.Exists(output)).IsEqualTo(keep);
+                if (keep)
                 {
                     await Assert.That(await File.ReadAllTextAsync(output, cancellationToken)).IsEqualTo(OriginalOutput);
                 }

@@ -26,7 +26,9 @@ public static class InternalLinkValidator
         ValidationCorpus corpus,
         int parallelism,
         CancellationToken cancellationToken) =>
-        LinkValidationRun.ForEachPageAsync(corpus, parallelism, ValidatePage, cancellationToken);
+        LinkValidationRun.HasNoLinks(corpus, assets: false, parallelism, cancellationToken)
+            ? LinkValidationRun.EmptyResult
+            : LinkValidationRun.ForEachPageAsync(corpus, parallelism, ValidatePage, cancellationToken);
 
     /// <summary>Validates one page's internal references against the corpus.</summary>
     /// <param name="corpus">The corpus.</param>
@@ -36,22 +38,9 @@ public static class InternalLinkValidator
     {
         var resolvedScratch = ArrayPool<byte>.Shared.Rent(ScratchBufferSize);
         var combinedScratch = ArrayPool<byte>.Shared.Rent(ScratchBufferSize);
+        PageContext context = new(corpus, page, resolvedScratch, combinedScratch, sink);
         try
         {
-            // Per-page dedup: a target referenced multiple times by different links on the same
-            // page should fire exactly one diagnostic. Key is `target` for missing pages and
-            // `target#fragment` for missing anchors so the two miss kinds don't collide.
-            // Pre-sized to the page's link count so the dedup HashSet never triggers a Resize
-            // (which showed up as ~0.23% of total CPU samples in the cross-suite profile).
-            HashSet<byte[]> reported = [with(page.InternalLinks.Length, ByteArrayComparer.Instance)];
-            PageContext context = new(
-                corpus,
-                page,
-                resolvedScratch,
-                combinedScratch,
-                sink,
-                reported.GetAlternateLookup<ReadOnlySpan<byte>>());
-
             for (var i = 0; i < page.InternalLinks.Length; i++)
             {
                 var link = page.InternalLinks[i];
@@ -65,6 +54,7 @@ public static class InternalLinkValidator
         }
         finally
         {
+            context.Dispose();
             ArrayPool<byte>.Shared.Return(combinedScratch);
             ArrayPool<byte>.Shared.Return(resolvedScratch);
         }
@@ -77,14 +67,12 @@ public static class InternalLinkValidator
     /// <param name="resolvedScratch">Scratch buffer for the resolved target bytes.</param>
     /// <param name="combinedScratch">Scratch buffer for the combined path before normalization.</param>
     /// <param name="sink">Diagnostic accumulator.</param>
-    /// <param name="reported">Set of already reported references.</param>
     private ref struct PageContext(
         ValidationCorpus corpus,
         PageLinks source,
         byte[] resolvedScratch,
         byte[] combinedScratch,
-        ConcurrentBag<LinkDiagnostic> sink,
-        HashSet<byte[]>.AlternateLookup<ReadOnlySpan<byte>> reported)
+        ConcurrentBag<LinkDiagnostic> sink)
     {
         /// <summary>Hash byte that separates a link target from its fragment.</summary>
         private const byte HashByte = (byte)'#';
@@ -107,11 +95,18 @@ public static class InternalLinkValidator
         /// <summary>Source page URL for diagnostics.</summary>
         private UrlPath _sourcePageUrl;
 
+        /// <summary>Canonical targets already reported on this page.</summary>
+        private ReportedLinkTargets _reported = new(source.InternalLinks.Length);
+
         /// <summary>Gets the two-byte parent-segment marker.</summary>
         private static ReadOnlySpan<byte> DotDot => ".."u8;
 
         /// <summary>Gets the one-byte current-segment marker.</summary>
         private static ReadOnlySpan<byte> Dot => "."u8;
+
+        /// <summary>Releases the page's diagnostic tracking storage.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Dispose() => _reported.Return();
 
         /// <summary>Resolves one link against the corpus and reports any miss.</summary>
         /// <param name="link">Raw href bytes.</param>
@@ -418,7 +413,7 @@ public static class InternalLinkValidator
         {
             if (fragment.IsEmpty)
             {
-                return reported.Add(resolved);
+                return _reported.Add(resolved);
             }
 
             var keyLength = checked(resolved.Length + 1 + fragment.Length);
@@ -450,8 +445,7 @@ public static class InternalLinkValidator
             key[resolved.Length] = HashByte;
             fragment.CopyTo(key[(resolved.Length + 1)..]);
 
-            // The comparer copies the key only when the set adds it.
-            return reported.Add(key);
+            return _reported.Add(key);
         }
 
         /// <summary>Reports a missing internal page target.</summary>

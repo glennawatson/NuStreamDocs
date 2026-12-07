@@ -2,6 +2,7 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
 using NuStreamDocs.Common;
 using NuStreamDocs.Yaml;
 
@@ -15,8 +16,14 @@ namespace NuStreamDocs.Tags;
 /// </summary>
 internal static class TagsFrontmatterReader
 {
-    /// <summary>Initial tag capacity.</summary>
-    private const int InitialTagCapacity = 4;
+    /// <summary>Maximum number of tag ranges stored on the stack.</summary>
+    private const int StackTagLimit = 512;
+
+    /// <summary>Additional stack ranges reserved only after filling the initial buffer.</summary>
+    private const int AdditionalStackTagLimit = 1024;
+
+    /// <summary>Minimum list bytes consumed by a nonempty token and its separator.</summary>
+    private const int MinimumTokenBytes = 2;
 
     /// <summary>Gets the UTF-8 bytes of the <c>tags:</c> key prefix.</summary>
     private static ReadOnlySpan<byte> TagsKey => "tags:"u8;
@@ -70,38 +77,186 @@ internal static class TagsFrontmatterReader
         var inline = YamlByteScanner.TrimWhitespace(frontmatter[valueStart..lineEnd]);
         if (inline is [(byte)'[', .., (byte)']'])
         {
-            return ParseInlineList(inline[1..^1]);
+            return ParseList(inline[1..^1], blockList: false);
         }
 
-        return !inline.IsEmpty ? ParseInlineList(inline) : ParseBlockList(frontmatter, lineEnd);
+        return inline.IsEmpty ? ParseList(frontmatter[lineEnd..], blockList: true) : ParseList(inline, blockList: false);
     }
 
-    /// <summary>Splits a comma-separated inline list (with optional surrounding quotes per token).</summary>
-    /// <param name="span">Bytes between the brackets, or the bare scalar.</param>
-    /// <returns>UTF-8 tag arrays.</returns>
-    private static byte[][] ParseInlineList(ReadOnlySpan<byte> span)
+    /// <summary>Returns owned tag arrays, buffering ordinary lists on the stack.</summary>
+    /// <param name="source">List contents after the tag key.</param>
+    /// <param name="blockList">Whether items are on separate YAML lines.</param>
+    /// <returns>Exactly one byte array for each nonempty tag.</returns>
+    private static byte[][] ParseList(ReadOnlySpan<byte> source, bool blockList)
     {
-        if (span.IsEmpty)
+        var cursor = 0;
+        var first = ReadNextTag(source, blockList, ref cursor);
+        if (first.IsEmpty)
         {
             return [];
         }
 
-        List<byte[]> tags = [with(InitialTagCapacity)];
-        var cursor = 0;
-        while (cursor < span.Length)
+        var tag = ReadNextTag(source, blockList, ref cursor);
+        if (tag.IsEmpty)
         {
-            var commaRel = FindInlineSeparator(span[cursor..]);
-            var tokenEnd = commaRel < 0 ? span.Length : cursor + commaRel;
-            AppendTag(tags, span[cursor..tokenEnd]);
-            if (commaRel < 0)
-            {
-                break;
-            }
-
-            cursor = tokenEnd + 1;
+            return [first.ToArray()];
         }
 
-        return [.. tags];
+        var maximumTagCount = (source.Length / MinimumTokenBytes) + 1;
+        Span<(int Start, int Length)> ranges = maximumTagCount <= StackTagLimit
+            ? stackalloc (int, int)[maximumTagCount]
+            : stackalloc (int, int)[StackTagLimit];
+        ranges[0] = TagBounds(source, first);
+        var count = 1;
+        do
+        {
+            if (count == ranges.Length)
+            {
+                return ParseLongList(source, blockList, cursor, tag, ranges);
+            }
+
+            ranges[count] = TagBounds(source, tag);
+            count++;
+            tag = ReadNextTag(source, blockList, ref cursor);
+        }
+        while (!tag.IsEmpty);
+
+        var tags = new byte[count][];
+        CopyTags(source, ranges[..count], tags);
+        return tags;
+    }
+
+    /// <summary>Buffers a second set of ranges only after the initial buffer fills.</summary>
+    /// <param name="source">List contents.</param>
+    /// <param name="blockList">Whether items are on separate YAML lines.</param>
+    /// <param name="cursor">Offset after the first token that did not fit.</param>
+    /// <param name="tag">First token that did not fit.</param>
+    /// <param name="prefix">Ranges of all tags that fit on the stack.</param>
+    /// <returns>Owned arrays containing the tags.</returns>
+    private static byte[][] ParseLongList(
+        ReadOnlySpan<byte> source,
+        bool blockList,
+        int cursor,
+        ReadOnlySpan<byte> tag,
+        ReadOnlySpan<(int Start, int Length)> prefix)
+    {
+        Span<(int Start, int Length)> extra = stackalloc (int, int)[AdditionalStackTagLimit];
+        for (var index = 0; index < extra.Length; index++)
+        {
+            extra[index] = TagBounds(source, tag);
+            tag = ReadNextTag(source, blockList, ref cursor);
+            if (!tag.IsEmpty)
+            {
+                continue;
+            }
+
+            var filled = index + 1;
+            var tags = new byte[prefix.Length + filled][];
+            CopyTags(source, prefix, tags);
+            CopyTags(source, extra[..filled], tags.AsSpan(prefix.Length));
+            return tags;
+        }
+
+        return ParseUnbufferedTail(source, blockList, cursor, tag, prefix, extra);
+    }
+
+    /// <summary>Reads only the unbuffered tail twice so an oversized list needs no heap scratch.</summary>
+    /// <param name="source">List contents.</param>
+    /// <param name="blockList">Whether items are on separate YAML lines.</param>
+    /// <param name="cursor">Offset after the first unbuffered token.</param>
+    /// <param name="tag">First unbuffered token.</param>
+    /// <param name="prefix">Ranges from the first buffer.</param>
+    /// <param name="extra">Ranges from the second buffer.</param>
+    /// <returns>Owned arrays containing the tags.</returns>
+    private static byte[][] ParseUnbufferedTail(
+        ReadOnlySpan<byte> source,
+        bool blockList,
+        int cursor,
+        ReadOnlySpan<byte> tag,
+        ReadOnlySpan<(int Start, int Length)> prefix,
+        ReadOnlySpan<(int Start, int Length)> extra)
+    {
+        var tail = cursor;
+        var bufferedCount = prefix.Length + extra.Length;
+        var count = bufferedCount + 1;
+        while (!ReadNextTag(source, blockList, ref tail).IsEmpty)
+        {
+            count++;
+        }
+
+        var tags = new byte[count][];
+        CopyTags(source, prefix, tags);
+        CopyTags(source, extra, tags.AsSpan(prefix.Length));
+        tags[bufferedCount] = tag.ToArray();
+        for (var index = bufferedCount + 1; index < tags.Length; index++)
+        {
+            tags[index] = ReadNextTag(source, blockList, ref cursor).ToArray();
+        }
+
+        return tags;
+    }
+
+    /// <summary>Finds the source range of a token borrowed from the list.</summary>
+    /// <param name="source">List contents.</param>
+    /// <param name="tag">A nonempty slice of the list.</param>
+    /// <returns>The exact token range.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static (int Start, int Length) TagBounds(ReadOnlySpan<byte> source, ReadOnlySpan<byte> tag)
+    {
+        _ = source.Overlaps(tag, out var start);
+        return (start, tag.Length);
+    }
+
+    /// <summary>Copies only the selected token bytes into the result.</summary>
+    /// <param name="source">List contents.</param>
+    /// <param name="ranges">Ranges of nonempty tags in input order.</param>
+    /// <param name="tags">Result receiving one owned array per range.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CopyTags(ReadOnlySpan<byte> source, ReadOnlySpan<(int Start, int Length)> ranges, Span<byte[]> tags)
+    {
+        for (var i = 0; i < ranges.Length; i++)
+        {
+            var (start, length) = ranges[i];
+            tags[i] = source.Slice(start, length).ToArray();
+        }
+    }
+
+    /// <summary>Reads the next nonempty tag, skipping entries that normalize to empty.</summary>
+    /// <param name="source">List contents.</param>
+    /// <param name="blockList">Whether items are on separate YAML lines.</param>
+    /// <param name="cursor">Offset to resume at after the token.</param>
+    /// <returns>Tag bytes borrowed from the source, or empty at the end.</returns>
+    private static ReadOnlySpan<byte> ReadNextTag(ReadOnlySpan<byte> source, bool blockList, scoped ref int cursor)
+    {
+        while (cursor < source.Length)
+        {
+            var token = blockList ? ReadBlockToken(source, ref cursor) : ReadInlineToken(source, ref cursor);
+            var tag = YamlByteScanner.Unquote(YamlByteScanner.TrimWhitespace(token));
+            if (!tag.IsEmpty)
+            {
+                return tag;
+            }
+        }
+
+        return [];
+    }
+
+    /// <summary>Reads one inline token and advances past its separator.</summary>
+    /// <param name="source">Inline list contents.</param>
+    /// <param name="cursor">Offset to resume at after the token.</param>
+    /// <returns>The token bytes.</returns>
+    private static ReadOnlySpan<byte> ReadInlineToken(ReadOnlySpan<byte> source, scoped ref int cursor)
+    {
+        var remaining = source[cursor..];
+        var separator = FindInlineSeparator(remaining);
+        if (separator < 0)
+        {
+            cursor = source.Length;
+            return remaining;
+        }
+
+        cursor += separator + 1;
+        return remaining[..separator];
     }
 
     /// <summary>Finds the next separator outside a leading quoted tag.</summary>
@@ -109,18 +264,25 @@ internal static class TagsFrontmatterReader
     /// <returns>Separator offset, or -1 for the last tag.</returns>
     private static int FindInlineSeparator(ReadOnlySpan<byte> value)
     {
+        var comma = value.IndexOf((byte)',');
+        if (comma < 0)
+        {
+            return -1;
+        }
+
+        // The comma guarantees a non-whitespace byte before the end of the span.
         var start = AsciiByteHelpers.SkipWhitespace(value, 0);
-        if (start < value.Length && value[start] is (byte)'\'' or (byte)'"')
+        if (value[start] is (byte)'\'' or (byte)'"')
         {
             var afterQuote = SkipQuotedTag(value, start);
-            if (afterQuote >= 0)
+            if (afterQuote > comma)
             {
                 var separator = value[afterQuote..].IndexOf((byte)',');
                 return separator < 0 ? -1 : afterQuote + separator;
             }
         }
 
-        return value.IndexOf((byte)',');
+        return comma;
     }
 
     /// <summary>Returns the position after the matching quote, honoring YAML quote escapes.</summary>
@@ -155,44 +317,23 @@ internal static class TagsFrontmatterReader
         return -1;
     }
 
-    /// <summary>Reads a YAML block list (<c>- foo</c> per line) starting at <paramref name="cursor"/> until indentation drops or a non-block line is hit.</summary>
-    /// <param name="frontmatter">UTF-8 frontmatter bytes.</param>
-    /// <param name="cursor">Offset to start scanning from.</param>
-    /// <returns>UTF-8 tag arrays.</returns>
-    private static byte[][] ParseBlockList(ReadOnlySpan<byte> frontmatter, int cursor)
+    /// <summary>Reads one block token or stops at the first line that is not a list item.</summary>
+    /// <param name="source">Block list and remaining frontmatter.</param>
+    /// <param name="cursor">Offset to resume at after the token.</param>
+    /// <returns>The token bytes, or empty at the end of the list.</returns>
+    private static ReadOnlySpan<byte> ReadBlockToken(ReadOnlySpan<byte> source, scoped ref int cursor)
     {
-        List<byte[]> tags = [with(InitialTagCapacity)];
-        while (cursor < frontmatter.Length)
+        var lineEnd = Utf8LineSpan.LfLineEnd(source, cursor);
+        var line = YamlByteScanner.TrimLeading(source[cursor..lineEnd]);
+
+        // Every line in this slice ends in LF or is the closing delimiter itself.
+        if (line[0] is not (byte)'-' || line.StartsWith(YamlByteScanner.FrontmatterDelimiter))
         {
-            var lineEnd = Utf8LineSpan.LfLineEnd(frontmatter, cursor);
-            var line = frontmatter[cursor..lineEnd];
-            var trimmed = YamlByteScanner.TrimLeading(line);
-
-            // Every line in this slice ends in LF or is the closing delimiter itself.
-            if (trimmed[0] is not (byte)'-' || trimmed.StartsWith(YamlByteScanner.FrontmatterDelimiter))
-            {
-                break;
-            }
-
-            AppendTag(tags, YamlByteScanner.TrimLeading(trimmed[1..]));
-            cursor = lineEnd;
+            cursor = source.Length;
+            return [];
         }
 
-        return [.. tags];
-    }
-
-    /// <summary>Trims YAML quote markers and whitespace from <paramref name="span"/> and adds the result to <paramref name="tags"/> when non-empty.</summary>
-    /// <param name="tags">Destination list.</param>
-    /// <param name="span">Token bytes.</param>
-    private static void AppendTag(List<byte[]> tags, ReadOnlySpan<byte> span)
-    {
-        var trimmed = YamlByteScanner.TrimWhitespace(span);
-        var unquoted = YamlByteScanner.Unquote(trimmed);
-        if (unquoted.IsEmpty)
-        {
-            return;
-        }
-
-        tags.Add(unquoted.ToArray());
+        cursor = lineEnd;
+        return line[1..];
     }
 }

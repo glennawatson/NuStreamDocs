@@ -90,7 +90,7 @@ public class IconShortcodeBenchmarks
         return _mdiResolver.TryResolve(_resolverHit, _resolverSink) ? _resolverSink.WrittenCount : 0;
     }
 
-    /// <summary>MDI resolver miss-path — <c>TryResolve</c> with a name that walks the full per-length bucket and falls through.</summary>
+    /// <summary>Resolves an unknown MDI name without writing any SVG bytes.</summary>
     /// <returns>0 (always misses).</returns>
     [Benchmark]
     public int MdiResolverMiss()

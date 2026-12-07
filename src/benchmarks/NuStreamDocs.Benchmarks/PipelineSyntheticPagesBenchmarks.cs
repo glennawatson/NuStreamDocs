@@ -54,7 +54,7 @@ public class PipelineSyntheticPagesBenchmarks
     public int Pages { get; set; }
 
     /// <summary>Allocates the disk corpus and pre-built work items once per parameter set.</summary>
-    [GlobalSetup]
+    [GlobalSetup(Targets = [nameof(Disk), nameof(SyntheticEager), nameof(SyntheticStreamed)])]
     public void GlobalSetup()
     {
         _emptyInputRoot = Path.Combine(
@@ -79,6 +79,15 @@ public class PipelineSyntheticPagesBenchmarks
         }
     }
 
+    /// <summary>Builds the disk pages once to seed the manifest and cached HTML.</summary>
+    /// <returns>A task that completes when the output is available.</returns>
+    [GlobalSetup(Target = nameof(DiskCacheHit))]
+    public async Task PrimeDiskCache()
+    {
+        GlobalSetup();
+        _ = await Disk().ConfigureAwait(false);
+    }
+
     /// <summary>Cleans the temp roots once at the end.</summary>
     [GlobalCleanup]
     public void GlobalCleanup()
@@ -89,7 +98,7 @@ public class PipelineSyntheticPagesBenchmarks
     }
 
     /// <summary>Wipes and re-creates the per-iteration output directory.</summary>
-    [IterationSetup]
+    [IterationSetup(Targets = [nameof(Disk), nameof(SyntheticEager), nameof(SyntheticStreamed)])]
     public void IterationSetup()
     {
         TryDelete(_outputRoot);
@@ -105,6 +114,12 @@ public class PipelineSyntheticPagesBenchmarks
             .WithInput(_diskInputRoot)
             .WithOutput(_outputRoot)
             .BuildAsync();
+
+    /// <summary>Builds unchanged disk pages from the previous manifest.</summary>
+    /// <returns>Pages processed.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    [Benchmark]
+    public Task<int> DiskCacheHit() => Disk();
 
     /// <summary>Eager synthetic: a discover plugin pre-registers every page.</summary>
     /// <returns>Pages processed.</returns>

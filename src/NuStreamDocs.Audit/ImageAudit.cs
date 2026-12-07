@@ -17,50 +17,18 @@ internal static class ImageAudit
     private const string MissingDimensionsMessage =
         "<img> declares neither both width and height nor an aspect-ratio style; the page will shift as it loads.";
 
-    /// <summary>Runs the image lints over one page.</summary>
-    /// <param name="html">UTF-8 page HTML.</param>
-    /// <param name="page">Site-relative URL of the page.</param>
-    /// <param name="options">Audit options (rule toggles).</param>
-    /// <param name="sink">Receives the findings.</param>
-    internal static void Check(ReadOnlySpan<byte> html, UrlPath page, AuditOptions options, List<AuditDiagnostic> sink)
-    {
-        var checkAlt = options.IsRuleEnabled(AuditRule.ImageMissingAlt);
-        var checkDimensions = options.IsRuleEnabled(AuditRule.ImageMissingDimensions);
-        if (!checkAlt && !checkDimensions)
-        {
-            return;
-        }
-
-        // Quick pre-check: a page with no <img> needs no tag scan at all.
-        if (html.IndexOf("<img"u8) < 0)
-        {
-            return;
-        }
-
-        HtmlTagCursor cursor = new(html);
-        while (cursor.MoveNext())
-        {
-            if (cursor.IsEndTag || !AsciiByteHelpers.EqualsIgnoreAsciiCase(cursor.Name, "img"u8))
-            {
-                continue;
-            }
-
-            CheckImage(cursor.Attributes, page, checkAlt, checkDimensions, sink);
-        }
-    }
-
     /// <summary>Emits the alt / dimension findings for one <c>&lt;img&gt;</c>.</summary>
     /// <param name="attributes">Attribute text from the tag.</param>
     /// <param name="page">Page URL.</param>
     /// <param name="checkAlt">Whether the missing-alt lint is enabled.</param>
     /// <param name="checkDimensions">Whether the missing-dimensions lint is enabled.</param>
     /// <param name="sink">Receives findings.</param>
-    private static void CheckImage(
+    internal static void CheckImage(
         ReadOnlySpan<byte> attributes,
         UrlPath page,
         bool checkAlt,
         bool checkDimensions,
-        List<AuditDiagnostic> sink)
+        ref AuditFindings sink)
     {
         if (checkAlt && !HtmlAttr.Has(attributes, "alt"u8))
         {

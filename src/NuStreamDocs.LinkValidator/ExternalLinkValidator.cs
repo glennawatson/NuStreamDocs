@@ -8,6 +8,7 @@ using System.Net;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading.RateLimiting;
 using NuStreamDocs.Common;
 using Polly;
 
@@ -25,10 +26,25 @@ public static class ExternalLinkValidator
     /// <param name="httpClient">HTTP client to use; the caller owns its lifetime.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Diagnostics in arbitrary order.</returns>
-    public static async Task<LinkDiagnostic[]> ValidateAsync(
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Task<LinkDiagnostic[]> ValidateAsync(
         ValidationCorpus corpus,
         ExternalLinkValidatorOptions options,
         HttpClient httpClient,
+        CancellationToken cancellationToken) => ValidateAsync(corpus, options, httpClient, null, cancellationToken);
+
+    /// <summary>Validates external URLs, using a separate limiter for each host.</summary>
+    /// <param name="corpus">External links to validate.</param>
+    /// <param name="options">Rate-limit and retry settings.</param>
+    /// <param name="httpClient">HTTP client to use; the caller owns its lifetime.</param>
+    /// <param name="createHostLimiter">Creates a limiter owned by the validation run, or null to use the default.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Diagnostics in arbitrary order.</returns>
+    internal static async Task<LinkDiagnostic[]> ValidateAsync(
+        ValidationCorpus corpus,
+        ExternalLinkValidatorOptions options,
+        HttpClient httpClient,
+        Func<ExternalLinkValidatorOptions, RateLimiter>? createHostLimiter,
         CancellationToken cancellationToken)
     {
         options.Validate();
@@ -43,7 +59,7 @@ public static class ExternalLinkValidator
         List<Task> hostTasks = [with(byHost.Count)];
         foreach (var urls in byHost.Values)
         {
-            hostTasks.Add(ProcessHostAsync(urls, options, httpClient, diagnostics, cancellationToken));
+            hostTasks.Add(ProcessHostAsync(urls, options, httpClient, diagnostics, createHostLimiter, cancellationToken));
         }
 
         await Task.WhenAll(hostTasks).ConfigureAwait(false);
@@ -84,6 +100,7 @@ public static class ExternalLinkValidator
     /// <param name="options">Validator options.</param>
     /// <param name="httpClient">Shared HTTP client.</param>
     /// <param name="sink">Diagnostic accumulator.</param>
+    /// <param name="createHostLimiter">Creates the limiter for the host, or null to use the default.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A task representing the per-host run.</returns>
     [SuppressMessage(
@@ -95,9 +112,10 @@ public static class ExternalLinkValidator
         ExternalLinkValidatorOptions options,
         HttpClient httpClient,
         ConcurrentBag<LinkDiagnostic> sink,
+        Func<ExternalLinkValidatorOptions, RateLimiter>? createHostLimiter,
         CancellationToken cancellationToken)
     {
-        var limiter = ExternalLinkPipelineFactory.CreateHostLimiter(options);
+        var limiter = createHostLimiter?.Invoke(options) ?? ExternalLinkPipelineFactory.CreateHostLimiter(options);
         await using var ownedLimiter = limiter.ConfigureAwait(false);
         var pipeline = ExternalLinkPipelineFactory.Create(options, limiter);
         using SemaphoreSlim concurrency = new(options.MaxConcurrencyPerHost, options.MaxConcurrencyPerHost);

@@ -131,7 +131,7 @@ public class TagsPluginTests
         // Pages register under the configured subdirectory; nothing lands on disk.
         await Assert.That(Directory.Exists(Path.Combine(temp.Root, "topics"))).IsFalse();
         var pages = sink.Snapshot();
-        await Assert.That(Array.Exists(pages, static p => p.RelativePath.Value == "topics/index.md")).IsTrue();
+        await Assert.That(Array.Exists(pages, static p => p.RelativePath.Value == "topics/all.html")).IsTrue();
         await Assert.That(Array.Exists(pages, static p => p.RelativePath.Value == "topics/foo.md")).IsTrue();
     }
 

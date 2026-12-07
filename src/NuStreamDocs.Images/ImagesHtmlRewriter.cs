@@ -36,12 +36,14 @@ internal static class ImagesHtmlRewriter
     /// <summary>Rewrites all <c>&lt;img &gt;</c> elements in <paramref name="html"/> into <paramref name="output"/>.</summary>
     /// <param name="html">Input UTF-8 HTML.</param>
     /// <param name="options">Active plugin options.</param>
-    /// <param name="dimensionResolver">Callback resolving local <c>src</c> UTF-8 bytes to <see cref="ImageDimensions"/>.</param>
+    /// <param name="plugin">Build-scoped image dimension cache and resolver.</param>
+    /// <param name="pageDirectory">Source page directory for relative image paths.</param>
     /// <param name="output">Destination buffer writer.</param>
     internal static void Rewrite(
         ReadOnlySpan<byte> html,
         in ImagesOptions options,
-        Func<ReadOnlySpan<byte>, ImageDimensions?> dimensionResolver,
+        ImagesPlugin plugin,
+        ReadOnlySpan<char> pageDirectory,
         IBufferWriter<byte> output)
     {
         var cursor = 0;
@@ -84,7 +86,7 @@ internal static class ImagesHtmlRewriter
             }
 
             output.Write(beforeClose);
-            EmitMissingDimensions(parsed, options.InjectDimensions, dimensionResolver, output);
+            EmitMissingDimensions(parsed, options.InjectDimensions, plugin, pageDirectory, output);
             EmitLoadingAndDecoding(parsed, imageIndex, options, output);
             output.Write(selfClosing ? " />"u8 : ">"u8);
             if (wrapFigure)
@@ -245,15 +247,17 @@ internal static class ImagesHtmlRewriter
         return -1;
     }
 
-    /// <summary>Appends <c>width</c> and <c>height</c> when missing and resolvable from <paramref name="dimensionResolver"/>.</summary>
+    /// <summary>Appends missing width and height when a local image's dimensions are available.</summary>
     /// <param name="parsed">Scanned image attributes.</param>
     /// <param name="injectDimensions">Whether dimension lookup is enabled.</param>
-    /// <param name="dimensionResolver">Dimension lookup callback.</param>
+    /// <param name="plugin">Build-scoped image dimension cache and resolver.</param>
+    /// <param name="pageDirectory">Source page directory for relative image paths.</param>
     /// <param name="output">Destination buffer.</param>
     private static void EmitMissingDimensions(
         ImgAttributeSummary parsed,
         bool injectDimensions,
-        Func<ReadOnlySpan<byte>, ImageDimensions?> dimensionResolver,
+        ImagesPlugin plugin,
+        ReadOnlySpan<char> pageDirectory,
         IBufferWriter<byte> output)
     {
         if (!injectDimensions || parsed.HasWidth || parsed.HasHeight || IsRemoteOrDataUri(parsed.Src))
@@ -261,7 +265,7 @@ internal static class ImagesHtmlRewriter
             return;
         }
 
-        if (dimensionResolver(parsed.Src) is not ImageDimensions dims)
+        if (plugin.ResolveDimensions(parsed.Src, pageDirectory) is not ImageDimensions dims)
         {
             return;
         }

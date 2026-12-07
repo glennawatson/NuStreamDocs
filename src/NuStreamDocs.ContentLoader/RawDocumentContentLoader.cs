@@ -116,7 +116,7 @@ public sealed class RawDocumentContentLoader : IContentLoader
         }
         catch (HttpRequestException ex)
         {
-            ContentLoaderLoggingHelper.LogFetchFailed(_logger, "raw-document", url.Value, ex.Message);
+            ContentFetchLogging.LogFetchFailed(_logger, "raw-document", url.Value, ex.Message);
             throw new ContentLoaderException(
                 StringCompose.Concat("HTTP request to ", url.Value, " failed: ", ex.Message),
                 ex);

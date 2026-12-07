@@ -127,6 +127,8 @@ public class AuditPluginTests
 
         await Assert.That(plugin.LastDiagnostics).IsEmpty();
         await Assert.That(logger.Messages[^1]).Contains("across 0 page(s)");
+        await Assert.That(logger.Fields[^1]["PageCount"]).IsEqualTo(0);
+        await Assert.That(logger.Fields[^1]["FindingCount"]).IsEqualTo(0);
     }
 
     /// <summary>Publishes diagnostics from the finalized output and clears them before the next build.</summary>
@@ -165,6 +167,8 @@ public class AuditPluginTests
             await Assert.That(plugin.LastDiagnostics.Length).IsEqualTo(hasFinding ? 1 : 0);
             await Assert.That(logger.Messages[0]).Contains("audit starting");
             await Assert.That(logger.Messages[^1]).Contains("across 1 page(s)");
+            await Assert.That(logger.Fields[^1]["PageCount"]).IsEqualTo(1);
+            await Assert.That(logger.Fields[^1]["FindingCount"]).IsEqualTo(hasFinding ? 1 : 0);
             if (hasFinding)
             {
                 await Assert.That(plugin.LastDiagnostics[0].Page.Value).IsEqualTo(PageName);
@@ -189,6 +193,9 @@ public class AuditPluginTests
         /// <summary>Gets the formatted messages.</summary>
         public List<string> Messages { get; } = [];
 
+        /// <summary>Gets the structured fields for each diagnostic.</summary>
+        public List<Dictionary<string, object?>> Fields { get; } = [];
+
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IDisposable? BeginScope<TState>(TState state)
@@ -199,8 +206,17 @@ public class AuditPluginTests
         public bool IsEnabled(LogLevel logLevel) => true;
 
         /// <inheritdoc />
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
             Messages.Add(formatter(state, exception));
+            var fields = state as IReadOnlyList<KeyValuePair<string, object?>> ?? [];
+            var captured = new Dictionary<string, object?>(fields.Count, StringComparer.Ordinal);
+            foreach (KeyValuePair<string, object?> field in (System.Collections.IEnumerable)fields)
+            {
+                captured.Add(field.Key, field.Value);
+            }
+
+            Fields.Add(captured);
+        }
     }
 }

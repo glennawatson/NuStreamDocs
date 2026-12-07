@@ -7,56 +7,47 @@ namespace NuStreamDocs.Highlight;
 /// <summary>Short-form CSS class names for each <see cref="TokenClass"/> (compatible with mkdocs-material stylesheets).</summary>
 public static class TokenClassNames
 {
-    /// <summary>UTF-8 class-name table indexed by <see cref="TokenClass"/>.</summary>
-    private static readonly byte[][] CssTable = BuildTable();
-
     /// <summary>Returns the CSS class for <paramref name="cls"/> as UTF-8 bytes.</summary>
     /// <param name="cls">Token classification.</param>
     /// <returns>UTF-8 class name (no quotes), or empty for plain text.</returns>
     public static ReadOnlySpan<byte> Css(TokenClass cls)
     {
-        var idx = (int)cls;
-        return (uint)idx < (uint)CssTable.Length ? CssTable[idx] : [];
+        var tag = OpeningTag(cls);
+        return tag.IsEmpty ? [] : tag["<span class=\""u8.Length..^"\">"u8.Length];
     }
 
-    /// <summary>Builds the flat lookup table once at type init.</summary>
-    /// <returns>Index → class-name byte array.</returns>
-    private static byte[][] BuildTable()
+    /// <summary>Returns the complete opening tag, or an empty span for unclassified text.</summary>
+    /// <param name="cls">Token classification.</param>
+    /// <returns>UTF-8 HTML ready to write to the output.</returns>
+    internal static ReadOnlySpan<byte> OpeningTag(TokenClass cls) => cls switch
     {
-        var values = Enum.GetValues<TokenClass>();
-        var table = new byte[values.Length][];
-        for (var i = 0; i < table.Length; i++)
-        {
-            table[i] = [];
-        }
-
-        table[(int)TokenClass.Whitespace] = [.. "w"u8];
-        table[(int)TokenClass.Name] = [.. "n"u8];
-        table[(int)TokenClass.NameFunction] = [.. "nf"u8];
-        table[(int)TokenClass.NameClass] = [.. "nc"u8];
-        table[(int)TokenClass.NameBuiltin] = [.. "nb"u8];
-        table[(int)TokenClass.NameAttribute] = [.. "na"u8];
-        table[(int)TokenClass.Keyword] = [.. "k"u8];
-        table[(int)TokenClass.KeywordConstant] = [.. "kc"u8];
-        table[(int)TokenClass.KeywordDeclaration] = [.. "kd"u8];
-        table[(int)TokenClass.KeywordType] = [.. "kt"u8];
-        table[(int)TokenClass.Operator] = [.. "o"u8];
-        table[(int)TokenClass.Punctuation] = [.. "p"u8];
-        table[(int)TokenClass.String] = [.. "s"u8];
-        table[(int)TokenClass.StringSingle] = [.. "s1"u8];
-        table[(int)TokenClass.StringDouble] = [.. "s2"u8];
-        table[(int)TokenClass.StringEscape] = [.. "se"u8];
-        table[(int)TokenClass.NumberInteger] = [.. "mi"u8];
-        table[(int)TokenClass.NumberFloat] = [.. "mf"u8];
-        table[(int)TokenClass.NumberHex] = [.. "mh"u8];
-        table[(int)TokenClass.CommentSingle] = [.. "c1"u8];
-        table[(int)TokenClass.CommentMulti] = [.. "cm"u8];
-        table[(int)TokenClass.CommentSpecial] = [.. "cs"u8];
-        table[(int)TokenClass.CommentPreproc] = [.. "cp"u8];
-        table[(int)TokenClass.DiffAddedLine] = [.. "gi"u8];
-        table[(int)TokenClass.DiffRemovedLine] = [.. "gd"u8];
-        table[(int)TokenClass.DiffFileHeader] = [.. "gh"u8];
-        table[(int)TokenClass.DiffHunkHeader] = [.. "gu"u8];
-        return table;
-    }
+        TokenClass.Whitespace => "<span class=\"w\">"u8,
+        TokenClass.Name => "<span class=\"n\">"u8,
+        TokenClass.NameFunction => "<span class=\"nf\">"u8,
+        TokenClass.NameClass => "<span class=\"nc\">"u8,
+        TokenClass.NameBuiltin => "<span class=\"nb\">"u8,
+        TokenClass.NameAttribute => "<span class=\"na\">"u8,
+        TokenClass.Keyword => "<span class=\"k\">"u8,
+        TokenClass.KeywordConstant => "<span class=\"kc\">"u8,
+        TokenClass.KeywordDeclaration => "<span class=\"kd\">"u8,
+        TokenClass.KeywordType => "<span class=\"kt\">"u8,
+        TokenClass.Operator => "<span class=\"o\">"u8,
+        TokenClass.Punctuation => "<span class=\"p\">"u8,
+        TokenClass.String => "<span class=\"s\">"u8,
+        TokenClass.StringSingle => "<span class=\"s1\">"u8,
+        TokenClass.StringDouble => "<span class=\"s2\">"u8,
+        TokenClass.StringEscape => "<span class=\"se\">"u8,
+        TokenClass.NumberInteger => "<span class=\"mi\">"u8,
+        TokenClass.NumberFloat => "<span class=\"mf\">"u8,
+        TokenClass.NumberHex => "<span class=\"mh\">"u8,
+        TokenClass.CommentSingle => "<span class=\"c1\">"u8,
+        TokenClass.CommentMulti => "<span class=\"cm\">"u8,
+        TokenClass.CommentSpecial => "<span class=\"cs\">"u8,
+        TokenClass.CommentPreproc => "<span class=\"cp\">"u8,
+        TokenClass.DiffAddedLine => "<span class=\"gi\">"u8,
+        TokenClass.DiffRemovedLine => "<span class=\"gd\">"u8,
+        TokenClass.DiffFileHeader => "<span class=\"gh\">"u8,
+        TokenClass.DiffHunkHeader => "<span class=\"gu\">"u8,
+        _ => [],
+    };
 }

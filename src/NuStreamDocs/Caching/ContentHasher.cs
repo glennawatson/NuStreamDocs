@@ -12,13 +12,13 @@ namespace NuStreamDocs.Caching;
 public static class ContentHasher
 {
     /// <summary>XxHash3 digest size in bytes; matches <c>System.IO.Hashing.XxHash3.HashLengthInBytes</c>.</summary>
-    private const int Xxhash3DigestBytes = 8;
+    internal const int DigestSize = sizeof(ulong);
 
     /// <summary>Bounds the working buffer for streamed file hashing.</summary>
     private const int FileBufferSize = 64 * 1024;
 
     /// <summary>Gets the length in bytes of an xxHash3 digest.</summary>
-    public static int HashByteLength => Xxhash3DigestBytes;
+    public static int HashByteLength => DigestSize;
 
     /// <summary>Hashes <paramref name="utf8"/> and returns the raw 8-byte digest.</summary>
     /// <param name="utf8">UTF-8 source bytes.</param>
@@ -26,7 +26,7 @@ public static class ContentHasher
     public static byte[] Hash(ReadOnlySpan<byte> utf8)
     {
         var digest = new byte[HashByteLength];
-        _ = XxHash3.Hash(utf8, digest);
+        Hash(utf8, digest);
         return digest;
     }
 
@@ -65,4 +65,9 @@ public static class ContentHasher
     /// <summary>Returns the canonical empty-content digest.</summary>
     /// <returns>The xxHash3 digest of zero-length input — an 8-byte zero-filled array.</returns>
     public static byte[] Empty() => new byte[HashByteLength];
+
+    /// <summary>Writes the raw xxHash3 digest to the destination.</summary>
+    /// <param name="utf8">UTF-8 source bytes.</param>
+    /// <param name="destination">Buffer with room for an 8-byte digest.</param>
+    internal static void Hash(ReadOnlySpan<byte> utf8, Span<byte> destination) => _ = XxHash3.Hash(utf8, destination);
 }

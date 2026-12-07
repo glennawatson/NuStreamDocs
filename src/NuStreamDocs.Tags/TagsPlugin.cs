@@ -12,7 +12,7 @@ namespace NuStreamDocs.Tags;
 /// Tags plugin. Walks every <c>*.md</c> page under the docs root, reads each page's
 /// <c>tags:</c> frontmatter, and registers in-memory synthetic pages with
 /// <see cref="BuildDiscoverContext.SyntheticPages"/> — a tags landing page
-/// (<c>{OutputSubdirectory}/index.md</c>) plus one listing page per distinct tag
+/// (at the configured filename) plus one listing page per distinct tag
 /// (<c>{OutputSubdirectory}/{slug}.md</c>). The pages flow through the regular render
 /// pipeline (theme, search index, sitemap, canonical) without leaving any intermediate
 /// files in the source folder.
@@ -34,7 +34,11 @@ public sealed class TagsPlugin : IBuildDiscoverPlugin
 
     /// <summary>Initializes a new instance of the <see cref="TagsPlugin"/> class with caller-supplied options.</summary>
     /// <param name="options">Options controlling the output subdirectory and index slug.</param>
-    public TagsPlugin(in TagsOptions options) => _options = options;
+    public TagsPlugin(in TagsOptions options)
+    {
+        options.Validate();
+        _options = options;
+    }
 
     /// <inheritdoc/>
     public ReadOnlySpan<byte> Name => "tags"u8;
@@ -51,29 +55,39 @@ public sealed class TagsPlugin : IBuildDiscoverPlugin
         }
 
         var inputRoot = context.InputRoot;
-        var collected = await CollectAsync(inputRoot, inputRoot / _options.OutputSubdirectory, context.UseDirectoryUrls, cancellationToken)
+        var virtualDir = DirectoryPath.FromString(_options.OutputSubdirectory);
+        var exclude = virtualDir.IsEmpty ? default : inputRoot / virtualDir;
+        var collected = await CollectAsync(inputRoot, exclude, context.UseDirectoryUrls, cancellationToken)
             .ConfigureAwait(false);
         if (collected.Count is 0)
         {
             return;
         }
 
-        // Build a *relative* DirectoryPath rooted at the output subdirectory; the synthetic
-        // page enumerator joins it onto InputRoot when it yields the work item, so the page
-        // appears at `{InputRoot}/{OutputSubdirectory}/...` virtually without ever touching disk.
-        var virtualDir = DirectoryPath.FromString(_options.OutputSubdirectory);
+        var defaultIndex = _options.IndexFileName.IsEmpty || _options.IndexFileName == TagsOptions.Default.IndexFileName;
+        var indexFile = defaultIndex ? "index.md" : _options.IndexFileName.Value;
 
         using var rental = PageBuilderPool.Rent(TagsCommon.PageInitialCapacity);
         var writer = rental.Writer;
 
-        WriteIndexMarkdown(writer, collected);
-        context.SyntheticPages.Add(new(virtualDir.UrlJoin("index.md"), writer.WrittenSpan.ToArray()));
+        WriteIndexMarkdown(writer, collected, indexFile);
+        var indexPath = virtualDir.UrlJoin(indexFile);
+        var indexBytes = writer.WrittenSpan.ToArray();
+        var indexLink = indexFile;
+        if (defaultIndex)
+        {
+            context.SyntheticPages.Add(indexPath, indexBytes);
+        }
+        else
+        {
+            indexLink = context.SyntheticPages.AddAtOutputPath(indexPath, indexBytes).FileName;
+        }
 
         foreach (var pair in collected)
         {
             writer.ResetWrittenCount();
-            WriteTagMarkdown(writer, pair.Key, pair.Value);
-            var slug = TagsCommon.SlugifyTag(pair.Key);
+            WriteTagMarkdown(writer, pair.Key, pair.Value, indexLink);
+            var slug = TagsCommon.SlugifyTag(pair.Key, indexFile);
             context.SyntheticPages.Add(new(
                 virtualDir.UrlJoin(TagsCommon.BuildSlugFileName(slug, ".md"u8)),
                 writer.WrittenSpan.ToArray()));
@@ -99,7 +113,7 @@ public sealed class TagsPlugin : IBuildDiscoverPlugin
         {
             cancellationToken.ThrowIfCancellationRequested();
             var path = (FilePath)files[i];
-            if (IsUnder(path, tagsDir))
+            if (!tagsDir.IsEmpty && IsUnder(path, tagsDir))
             {
                 continue;
             }
@@ -184,9 +198,11 @@ public sealed class TagsPlugin : IBuildDiscoverPlugin
     /// <summary>Writes the all-tags landing markdown into <paramref name="writer"/>.</summary>
     /// <param name="writer">Target sink.</param>
     /// <param name="grouped">Tag → page list, sorted.</param>
+    /// <param name="indexFile">Landing filename reserved in the tags directory.</param>
     private static void WriteIndexMarkdown(
         IBufferWriter<byte> writer,
-        SortedDictionary<byte[], List<(byte[] Url, byte[] Title)>> grouped)
+        SortedDictionary<byte[], List<(byte[] Url, byte[] Title)>> grouped,
+        string indexFile)
     {
         writer.Write("# Tags\n\n"u8);
         foreach (var pair in grouped)
@@ -194,7 +210,7 @@ public sealed class TagsPlugin : IBuildDiscoverPlugin
             writer.Write("- ["u8);
             writer.Write(pair.Key);
             writer.Write("]("u8);
-            writer.Write(TagsCommon.SlugifyTag(pair.Key));
+            writer.Write(TagsCommon.SlugifyTag(pair.Key, indexFile));
             writer.Write(".md) ("u8);
             Utf8StringWriter.WriteInt32(writer, pair.Value.Count);
             writer.Write(")\n"u8);
@@ -205,11 +221,14 @@ public sealed class TagsPlugin : IBuildDiscoverPlugin
     /// <param name="writer">Target sink.</param>
     /// <param name="tag">UTF-8 tag display name.</param>
     /// <param name="pages">Pages carrying the tag.</param>
-    private static void WriteTagMarkdown(IBufferWriter<byte> writer, byte[] tag, List<(byte[] Url, byte[] Title)> pages)
+    /// <param name="indexLink">URL-escaped filename of the synthetic landing page.</param>
+    private static void WriteTagMarkdown(IBufferWriter<byte> writer, byte[] tag, List<(byte[] Url, byte[] Title)> pages, string indexLink)
     {
         writer.Write("# Tag: "u8);
         writer.Write(tag);
-        writer.Write("\n\n[All tags](index.md)\n\n"u8);
+        writer.Write("\n\n[All tags]("u8);
+        Utf8StringWriter.Write(writer, indexLink);
+        writer.Write(")\n\n"u8);
         for (var i = 0; i < pages.Count; i++)
         {
             var (url, title) = pages[i];

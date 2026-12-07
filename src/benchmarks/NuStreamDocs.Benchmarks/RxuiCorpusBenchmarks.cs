@@ -51,16 +51,8 @@ public class RxuiCorpusBenchmarks
     /// <summary>Resolves the documentation fixture from the benchmark environment.</summary>
     /// <exception cref="InvalidOperationException">The configured docs directory is missing or invalid.</exception>
     [GlobalSetup]
-    public void GlobalSetup()
-    {
-        var root = Environment.GetEnvironmentVariable(DocsRootEnvironmentVariable);
-        if (string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root) || !Directory.Exists(root))
-        {
-            throw new InvalidOperationException($"Set {DocsRootEnvironmentVariable} to the absolute path of a ReactiveUI website docs directory.");
-        }
-
-        _inputRoot = root;
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void GlobalSetup() => _inputRoot = ResolveDocsRoot();
 
     /// <summary>Allocates a fresh per-iteration output directory.</summary>
     [IterationSetup]
@@ -77,6 +69,12 @@ public class RxuiCorpusBenchmarks
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     [GlobalCleanup]
     public void GlobalCleanup() => TryDelete(_outputRoot);
+
+    /// <summary>Builds only the navigation tree from the configured documentation checkout.</summary>
+    /// <returns>The number of children at the root.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int BuildNavigationTree() => NavTreeBuilder.Build(_inputRoot, NavOptions.Default).Children.Length;
 
     /// <summary>Baseline: pure render + write, no plugins.</summary>
     /// <returns>Pages processed.</returns>
@@ -233,6 +231,20 @@ public class RxuiCorpusBenchmarks
             .UseSphinxInventory(registry)
             .UsePlugin(new IconShortcodePlugin(iconResolver))
             .BuildAsync();
+    }
+
+    /// <summary>Finds the explicitly configured real-site input.</summary>
+    /// <returns>The absolute path of the docs directory.</returns>
+    /// <exception cref="InvalidOperationException">The configured docs directory is missing or invalid.</exception>
+    internal static DirectoryPath ResolveDocsRoot()
+    {
+        var root = Environment.GetEnvironmentVariable(DocsRootEnvironmentVariable);
+        if (string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root) || !Directory.Exists(root))
+        {
+            throw new InvalidOperationException($"Set {DocsRootEnvironmentVariable} to the absolute path of a ReactiveUI website docs directory.");
+        }
+
+        return root;
     }
 
     /// <summary>Best-effort recursive directory delete.</summary>

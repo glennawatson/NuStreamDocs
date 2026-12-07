@@ -26,11 +26,12 @@ internal sealed class LoopbackHttpServer : IAsyncDisposable
     /// <summary>Initializes a new instance of the <see cref="LoopbackHttpServer"/> class.</summary>
     /// <param name="requestCount">Number of requests to serve.</param>
     /// <param name="responseBody">Body returned by each request.</param>
-    internal LoopbackHttpServer(int requestCount, string responseBody)
+    /// <param name="status">HTTP response status.</param>
+    internal LoopbackHttpServer(int requestCount, string responseBody, HttpStatusCode status = HttpStatusCode.OK)
     {
         _listener.Start();
         Endpoint = $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/content";
-        Requests = ServeAsync(_listener, requestCount, Encoding.UTF8.GetBytes(responseBody), _shutdown.Token);
+        Requests = ServeAsync(_listener, requestCount, Encoding.UTF8.GetBytes(responseBody), status, _shutdown.Token);
     }
 
     /// <summary>Gets the local endpoint served by the fixture.</summary>
@@ -62,16 +63,18 @@ internal sealed class LoopbackHttpServer : IAsyncDisposable
     /// <param name="listener">Started loopback listener.</param>
     /// <param name="requestCount">Number of requests to serve.</param>
     /// <param name="body">Response bytes.</param>
+    /// <param name="status">Status sent before the response bytes.</param>
     /// <param name="cancellationToken">Token that bounds request processing.</param>
     /// <returns>Request headers in arrival order.</returns>
     private static async Task<Dictionary<string, string>[]> ServeAsync(
         TcpListener listener,
         int requestCount,
         byte[] body,
+        HttpStatusCode status,
         CancellationToken cancellationToken)
     {
         var headers = Encoding.ASCII.GetBytes(
-            $"HTTP/1.1 200 OK\r\nContent-Length: {body.Length}\r\nConnection: close\r\nSet-Cookie: loader=session; Path=/\r\n\r\n");
+            $"HTTP/1.1 {(int)status} {status}\r\nContent-Length: {body.Length}\r\nConnection: close\r\nSet-Cookie: loader=session; Path=/\r\n\r\n");
         var requests = new Dictionary<string, string>[requestCount];
         for (var i = 0; i < requests.Length; i++)
         {

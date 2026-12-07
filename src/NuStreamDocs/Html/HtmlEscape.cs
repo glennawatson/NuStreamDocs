@@ -3,9 +3,9 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text;
-using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Html;
 
@@ -66,36 +66,9 @@ public static class HtmlEscape
     /// </summary>
     /// <param name="source">UTF-16 input span.</param>
     /// <param name="writer">UTF-8 sink.</param>
-    public static void EscapeText(in ReadOnlySpan<char> source, IBufferWriter<byte> writer)
-    {
-        if (source.IsEmpty)
-        {
-            return;
-        }
-
-        var cursor = source;
-        while (!cursor.IsEmpty)
-        {
-            var idx = cursor.IndexOfAny(EscapeChars);
-            switch (idx)
-            {
-                case < 0:
-                    {
-                        EncodeUtf8(cursor, writer);
-                        return;
-                    }
-
-                case > 0:
-                    {
-                        EncodeUtf8(cursor[..idx], writer);
-                        break;
-                    }
-            }
-
-            WriteEntity((byte)cursor[idx], writer);
-            cursor = cursor[(idx + 1)..];
-        }
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void EscapeText(in ReadOnlySpan<char> source, IBufferWriter<byte> writer) =>
+        WriteEscapedChars(source, writer, preserveEntities: true);
 
     /// <summary>Writes <paramref name="source"/> to <paramref name="writer"/>, escaping only <c>&amp;</c> and <c>"</c> for use inside a double-quoted HTML attribute value.</summary>
     /// <param name="source">UTF-8 input span.</param>
@@ -157,6 +130,40 @@ public static class HtmlEscape
             }
 
             WriteEntity(cursor[idx], writer);
+            cursor = cursor[(idx + 1)..];
+        }
+    }
+
+    /// <summary>Encodes UTF-16 text directly to UTF-8, optionally preserving existing entity references.</summary>
+    /// <param name="source">Characters to encode.</param>
+    /// <param name="writer">UTF-8 sink.</param>
+    /// <param name="preserveEntities">False for raw values such as filenames, whose ampersands are always literal.</param>
+    internal static void WriteEscapedChars(in ReadOnlySpan<char> source, IBufferWriter<byte> writer, bool preserveEntities)
+    {
+        var cursor = source;
+        while (!cursor.IsEmpty)
+        {
+            var idx = cursor.IndexOfAny(EscapeChars);
+            if (idx < 0)
+            {
+                EncodeUtf8(cursor, writer);
+                return;
+            }
+
+            if (preserveEntities && cursor[idx] == '&' && IsEntityReference(cursor[idx..], out var length))
+            {
+                var end = idx + length;
+                EncodeUtf8(cursor[..end], writer);
+                cursor = cursor[end..];
+                continue;
+            }
+
+            if (idx > 0)
+            {
+                EncodeUtf8(cursor[..idx], writer);
+            }
+
+            WriteEntity((byte)cursor[idx], writer);
             cursor = cursor[(idx + 1)..];
         }
     }
@@ -307,8 +314,14 @@ public static class HtmlEscape
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void EncodeUtf8(in ReadOnlySpan<char> chars, IBufferWriter<byte> writer)
     {
-        var maxBytes = Encoding.UTF8.GetMaxByteCount(chars.Length);
-        var dst = writer.GetSpan(maxBytes);
+        if (writer is ArrayBufferWriter<byte> buffer && buffer.FreeCapacity >= chars.Length
+            && Encoding.UTF8.TryGetBytes(chars, buffer.GetSpan(chars.Length), out var available))
+        {
+            buffer.Advance(available);
+            return;
+        }
+
+        var dst = writer.GetSpan(Encoding.UTF8.GetByteCount(chars));
         var written = Encoding.UTF8.GetBytes(chars, dst);
         writer.Advance(written);
     }
@@ -344,10 +357,12 @@ public static class HtmlEscape
         };
 
     /// <summary>Returns true when <paramref name="cursor"/> begins with a well-formed HTML entity reference.</summary>
-    /// <param name="cursor">UTF-8 span starting at the candidate <c>&amp;</c>.</param>
+    /// <typeparam name="T">Byte or UTF-16 character.</typeparam>
+    /// <param name="cursor">Span starting at the candidate <c>&amp;</c>.</param>
     /// <param name="length">Length of the matched reference (including the trailing <c>;</c>) on success.</param>
     /// <returns>True when a reference shape was matched.</returns>
-    private static bool IsEntityReference(ReadOnlySpan<byte> cursor, out int length)
+    private static bool IsEntityReference<T>(ReadOnlySpan<T> cursor, out int length)
+        where T : unmanaged, IBinaryInteger<T>
     {
         length = 0;
         if (cursor.Length < 3)
@@ -355,10 +370,10 @@ public static class HtmlEscape
             return false;
         }
 
-        var bodyEnd = cursor[1] is (byte)'#'
+        var bodyEnd = cursor[1] == T.CreateTruncating('#')
             ? ScanNumericEntityBody(cursor)
             : ScanNamedEntityBody(cursor);
-        if (bodyEnd < 0 || bodyEnd >= cursor.Length || cursor[bodyEnd] is not (byte)';')
+        if ((uint)bodyEnd >= (uint)cursor.Length || cursor[bodyEnd] != T.CreateTruncating(';'))
         {
             return false;
         }
@@ -368,12 +383,14 @@ public static class HtmlEscape
     }
 
     /// <summary>Scans the body of <c>&amp;#dddd</c> / <c>&amp;#xhhhh</c> and returns the end offset (position of the expected <c>;</c>) or -1 on no match.</summary>
-    /// <param name="cursor">Candidate starting with <c>&amp;#</c> and at least one more byte.</param>
+    /// <typeparam name="T">Byte or UTF-16 character.</typeparam>
+    /// <param name="cursor">Candidate starting with <c>&amp;#</c> and at least one more character.</param>
     /// <returns>End offset, or -1.</returns>
-    private static int ScanNumericEntityBody(ReadOnlySpan<byte> cursor)
+    private static int ScanNumericEntityBody<T>(ReadOnlySpan<T> cursor)
+        where T : unmanaged, IBinaryInteger<T>
     {
         var i = 2;
-        var hex = cursor[i] is (byte)'x' or (byte)'X';
+        var hex = cursor[i] == T.CreateTruncating('x') || cursor[i] == T.CreateTruncating('X');
         if (hex)
         {
             i++;
@@ -382,8 +399,8 @@ public static class HtmlEscape
         var digitStart = i;
         while (i < cursor.Length)
         {
-            var b = cursor[i];
-            var isDigit = hex ? AsciiByteHelpers.IsAsciiHexDigit(b) : AsciiByteHelpers.IsAsciiDigit(b);
+            var character = (char)ushort.CreateTruncating(cursor[i]);
+            var isDigit = hex ? char.IsAsciiHexDigit(character) : char.IsAsciiDigit(character);
             if (!isDigit)
             {
                 break;
@@ -396,18 +413,19 @@ public static class HtmlEscape
     }
 
     /// <summary>Scans the body of <c>&amp;name</c> and returns the end offset (position of the expected <c>;</c>) or -1 on no match.</summary>
-    /// <param name="cursor">Span starting at <c>&amp;</c>; <c>cursor[1]</c> is the candidate name lead byte.</param>
+    /// <typeparam name="T">Byte or UTF-16 character.</typeparam>
+    /// <param name="cursor">Span starting at <c>&amp;</c>; <c>cursor[1]</c> is the candidate name lead character.</param>
     /// <returns>End offset, or -1.</returns>
-    private static int ScanNamedEntityBody(ReadOnlySpan<byte> cursor)
+    private static int ScanNamedEntityBody<T>(ReadOnlySpan<T> cursor)
+        where T : unmanaged, IBinaryInteger<T>
     {
-        if (!AsciiByteHelpers.IsAsciiLetter(cursor[1]))
+        if (!char.IsAsciiLetter((char)ushort.CreateTruncating(cursor[1])))
         {
             return -1;
         }
 
         var i = 2;
-        while (i < cursor.Length
-               && (AsciiByteHelpers.IsAsciiLetter(cursor[i]) || AsciiByteHelpers.IsAsciiDigit(cursor[i])))
+        while (i < cursor.Length && char.IsAsciiLetterOrDigit((char)ushort.CreateTruncating(cursor[i])))
         {
             i++;
         }

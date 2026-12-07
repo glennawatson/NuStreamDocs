@@ -82,12 +82,7 @@ public sealed class ImagesPlugin : IBuildConfigurePlugin, IPagePostRenderPlugin,
             return;
         }
 
-        var pageDir = context.RelativePath.Directory;
-        ImagesHtmlRewriter.Rewrite(
-            context.Html,
-            _options,
-            srcBytes => ResolveDimensions(srcBytes, pageDir),
-            context.Output);
+        ImagesHtmlRewriter.Rewrite(context.Html, _options, this, Path.GetDirectoryName(context.RelativePath.AsSpan()), context.Output);
     }
 
     /// <inheritdoc/>
@@ -136,7 +131,7 @@ public sealed class ImagesPlugin : IBuildConfigurePlugin, IPagePostRenderPlugin,
     /// <returns>Canonical full path inside <paramref name="inputRoot"/>, or <c>null</c> when unresolvable or outside root.</returns>
     internal static string? ResolveCandidateFilePath(
         in DirectoryPath inputRoot,
-        in DirectoryPath pageDir,
+        ReadOnlySpan<char> pageDir,
         ReadOnlySpan<byte> srcBytes)
     {
         if (inputRoot.IsEmpty)
@@ -151,13 +146,22 @@ public sealed class ImagesPlugin : IBuildConfigurePlugin, IPagePostRenderPlugin,
         }
 
         var decoded = Uri.UnescapeDataString(Encoding.UTF8.GetString(cleanSpan));
-        var normalizedRel = decoded.TrimStart('/');
-        var baseDir = decoded.StartsWith('/') || pageDir.IsEmpty
-            ? inputRoot.Value
-            : Path.Combine(inputRoot.Value, pageDir.Value);
+        var directory = decoded.StartsWith('/') ? default : pageDir;
+        return ResolveLocalImagePath(inputRoot, directory, decoded.AsSpan().TrimStart('/'));
+    }
 
+    /// <summary>Resolves a decoded filesystem path only when its destination remains inside the input root.</summary>
+    /// <param name="inputRoot">Configured documentation root.</param>
+    /// <param name="directory">Page directory for a relative image.</param>
+    /// <param name="imagePath">Native path of the image after URL normalization.</param>
+    /// <returns>The full image path, or <see langword="null"/> outside the root.</returns>
+    internal static string? ResolveLocalImagePath(in DirectoryPath inputRoot, ReadOnlySpan<char> directory, ReadOnlySpan<char> imagePath)
+    {
         var fullRoot = Path.GetFullPath(inputRoot.Value);
-        var fullCandidate = Path.GetFullPath(Path.Combine(baseDir, normalizedRel));
+        var root = Path.IsPathRooted(directory) ? default : inputRoot.AsSpan();
+        var fullCandidate = Path.GetFullPath(Path.IsPathRooted(imagePath)
+            ? imagePath.ToString()
+            : Path.Join(root, directory, imagePath));
         if (!fullCandidate.StartsWith(fullRoot, StringComparison.Ordinal))
         {
             return null;
@@ -170,6 +174,18 @@ public sealed class ImagesPlugin : IBuildConfigurePlugin, IPagePostRenderPlugin,
             : null;
     }
 
+    /// <summary>Resolves cached dimensions for <paramref name="srcBytes"/> relative to <paramref name="pageDir"/>.</summary>
+    /// <param name="srcBytes">UTF-8 <c>src</c> bytes.</param>
+    /// <param name="pageDir">Page directory relative to input root.</param>
+    /// <returns>Cached <see cref="ImageDimensions"/> or <c>null</c>.</returns>
+    internal ImageDimensions? ResolveDimensions(ReadOnlySpan<byte> srcBytes, ReadOnlySpan<char> pageDir)
+    {
+        var resolvedPath = ResolveCandidateFilePath(_inputRoot, pageDir, srcBytes);
+        return resolvedPath is null
+            ? null
+            : _dimensionCache.GetOrAdd(resolvedPath, ProbeFileDimensions);
+    }
+
     /// <summary>Strips <c>?query</c> and <c>#fragment</c> suffixes from a URI byte span.</summary>
     /// <param name="src">Raw <c>src</c> bytes.</param>
     /// <returns>Path portion only.</returns>
@@ -177,17 +193,5 @@ public sealed class ImagesPlugin : IBuildConfigurePlugin, IPagePostRenderPlugin,
     {
         var query = src.IndexOfAny((byte)'?', (byte)'#');
         return query < 0 ? src : src[..query];
-    }
-
-    /// <summary>Resolves cached dimensions for <paramref name="srcBytes"/> relative to <paramref name="pageDir"/>.</summary>
-    /// <param name="srcBytes">UTF-8 <c>src</c> bytes.</param>
-    /// <param name="pageDir">Page directory relative to input root.</param>
-    /// <returns>Cached <see cref="ImageDimensions"/> or <c>null</c>.</returns>
-    private ImageDimensions? ResolveDimensions(ReadOnlySpan<byte> srcBytes, in DirectoryPath pageDir)
-    {
-        var resolvedPath = ResolveCandidateFilePath(_inputRoot, pageDir, srcBytes);
-        return resolvedPath is null
-            ? null
-            : _dimensionCache.GetOrAdd(resolvedPath, ProbeFileDimensions);
     }
 }

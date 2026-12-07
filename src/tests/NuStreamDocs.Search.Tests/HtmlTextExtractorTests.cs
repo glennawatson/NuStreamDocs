@@ -179,6 +179,44 @@ public class HtmlTextExtractorTests
             },
             iter: 256);
 
+    /// <summary>Adjacent whitespace collapses to one space without changing long words in headings or body text.</summary>
+    /// <param name="cancellationToken">Cancellation for the generated inputs.</param>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void ProseAndHeadingsNormalizeWhitespaceAcrossLongRuns(CancellationToken cancellationToken) =>
+        Gen.Select(Gen.Int[245, 520], Gen.OneOf(" ", "  ", " \t ", "\r\n", "\n  "), Gen.Bool)
+            .Sample(
+                sample =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var (length, delimiter, splitMarkup) = sample;
+                    var lead = new string('a', length);
+                    var middle = splitMarkup ? "<em>two words</em>" : "two words";
+                    var (body, title) = Extract(Encoding.UTF8.GetBytes($"<h1>{lead}{delimiter}{middle}{delimiter}é</h1> end"));
+                    var normalized = $"{lead} two words é";
+                    return title == normalized && body == $"{normalized} end";
+                },
+                seed: "0000007mYRGG",
+                iter: 256);
+
+    /// <summary>Single-letter tags with and without attributes preserve the visible text.</summary>
+    /// <param name="cancellationToken">Cancellation for the generated inputs.</param>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void ShortTagsPreserveTheHeadingAndVisibleText(CancellationToken cancellationToken) =>
+        Gen.Select(Gen.OneOf("a", "B", "h", "i", "p", "Q", "s"), Gen.Bool, Gen.Int[0, 10_000]).Sample(
+            sample =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (tag, withAttribute, id) = sample;
+                var opening = withAttribute ? $"<{tag} data-note='left > right'>" : $"<{tag}>";
+                var heading = $"Édition {id}";
+                var source = $"{opening}before</{tag}> <h1>{heading} {opening}body</{tag}></h1><script>hidden</script> after";
+                var (text, title) = Extract(Encoding.UTF8.GetBytes(source));
+                return title == $"{heading} body" && text == $"before {heading} body after";
+            },
+            iter: 128);
+
     /// <summary>Convenience: extract and decode.</summary>
     /// <param name="html">UTF-8 HTML.</param>
     /// <returns>Tuple of decoded body text and title string.</returns>

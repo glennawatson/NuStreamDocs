@@ -24,8 +24,8 @@ Tests use Microsoft Testing Platform + TUnit (configured in
 
 ## Engineering rules
 
-Code under `src/` (excluding `src/tests/**`) follows every rule below.
-Test projects relax the allocation rules but keep the style rules.
+Production code under `src/` follows every rule below. Test and benchmark
+projects relax the allocation rules but keep the style rules.
 
 ### Architecture
 
@@ -39,7 +39,7 @@ Test projects relax the allocation rules but keep the style rules.
   fragments and JSON property names.
 - **`string` has no place in this codebase — public, internal, or
   private.** Every text parameter, field, return value, and local in
-  production code (`src/` outside test projects) must be one of:
+  production code must be one of:
   - `byte[]` / `ReadOnlySpan<byte>` / `ReadOnlyMemory<byte>` for UTF-8
     text (the default — parse, render, emit all flow as bytes).
   - One of the project's purpose-built path/URL structs:

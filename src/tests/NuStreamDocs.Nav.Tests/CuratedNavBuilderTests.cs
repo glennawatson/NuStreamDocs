@@ -24,6 +24,24 @@ public class CuratedNavBuilderTests
     /// <summary>The GuideTitle fixture value.</summary>
     private const string GuideTitle = "Guide";
 
+    /// <summary>A default entry has no children or path and is skipped even inside a section.</summary>
+    /// <returns>The record and navigation tree checks.</returns>
+    [Test]
+    public async Task DefaultEntryIsPrintableAndSkipped()
+    {
+        NavEntry empty = default;
+        var leaf = empty with { Path = "https://example.test/guide"u8.ToArray() };
+        var section = empty with { Children = [empty, leaf] };
+        using var fixture = TempDocsTree.Create();
+        var root = CuratedNavBuilder.Build(fixture.Root, [empty, section]);
+
+        await Assert.That(empty.IsSection).IsFalse();
+        await Assert.That(empty.ToString()).Contains("IsSection = False");
+        await Assert.That(root.Children).HasSingleItem();
+        await Assert.That(root.Children[0].Children).HasSingleItem();
+        await Assert.That(root.Children[0].Children[0].IsSection).IsFalse();
+    }
+
     /// <summary>Curated entries fed via <see cref="NavOptions.CuratedEntries"/> drive the rendered tree instead of the directory walk.</summary>
     /// <returns>Async test.</returns>
     [Test]

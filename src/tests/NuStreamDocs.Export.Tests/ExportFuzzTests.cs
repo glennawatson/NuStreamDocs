@@ -21,8 +21,102 @@ public class ExportFuzzTests
     /// <summary>Number of generated builds writing a print file.</summary>
     private const int PrintSamples = 24;
 
+    /// <summary>Number of chapters in the large export case.</summary>
+    private const int LargeChapterCount = 300;
+
+    /// <summary>Longer than the stack path buffer.</summary>
+    private const int LongPathLength = 1200;
+
     /// <summary>Fixed seed for matching cases across target frameworks.</summary>
     private const string Seed = "0000007mYRGG";
+
+    /// <summary>Long mixed and non-ASCII paths produce the same ASCII anchors as short paths.</summary>
+    /// <returns>The normalized anchor assertions.</returns>
+    [Test]
+    public async Task LongSectionNamesPreserveWordsAndRootFallback()
+    {
+        var longWord = new string('A', LongPathLength);
+        var allDelimiters = new string('雪', LongPathLength);
+        await Assert.That(Encoding.ASCII.GetString(ExportHtmlExtractor.BuildSectionId($"{longWord}__9.MD")))
+            .IsEqualTo($"nd-page-{longWord.ToLowerInvariant()}-9");
+        await Assert.That(Encoding.ASCII.GetString(ExportHtmlExtractor.BuildSectionId(allDelimiters))).IsEqualTo("nd-page-root");
+        var html = Encoding.UTF8.GetBytes($"<article><h1> <em>{longWord}</em> ¶ </h1></article>");
+        var chapter = ExportHtmlExtractor.Extract("page.md", [.. "page.html"u8], html);
+        await Assert.That(Encoding.UTF8.GetString(chapter.Title)).IsEqualTo(longWord);
+    }
+
+    /// <summary>A large guide keeps its first and last chapter names through the export.</summary>
+    /// <param name="cancellationToken">Cancellation for writing the complete guide.</param>
+    /// <returns>The output assertions.</returns>
+    [Test]
+    public async Task LargeGuideKeepsChapterAnchors(CancellationToken cancellationToken)
+    {
+        var directory = Directory.CreateTempSubdirectory("nstd-export-large-");
+        try
+        {
+            var plugin = new ExportPlugin();
+            await plugin.ConfigureAsync(new(default, directory.FullName, [], new()), cancellationToken);
+            for (var i = 1; i <= LargeChapterCount; i++)
+            {
+                Scan(plugin, $"manual/{i}.md", $"<article><h1>Chapter {i}</h1></article>");
+            }
+
+            await plugin.FinalizeAsync(new(directory.FullName, []), cancellationToken);
+            var text = await File.ReadAllTextAsync(Path.Combine(directory.FullName, "print.html"), cancellationToken);
+            await Assert.That(text).Contains("id=\"nd-page-manual-1\">\n<h1>Chapter 1</h1>");
+            await Assert.That(text).Contains($"id=\"nd-page-manual-{LargeChapterCount}\">\n<h1>Chapter {LargeChapterCount}</h1>");
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    /// <summary>Distinct chapter routes with the same normalized text keep distinct, stable link targets.</summary>
+    /// <param name="cancellationToken">Cancellation for the export.</param>
+    /// <returns>The generated print documents and link assertions.</returns>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task CollidingChapterAnchorsKeepBothRoutes(CancellationToken cancellationToken) =>
+        Gen.Select(Gen.String[Gen.Char.AlphaNumeric, 1, NameLength], Gen.Bool, Gen.Bool).SampleAsync(
+            async (name, nestedFirst, directoryUrls) =>
+            {
+                var directory = Directory.CreateTempSubdirectory("nstd-export-links-");
+                try
+                {
+                    var plugin = new ExportPlugin();
+                    await plugin.ConfigureAsync(new(default, directory.FullName, [], new()) { UseDirectoryUrls = directoryUrls }, cancellationToken);
+                    var flat = $"guide-{name}";
+                    var nested = $"guide/{name}";
+                    if (nestedFirst)
+                    {
+                        Scan(plugin, $"{nested}.md", "<article><p>Nested</p></article>");
+                    }
+
+                    Scan(plugin, $"{flat}.md", "<article><p>Flat</p></article>");
+                    if (!nestedFirst)
+                    {
+                        Scan(plugin, $"{nested}.md", "<article><p>Nested</p></article>");
+                    }
+
+                    var extension = directoryUrls ? "/" : ".html";
+                    Scan(plugin, "index.md", $"<article><a href=\"{flat}{extension}\">Flat link</a><a href=\"{nested}{extension}\">Nested link</a></article>");
+                    await plugin.FinalizeAsync(new(directory.FullName, []), cancellationToken);
+                    var html = await File.ReadAllTextAsync(Path.Combine(directory.FullName, "print.html"), cancellationToken);
+                    var first = $"nd-page-{flat.ToLowerInvariant()}";
+                    await Assert.That(html).Contains($"id=\"{first}\">\n<p>Flat</p>");
+                    await Assert.That(html).Contains($"href=\"#{first}\">Flat link");
+                    await Assert.That(html).Contains($"id=\"{first}--2\">\n<p>Nested</p>");
+                    await Assert.That(html).Contains($"href=\"#{first}--2\">Nested link");
+                }
+                finally
+                {
+                    directory.Delete(true);
+                }
+            },
+            seed: Seed,
+            iter: PrintSamples,
+            threads: 1);
 
     /// <summary>Article or body extraction starts after the real closing angle, not a quoted attribute value.</summary>
     [Test]

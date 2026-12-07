@@ -35,6 +35,46 @@ public sealed class ImagesPluginTests
     /// <summary>Gets the UTF-8 bytes of <see cref="SampleImgTag"/>.</summary>
     private static ReadOnlySpan<byte> SampleImgBytes => "<img src=\"a.png\">"u8;
 
+    /// <summary>Resolves an absolute page directory, site-root URL and native image path without losing the configured root.</summary>
+    /// <param name="cancellationToken">Cancels creating the image and configuring the plugin.</param>
+    /// <returns>The published image dimension checks.</returns>
+    [Test]
+    public async Task AbsolutePageAndImagePathsRespectTheInputRoot(CancellationToken cancellationToken)
+    {
+        const string ImageName = "native-image.png";
+        const string MediaDirectory = "media";
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var media = root.CreateSubdirectory(MediaDirectory);
+            var file = Path.Combine(media.FullName, ImageName);
+            await File.WriteAllBytesAsync(file, BannerPngBytes, cancellationToken);
+            await Assert.That(ImagesPlugin.ResolveLocalImagePath(root.FullName, MediaDirectory, ImageName)).IsEqualTo(file);
+            await Assert.That(ImagesPlugin.ResolveLocalImagePath(root.FullName, MediaDirectory, file)).IsEqualTo(file);
+            var sibling = Path.Combine(root.Parent!.FullName, ImageName);
+            await Assert.That(ImagesPlugin.ResolveLocalImagePath(root.FullName, MediaDirectory, sibling)).IsNull();
+            ImagesPlugin plugin = new();
+            await plugin.ConfigureAsync(new(root.FullName, default, [], new()), cancellationToken);
+            var page = Path.Combine(media.FullName, IndexMarkdownName);
+            bool PublishesDimensions(string src)
+            {
+                ArrayBufferWriter<byte> output = new();
+                plugin.PostRender(new(page, default, Encoding.UTF8.GetBytes($"<img src=\"{src}\">"), output));
+                return output.WrittenSpan.IndexOf("width=\"800\" height=\"450\""u8) >= 0;
+            }
+
+            await Assert.That(PublishesDimensions(ImageName)).IsTrue();
+            await Assert.That(PublishesDimensions($"/{MediaDirectory}/{ImageName}")).IsTrue();
+
+            // A leading slash is a site URL; drive-qualified paths retain native path semantics.
+            await Assert.That(PublishesDimensions(Uri.EscapeDataString(file))).IsEqualTo(!file.StartsWith('/'));
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
     /// <summary>Verifies an end-to-end <see cref="DocBuilder"/> build injects dimensions, eager/lazy loading, async decoding, figure captions, and stylesheet assets.</summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A task representing the asynchronous test.</returns>
@@ -235,9 +275,10 @@ public sealed class ImagesPluginTests
     }
 
     /// <summary>Verifies <see cref="ImagesHtmlRewriter"/> handles figure nesting, self-closing tags, quoted brackets, remote URIs, and pre-existing attributes.</summary>
+    /// <param name="cancellationToken">Cancels fixture creation and plugin configuration.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task ImagesHtmlRewriter_CoversFigureNestingQuotesSelfClosingAndRemoteSources()
+    public async Task ImagesHtmlRewriter_CoversFigureNestingQuotesSelfClosingAndRemoteSources(CancellationToken cancellationToken)
     {
         var html = """
             <figure><img src="a.png" title='Already in figure' alt="a > b" /></figure>
@@ -252,33 +293,34 @@ public sealed class ImagesPluginTests
             <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
             <img alt="no-src" data-width="5" bad=unquoted bareflag>
             <img alt="no-src" end=bare>
-            """u8;
+            """u8.ToArray();
 
         var buf = new ArrayBufferWriter<byte>();
-        ImagesHtmlRewriter.Rewrite(
-            html,
-            ImagesOptions.Default,
-            static _ => new(BannerWidth, BannerHeight),
-            buf);
+        var input = Directory.CreateTempSubdirectory();
+        try
+        {
+            await File.WriteAllBytesAsync(Path.Combine(input.FullName, "a.png"), BannerPngBytes, cancellationToken);
+            ImagesPlugin plugin = new();
+            await plugin.ConfigureAsync(new(input.FullName, default, [], new()), cancellationToken);
+            plugin.PostRender(new(IndexMarkdownName, default, html, buf));
+        }
+        finally
+        {
+            input.Delete(true);
+        }
 
         var result = Encoding.UTF8.GetString(buf.WrittenSpan);
         await Assert.That(result).Contains("width=\"800\" height=\"450\" loading=\"lazy\" decoding=\"async\" />");
         await Assert.That(result).DoesNotContain("<figure class=\"nd-figure\">");
 
         var unclosedTagBuf = new ArrayBufferWriter<byte>();
-        ImagesHtmlRewriter.Rewrite(
-            "<img src=\"a.png\" alt=\"unclosed"u8,
-            ImagesOptions.Default.WithoutLazyLoading().WithoutAsyncDecoding().WithoutDimensions(),
-            static _ => null,
-            unclosedTagBuf);
+        new ImagesPlugin(ImagesOptions.Default.WithoutLazyLoading().WithoutAsyncDecoding().WithoutDimensions())
+            .PostRender(new(IndexMarkdownName, default, "<img src=\"a.png\" alt=\"unclosed"u8, unclosedTagBuf));
         await Assert.That(Encoding.UTF8.GetString(unclosedTagBuf.WrittenSpan)).IsEqualTo("<img src=\"a.png\" alt=\"unclosed");
 
         var mutedBuf = new ArrayBufferWriter<byte>();
-        ImagesHtmlRewriter.Rewrite(
-            "<img src=\"\" width title=>"u8,
-            ImagesOptions.Default.WithoutLazyLoading().WithoutAsyncDecoding(),
-            static _ => null,
-            mutedBuf);
+        new ImagesPlugin(ImagesOptions.Default.WithoutLazyLoading().WithoutAsyncDecoding())
+            .PostRender(new(IndexMarkdownName, default, "<img src=\"\" width title=>"u8, mutedBuf));
         await Assert.That(Encoding.UTF8.GetString(mutedBuf.WrittenSpan)).IsEqualTo("<img src=\"\" width title=>");
     }
 }

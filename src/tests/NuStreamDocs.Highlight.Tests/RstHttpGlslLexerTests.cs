@@ -2,6 +2,8 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Text;
+using CsCheck;
 using NuStreamDocs.Highlight.Languages.CFamily;
 using NuStreamDocs.Highlight.Languages.Markup;
 using NuStreamDocs.Highlight.Languages.Misc;
@@ -11,6 +13,27 @@ namespace NuStreamDocs.Highlight.Tests;
 /// <summary>Smoke tests for the RST / HTTP / GLSL / HLSL lexers.</summary>
 public class RstHttpGlslLexerTests
 {
+    /// <summary>Request methods, status lines and header names keep their separate token classes.</summary>
+    /// <returns>The generated syntax checks.</returns>
+    [Test]
+    public async Task GeneratedHttpMessagesClassifyRequestAndResponseLines()
+    {
+        const int Samples = 64;
+        const int MaximumWord = 18;
+        var word = Gen.String[Gen.Char['a', 'z'], 1, MaximumWord];
+        await Gen.Select(Gen.OneOf("GET", "POST", "PUT", "DELETE"), word, Gen.Bool).SampleAsync(
+            static async (method, part, response) =>
+            {
+                var line = response ? $"HTTP/1.1 200 {part}" : $"{method} /api/{part} HTTP/1.1";
+                var header = $"X-{part}";
+                var rendered = HttpLexer.Instance.Render(Encoding.UTF8.GetBytes($"{line}\n{header}: {part}\n"));
+                await Assert.That(rendered).Contains($"<span class=\"k\">{line}</span>");
+                await Assert.That(rendered).Contains($"<span class=\"na\">{header}</span>");
+            },
+            iter: Samples,
+            threads: 1);
+    }
+
     /// <summary>RST classifies <c>..</c> directives at line start.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

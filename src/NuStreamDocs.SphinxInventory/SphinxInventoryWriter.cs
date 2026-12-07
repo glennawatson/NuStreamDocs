@@ -4,7 +4,7 @@
 
 using System.Buffers;
 using System.IO.Compression;
-using System.Text;
+using NuStreamDocs.Autorefs;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.SphinxInventory;
@@ -15,18 +15,15 @@ internal static class SphinxInventoryWriter
     /// <summary>Maximum staging space for small inventory entries.</summary>
     private const int CompressionBufferSize = 4096;
 
-    /// <summary>Gets header line 1 — Sphinx version marker (must be byte-exact).</summary>
-    private static ReadOnlySpan<byte> HeaderLine1 => "# Sphinx inventory version 2\n"u8;
-
-    /// <summary>Gets header prefix for the project line.</summary>
-    private static ReadOnlySpan<byte> HeaderProjectPrefix => "# Project: "u8;
+    /// <summary>Gets the fixed header bytes before the project name.</summary>
+    private static ReadOnlySpan<byte> HeaderPrefix => "# Sphinx inventory version 2\n# Project: "u8;
 
     /// <summary>Gets header prefix for the version line.</summary>
-    private static ReadOnlySpan<byte> HeaderVersionPrefix => "# Version: "u8;
+    private static ReadOnlySpan<byte> HeaderVersionPrefix => "\n# Version: "u8;
 
     /// <summary>Gets header line 4 — fixed string Sphinx tooling looks for verbatim.</summary>
     private static ReadOnlySpan<byte> HeaderCompressNote =>
-        "# The remainder of this file is compressed using zlib.\n"u8;
+        "\n# The remainder of this file is compressed using zlib.\n"u8;
 
     /// <summary>Gets the per-entry middle field — <c>std:label</c> domain/role with priority <c>-1</c>.</summary>
     private static ReadOnlySpan<byte> EntryMiddle => " std:label -1 "u8;
@@ -37,11 +34,14 @@ internal static class SphinxInventoryWriter
     /// <summary>Writes the inventory file at <paramref name="outputPath"/>.</summary>
     /// <param name="outputPath">Absolute output path.</param>
     /// <param name="options">Header options (project, version, file name).</param>
-    /// <param name="entries">Snapshot from the autorefs registry — <c>(uid, href)</c> pairs.</param>
-    internal static void Write(in FilePath outputPath, SphinxInventoryOptions options, (byte[] Id, byte[] Url)[] entries)
+    /// <param name="registry">Registry to snapshot before writing the inventory.</param>
+    internal static void Write(in FilePath outputPath, SphinxInventoryOptions options, AutorefsRegistry registry)
     {
+        var entries = registry.CaptureReferences();
         _ = Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
-        using var stream = File.Create(outputPath);
+
+        // The header is written in one call and zlib buffers the body.
+        using FileStream stream = new(outputPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 0);
         WriteHeader(stream, options);
         WriteCompressedBody(stream, entries);
     }
@@ -51,51 +51,35 @@ internal static class SphinxInventoryWriter
     /// <param name="options">Header options.</param>
     private static void WriteHeader(Stream stream, SphinxInventoryOptions options)
     {
-        stream.Write(HeaderLine1);
-        stream.Write(HeaderProjectPrefix);
-        WriteUtf8Line(stream, options.ProjectName);
-        stream.Write(HeaderVersionPrefix);
-        WriteUtf8Line(stream, options.Version);
-        stream.Write(HeaderCompressNote);
-    }
-
-    /// <summary>Encodes <paramref name="value"/> as UTF-8 and appends a single newline.</summary>
-    /// <param name="stream">Output stream.</param>
-    /// <param name="value">Source string.</param>
-    private static void WriteUtf8Line(Stream stream, ApiCompatString value)
-    {
-        if (value.Value is { Length: > 0 } headerText)
-        {
-            var max = Encoding.UTF8.GetMaxByteCount(headerText.Length);
-            var buffer = ArrayPool<byte>.Shared.Rent(max);
-            try
-            {
-                var written = Encoding.UTF8.GetBytes(headerText, buffer);
-                stream.Write(buffer.AsSpan(0, written));
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(buffer);
-            }
-        }
-
-        stream.WriteByte((byte)'\n');
+        using var rental = PageBuilderPool.Rent(HeaderPrefix.Length + HeaderVersionPrefix.Length + HeaderCompressNote.Length);
+        var writer = rental.Writer;
+        writer.Write(HeaderPrefix);
+        Utf8StringWriter.Write(writer, options.ProjectName);
+        writer.Write(HeaderVersionPrefix);
+        Utf8StringWriter.Write(writer, options.Version);
+        writer.Write(HeaderCompressNote);
+        stream.Write(writer.WrittenSpan);
     }
 
     /// <summary>Writes every entry into <paramref name="stream"/>, zlib-compressed.</summary>
     /// <param name="stream">Output stream (the compressed bytes are written directly to it).</param>
     /// <param name="entries">Snapshot entries.</param>
-    private static void WriteCompressedBody(Stream stream, (byte[] Id, byte[] Url)[] entries)
+    private static void WriteCompressedBody(Stream stream, in AutorefsRegistry.ReferenceSnapshot entries)
     {
         using ZLibStream zlib = new(stream, CompressionLevel.Optimal, true);
         Span<byte> buffer = stackalloc byte[CompressionBufferSize];
         var bufferedBytes = 0;
         var middle = EntryMiddle;
         var trailer = EntryTrailer;
-        for (var i = 0; i < entries.Length; i++)
+        var count = entries.Count;
+        for (var i = 0; i < count; i++)
         {
-            var (name, url) = entries[i];
-            var entrySize = (long)name.Length + middle.Length + url.Length + trailer.Length;
+            var (nameBytes, pageBytes, fragmentBytes) = entries[i];
+            var name = nameBytes.Span;
+            var pageUrl = pageBytes.Span;
+            var fragment = fragmentBytes.Span;
+            var fragmentSize = fragment.IsEmpty ? 0 : 1L + fragment.Length;
+            var entrySize = (long)name.Length + middle.Length + pageUrl.Length + fragmentSize + trailer.Length;
             if (entrySize > buffer.Length - bufferedBytes)
             {
                 zlib.Write(buffer[..bufferedBytes]);
@@ -106,12 +90,18 @@ internal static class SphinxInventoryWriter
             {
                 zlib.Write(name);
                 zlib.Write(middle);
-                zlib.Write(url);
+                zlib.Write(pageUrl);
+                if (!fragment.IsEmpty)
+                {
+                    zlib.Write("#"u8);
+                    zlib.Write(fragment);
+                }
+
                 zlib.Write(trailer);
                 continue;
             }
 
-            WriteEntry(buffer[bufferedBytes..], name, middle, url, trailer);
+            WriteEntry(buffer[bufferedBytes..], name, middle, pageUrl, fragment, trailer);
             bufferedBytes += (int)entrySize;
         }
 
@@ -122,18 +112,29 @@ internal static class SphinxInventoryWriter
     /// <param name="destination">Remaining space.</param>
     /// <param name="name">UID.</param>
     /// <param name="middle">Delimiter, role, and priority.</param>
-    /// <param name="url">Resolved URL.</param>
+    /// <param name="pageUrl">Page URL.</param>
+    /// <param name="fragment">Optional fragment without its separator.</param>
     /// <param name="trailer">Display name field and line ending.</param>
     private static void WriteEntry(
         Span<byte> destination,
         ReadOnlySpan<byte> name,
         ReadOnlySpan<byte> middle,
-        ReadOnlySpan<byte> url,
+        ReadOnlySpan<byte> pageUrl,
+        ReadOnlySpan<byte> fragment,
         ReadOnlySpan<byte> trailer)
     {
         name.CopyTo(destination);
         middle.CopyTo(destination[name.Length..]);
-        url.CopyTo(destination[(name.Length + middle.Length)..]);
-        trailer.CopyTo(destination[(name.Length + middle.Length + url.Length)..]);
+        pageUrl.CopyTo(destination[(name.Length + middle.Length)..]);
+        var afterUrl = name.Length + middle.Length + pageUrl.Length;
+        if (!fragment.IsEmpty)
+        {
+            destination[afterUrl] = (byte)'#';
+            afterUrl++;
+            fragment.CopyTo(destination[afterUrl..]);
+            afterUrl += fragment.Length;
+        }
+
+        trailer.CopyTo(destination[afterUrl..]);
     }
 }

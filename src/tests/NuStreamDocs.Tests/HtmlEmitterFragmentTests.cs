@@ -40,11 +40,12 @@ public class HtmlEmitterFragmentTests
     [Test]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Emit_RawHtmlRuns_MatchIndividualLines(CancellationToken cancellationToken) =>
-        Gen.Select(Gen.Byte.Array[0, 64].Array[1, 24], Gen.Bool).Sample(
+        Gen.Select(Gen.Byte.Array[0, 64].Array[1, 24], Gen.Bool, Gen.OneOf("\r\n", "|", "\n"), Gen.Bool).Sample(
             sample =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var (lines, blank) = sample;
+                var (lines, blank, delimiter, mixed) = sample;
+                var separator = Encoding.UTF8.GetBytes(delimiter);
                 var source = new ArrayBufferWriter<byte>();
                 var expected = new ArrayBufferWriter<byte>();
                 var blocks = new BlockSpan[lines.Length + 1 + (blank ? 1 : 0)];
@@ -56,7 +57,7 @@ public class HtmlEmitterFragmentTests
                     var kind = (i & 1) is 0 ? BlockKind.HtmlBlock : BlockKind.HtmlBlockContent;
                     blocks[i] = new(kind, source.WrittenCount, line.Length, 0);
                     source.Write(line);
-                    source.Write("\r\n"u8);
+                    source.Write(mixed && (i & 1) == 0 ? "\n"u8 : separator);
                     expected.Write(line);
                     expected.Write("\n"u8);
                 }

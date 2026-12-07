@@ -35,26 +35,11 @@ internal static class WhitespaceSplitter
         return result;
     }
 
-    /// <summary>Counts the number of non-empty tokens in <paramref name="source"/>.</summary>
-    /// <param name="source">Source bytes.</param>
-    /// <returns>Token count.</returns>
-    private static int CountTokens(ReadOnlySpan<byte> source)
-    {
-        var count = 0;
-        var rest = source;
-        while (TryNextToken(ref rest, out _))
-        {
-            count++;
-        }
-
-        return count;
-    }
-
     /// <summary>Advances <paramref name="rest"/> past leading whitespace and yields the next non-empty token.</summary>
     /// <param name="rest">Remaining bytes; updated in place to point past the yielded token.</param>
     /// <param name="token">The yielded token (empty when no more tokens).</param>
     /// <returns>True when a token was produced; false at end of input.</returns>
-    private static bool TryNextToken(ref ReadOnlySpan<byte> rest, out ReadOnlySpan<byte> token)
+    internal static bool TryNextToken(ref ReadOnlySpan<byte> rest, out ReadOnlySpan<byte> token)
     {
         var start = rest.IndexOfAnyExcept(SpaceOrTab);
         if (start < 0)
@@ -76,5 +61,20 @@ internal static class WhitespaceSplitter
         token = trimmed[..end];
         rest = trimmed[end..];
         return true;
+    }
+
+    /// <summary>Counts the number of non-empty tokens in <paramref name="source"/>.</summary>
+    /// <param name="source">Source bytes.</param>
+    /// <returns>Token count.</returns>
+    private static int CountTokens(ReadOnlySpan<byte> source)
+    {
+        var count = 0;
+        var rest = source;
+        while (TryNextToken(ref rest, out _))
+        {
+            count++;
+        }
+
+        return count;
     }
 }
