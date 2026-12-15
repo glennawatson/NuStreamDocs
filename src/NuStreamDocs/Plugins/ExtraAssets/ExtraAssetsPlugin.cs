@@ -4,6 +4,7 @@
 
 using System.Buffers;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using NuStreamDocs.Common;
 using NuStreamDocs.Html;
 
@@ -14,7 +15,22 @@ namespace NuStreamDocs.Plugins.ExtraAssets;
 public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvider, IHeadExtraProvider
 {
     /// <summary>Initial capacity estimate for one stylesheet or script tag.</summary>
-    private const int HeadBytesPerAsset = 80;
+    private const int HeadBytesPerAsset = 96;
+
+    /// <summary>Number of leading SHA-256 digest bytes formatted into the <c>?v=</c> cache-busting query token.</summary>
+    private const int VersionHashByteCount = 4;
+
+    /// <summary>Number of lowercase hex digits emitted for the cache-busting query token.</summary>
+    private const int VersionHashHexLength = 8;
+
+    /// <summary>Bit shift extracting the upper nibble of one digest byte.</summary>
+    private const int UpperNibbleShift = 4;
+
+    /// <summary>Bit mask extracting the lower nibble of one digest byte.</summary>
+    private const int LowerNibbleMask = 0x0F;
+
+    /// <summary>Hex digits per byte.</summary>
+    private const int HexCharsPerByte = 2;
 
     /// <summary>Published output before any assets have been resolved.</summary>
     private static readonly ResolvedAssets EmptyResolvedAssets = new([], []);
@@ -41,6 +57,9 @@ public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvi
     /// <summary>Gets the UTF-8 leading-slash + asset directory + trailing slash for site-relative URL byte emit.</summary>
     private static ReadOnlySpan<byte> AssetDirectoryUrlPrefixUtf8 => "/assets/extra/"u8;
 
+    /// <summary>Gets lowercase ASCII hexadecimal digits for cache-busting token formatting.</summary>
+    private static ReadOnlySpan<byte> LowerHexDigitsUtf8 => "0123456789abcdef"u8;
+
     /// <summary>Appends a CSS source. Called by the builder API; folds onto the existing instance when one is already registered.</summary>
     /// <param name="source">Source to add.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -65,7 +84,7 @@ public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvi
         (FilePath Path, byte[] Bytes)[] assets = assetCount is 0 ? [] : new (FilePath, byte[])[assetCount];
         var scriptStart = Resolve(_cssSources, assets, 0, cancellationToken);
         _ = Resolve(_jsSources, assets, scriptStart, cancellationToken);
-        Volatile.Write(ref _resolved, new(assets, ComposeHead()));
+        Volatile.Write(ref _resolved, new(assets, ComposeHead(assets)));
 
         return ValueTask.CompletedTask;
     }
@@ -121,7 +140,7 @@ public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvi
             }
 
             var bytes = ReadBytes(src);
-            assets[index] = (new(ComposeAssetPath(src.OutputName!)), bytes);
+            assets[index] = (ComposeAssetPath(src.OutputName!), bytes);
             index++;
         }
 
@@ -146,21 +165,23 @@ public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvi
 
     /// <summary>Writes one <c>&lt;link rel="stylesheet" href="…"&gt;</c> tag.</summary>
     /// <param name="source">CSS source.</param>
+    /// <param name="assetBytes">Resolved UTF-8 asset bytes for local assets; empty for external URLs.</param>
     /// <param name="writer">UTF-8 sink.</param>
-    private static void WriteCssLink(ExtraAssetSource source, IBufferWriter<byte> writer)
+    private static void WriteCssLink(ExtraAssetSource source, ReadOnlySpan<byte> assetBytes, IBufferWriter<byte> writer)
     {
         writer.Write("<link rel=\"stylesheet\" href=\""u8);
-        WriteAssetHref(source, writer);
+        WriteAssetHref(source, assetBytes, writer);
         writer.Write("\">"u8);
     }
 
     /// <summary>Writes one <c>&lt;script src="…" defer&gt;</c> (or <c>type="module"</c>) tag.</summary>
     /// <param name="source">JS source.</param>
+    /// <param name="assetBytes">Resolved UTF-8 asset bytes for local assets; empty for external URLs.</param>
     /// <param name="writer">UTF-8 sink.</param>
-    private static void WriteJsScript(ExtraAssetSource source, IBufferWriter<byte> writer)
+    private static void WriteJsScript(ExtraAssetSource source, ReadOnlySpan<byte> assetBytes, IBufferWriter<byte> writer)
     {
         writer.Write("<script src=\""u8);
-        WriteAssetHref(source, writer);
+        WriteAssetHref(source, assetBytes, writer);
 
         // ES modules are deferred by spec, so emit `type="module"` instead of `defer`.
         // Standard scripts get `defer` so they execute after the document is parsed but
@@ -168,10 +189,11 @@ public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvi
         writer.Write(source.IsModule ? "\" type=\"module\"></script>"u8 : "\" defer></script>"u8);
     }
 
-    /// <summary>Writes the asset URL as escaped UTF-8 for an HTML attribute.</summary>
+    /// <summary>Writes the asset URL as escaped UTF-8 for an HTML attribute, appending a deterministic content-hash query to shipped assets.</summary>
     /// <param name="source">Asset source.</param>
+    /// <param name="assetBytes">Resolved UTF-8 asset bytes for local assets; empty for external URLs.</param>
     /// <param name="writer">UTF-8 sink.</param>
-    private static void WriteAssetHref(ExtraAssetSource source, IBufferWriter<byte> writer)
+    private static void WriteAssetHref(ExtraAssetSource source, ReadOnlySpan<byte> assetBytes, IBufferWriter<byte> writer)
     {
         if (source.Kind is ExtraAssetSourceKind.Url)
         {
@@ -181,28 +203,75 @@ public sealed class ExtraAssetsPlugin : IBuildConfigurePlugin, IStaticAssetProvi
 
         writer.Write(AssetDirectoryUrlPrefixUtf8);
         HtmlEscape.WriteEscapedChars(source.OutputName.AsSpan(), writer, preserveEntities: false);
+        WriteContentHashQuery(assetBytes, writer);
     }
 
-    /// <summary>Composes the asset's site-relative file path (<c>assets/extra/&lt;outputName&gt;</c>) via the project's <see cref="StringCompose"/> helper.</summary>
-    /// <param name="outputName">Caller-supplied output filename (already validated non-null upstream).</param>
-    /// <returns>Composed path string suitable for <see cref="FilePath"/>.</returns>
+    /// <summary>Writes <c>?v=&lt;8-hex-sha256&gt;</c> computed from <paramref name="assetBytes"/> directly as UTF-8.</summary>
+    /// <param name="assetBytes">Resolved UTF-8 asset bytes.</param>
+    /// <param name="writer">UTF-8 sink.</param>
+    private static void WriteContentHashQuery(ReadOnlySpan<byte> assetBytes, IBufferWriter<byte> writer)
+    {
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        _ = SHA256.HashData(assetBytes, digest);
+        writer.Write("?v="u8);
+        var destination = writer.GetSpan(VersionHashHexLength);
+        var digits = LowerHexDigitsUtf8;
+        for (var i = 0; i < VersionHashByteCount; i++)
+        {
+            var value = digest[i];
+            var offset = i * HexCharsPerByte;
+            destination[offset] = digits[value >> UpperNibbleShift];
+            destination[offset + 1] = digits[value & LowerNibbleMask];
+        }
+
+        writer.Advance(VersionHashHexLength);
+    }
+
+    /// <summary>Composes the asset's site-relative file path (<c>assets/extra/&lt;outputName&gt;</c>).</summary>
+    /// <param name="outputName">Caller-supplied output filename.</param>
+    /// <returns>Site-relative output file path.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static string ComposeAssetPath(string outputName) => StringCompose.Concat("assets/extra/", outputName);
+    private static FilePath ComposeAssetPath(in FilePath outputName) =>
+        new(StringCompose.Concat("assets/extra/", outputName.Value));
+
+    /// <summary>Returns the next resolved local asset payload, or an empty span for external URLs.</summary>
+    /// <param name="source">Current asset source.</param>
+    /// <param name="assets">Resolved local assets.</param>
+    /// <param name="assetIndex">Cursor into <paramref name="assets"/>.</param>
+    /// <returns>Asset bytes for local assets; empty for external URLs.</returns>
+    private static ReadOnlySpan<byte> NextLocalAssetBytes(
+        ExtraAssetSource source,
+        (FilePath Path, byte[] Bytes)[] assets,
+        ref int assetIndex)
+    {
+        if (source.Kind is ExtraAssetSourceKind.Url)
+        {
+            return ReadOnlySpan<byte>.Empty;
+        }
+
+        var bytes = assets[assetIndex].Bytes;
+        assetIndex++;
+        return bytes;
+    }
 
     /// <summary>Composes the head fragment: one <c>&lt;link&gt;</c> per CSS source, one <c>&lt;script&gt;</c> per JS source.</summary>
+    /// <param name="assets">Resolved local assets in CSS-then-JS registration order.</param>
     /// <returns>UTF-8 head fragment bytes.</returns>
-    private byte[] ComposeHead()
+    private byte[] ComposeHead((FilePath Path, byte[] Bytes)[] assets)
     {
         using var rental = PageBuilderPool.Rent((_cssSources.Count + _jsSources.Count) * HeadBytesPerAsset);
         var writer = rental.Writer;
+        var assetIndex = 0;
         for (var i = 0; i < _cssSources.Count; i++)
         {
-            WriteCssLink(_cssSources[i], writer);
+            var source = _cssSources[i];
+            WriteCssLink(source, NextLocalAssetBytes(source, assets, ref assetIndex), writer);
         }
 
         for (var i = 0; i < _jsSources.Count; i++)
         {
-            WriteJsScript(_jsSources[i], writer);
+            var source = _jsSources[i];
+            WriteJsScript(source, NextLocalAssetBytes(source, assets, ref assetIndex), writer);
         }
 
         return [.. writer.WrittenSpan];

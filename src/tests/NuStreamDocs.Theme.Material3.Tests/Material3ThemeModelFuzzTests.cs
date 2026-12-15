@@ -126,7 +126,7 @@ public sealed class Material3ThemeModelFuzzTests
         };
         var html = await RenderAsync(options, "page.md", false, token);
         var expectedLogo = string.Create(CultureInfo.InvariantCulture, $"<img src=\"brand.svg\" alt=\"Café {label}\" width=\"{width}\" height=\"{height}\">");
-        return html.Contains("""<html lang="fr-CA" class="md3">""", StringComparison.Ordinal)
+        return html.Contains("""<html lang="fr-CA" class="md3" data-md-color-scheme="default">""", StringComparison.Ordinal)
             && html.Contains(expectedLogo, StringComparison.Ordinal)
             && html.Contains(raw, StringComparison.Ordinal) == rawFooter
             && html.Contains($"Copyright {label} &amp; contributors", StringComparison.Ordinal) != rawFooter

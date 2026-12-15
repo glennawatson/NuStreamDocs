@@ -164,7 +164,7 @@ public class MarkdownExtensionPluginTests
         await Assert.That(new InlineHilitePlugin().PreRenderPriority).IsEqualTo(PluginPriority.Normal);
         await Assert.That(new MarkPlugin().PreRenderPriority).IsEqualTo(PluginPriority.Normal);
         await Assert.That(new MdInHtmlPlugin().PreRenderPriority).IsEqualTo(PluginPriority.Normal);
-        await Assert.That(new TablesPlugin().PreRenderPriority).IsEqualTo(PluginPriority.Normal);
+        await Assert.That(new TablesPlugin().PreRenderPriority.Band).IsEqualTo(PluginBand.Late);
         await Assert.That(new TabsPlugin().PreRenderPriority).IsEqualTo(PluginPriority.Normal);
     }
 

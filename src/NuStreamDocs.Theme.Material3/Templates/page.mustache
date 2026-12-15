@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="{{language}}" class="md3">
+<html lang="{{language}}" class="md3" data-md-color-scheme="default">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -16,8 +16,7 @@
 {{/canonical_url}}{{#site_name}}
     <meta property="og:site_name" content="{{site_name}}">
 {{/site_name}}
-    <meta property="og:title"
-          content="{{#page_title}}{{page_title}}{{/page_title}}{{^page_title}}{{site_name}}{{/page_title}}">
+    <meta property="og:title" content="{{#page_title}}{{page_title}}{{/page_title}}{{^page_title}}{{site_name}}{{/page_title}}">
     {{#prev_url}}
         <link rel="prev" href="{{prev_url}}">
     {{/prev_url}}{{#next_url}}

@@ -15,6 +15,12 @@ public static class MarkdownCodeScanner
     /// <summary>Gets the fenced-code triple-tilde marker.</summary>
     public static ReadOnlySpan<byte> Tildes => "~~~"u8;
 
+    /// <summary>Gets the HTML comment opening delimiter.</summary>
+    private static ReadOnlySpan<byte> HtmlCommentOpen => "<!--"u8;
+
+    /// <summary>Gets the HTML comment closing delimiter.</summary>
+    private static ReadOnlySpan<byte> HtmlCommentClose => "-->"u8;
+
     /// <summary>Returns true when <paramref name="offset"/> is the start of a line.</summary>
     /// <param name="source">UTF-8 source bytes.</param>
     /// <param name="offset">Candidate offset.</param>
@@ -104,6 +110,31 @@ public static class MarkdownCodeScanner
         }
 
         return offset + run;
+    }
+
+    /// <summary>Consumes a closed HTML comment starting at <paramref name="offset"/>.</summary>
+    /// <param name="source">UTF-8 source bytes.</param>
+    /// <param name="offset">Candidate offset of the leading <c>&lt;</c>.</param>
+    /// <param name="commentEnd">Exclusive end of the closed HTML comment on success; zero otherwise.</param>
+    /// <returns>True when a closed HTML comment was consumed.</returns>
+    public static bool TryConsumeHtmlComment(ReadOnlySpan<byte> source, int offset, out int commentEnd)
+    {
+        commentEnd = 0;
+        if (offset + HtmlCommentOpen.Length + HtmlCommentClose.Length > source.Length
+            || !source[offset..].StartsWith(HtmlCommentOpen))
+        {
+            return false;
+        }
+
+        var bodyStart = offset + HtmlCommentOpen.Length;
+        var closeRelative = source[bodyStart..].IndexOf(HtmlCommentClose);
+        if (closeRelative < 0)
+        {
+            return false;
+        }
+
+        commentEnd = bodyStart + closeRelative + HtmlCommentClose.Length;
+        return true;
     }
 
     /// <summary>Tests whether a line ends a fence with the supplied marker and opening width.</summary>

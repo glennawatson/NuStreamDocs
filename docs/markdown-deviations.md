@@ -1,52 +1,14 @@
-# Markdown rendering: where we differ from MkDocs and Zensical
+# Markdown Support and Documented Deviations
 
-NuStreamDocs renders basic Markdown to HTML in a single UTF-8 pass. For the large
-majority of documents the output is the same as MkDocs (Python-Markdown) and
-Zensical. This page lists the places where it is not, and why.
+NuStreamDocs renders Markdown to HTML in a single UTF-8 pass. The core renderer and optional extensions aim to support both GitHub Flavored Markdown (CommonMark / GFM) and MkDocs-style Markdown syntax, staying compliant with both standards wherever they agree.
 
-Every difference falls into one of three groups:
+When CommonMark/GFM and MkDocs (Python-Markdown) disagree, or when strict performance and HTML5 validity require a deliberate choice, NuStreamDocs follows the rules documented below.
 
-- **[CommonMark behavior we keep](#commonmark-behavior-we-keep).** The references
-  differ from CommonMark and we follow CommonMark, or we make a small deliberate
-  output choice.
-- **[Reference behavior we do not copy](#reference-behavior-we-do-not-copy).** The
-  references produce output that is a defect or a side effect of how they process
-  text, and we render the intended result.
-- **[Reference features outside basic Markdown](#reference-features-outside-basic-markdown).**
-  Extensions that Zensical enables by default and that are site-build concerns, not
-  Markdown syntax.
-
-CSS classes, theme markup and highlighter wrappers are not compared. NuStreamDocs
-uses its own Material 3 theme.
-
-## How the comparison works
-
-Zensical is the primary reference. MkDocs is the reference where Zensical is buggy
-or lacks the behavior. A clear bug in either one is never copied.
-
-The test project `src/tests/NuStreamDocs.ParityCheck.Tests` keeps this honest. It
-renders a corpus of Markdown fragments with the renderer and with both reference
-engines, and classifies each fragment:
-
-| Result | Meaning |
-|---|---|
-| `PASS` | Our output equals Zensical's. |
-| `EXPECTED` | We differ on purpose. A sidecar file records the reason and the exact output we pin. |
-| `EXTENSION` | We differ because Zensical applies an extension that basic Markdown does not. |
-| `MKDOCS-BETTER` | Zensical has a defect that MkDocs does not; we match MkDocs. |
-| `DIFF` | An unexplained difference. The check fails. |
-
-Each difference on this page is pinned by a fragment or a regression test. A change
-that moves one fails a test.
-
-## CommonMark behavior we keep
+## Core CommonMark and GFM Behavior
 
 ### Lists
 
-**A list item's body is indented to the item's content column.** Python-Markdown
-requires four spaces to nest a list or hold a code block inside an item. We accept
-the indent that the item's marker implies, so two spaces after `- ` and three after
-`1. ` both work.
+- **Marker-column indentation.** A list item's body aligns with the item's content column rather than requiring a fixed four-space indent. Two spaces after `- ` and three spaces after `1. ` nest child lists and blocks cleanly.
 
 ```markdown
 - parent one
@@ -67,82 +29,28 @@ the indent that the item's marker implies, so two spaces after `- ` and three af
 </ul>
 ```
 
-**A list can start directly after a paragraph line.** No blank line is needed.
-
-```markdown
-A paragraph line
-- list item directly after it
-```
-
-**Ordered lists keep their start number.** `5.` produces `<ol start="5">`, and `0.`
-produces `<ol start="0">`.
-
-**A change of marker kind starts a new list.** A bullet list followed by an ordered
-list, or the reverse, is two lists.
-
-**A list is loose as a whole.** If any item is separated from the next by a blank
-line, every item is wrapped in a paragraph. The references decide item by item.
-
-```markdown
-- one
-- two
-
-- three
-```
-
-```html
-<ul>
-<li>
-<p>one</p>
-</li>
-<li>
-<p>two</p>
-</li>
-<li>
-<p>three</p>
-</li>
-</ul>
-```
-
-**`1)` starts an ordered list, and a lone marker is an empty item.** A line that
-holds only `-`, `*`, `+` or `1.` is an empty list item.
+- **Lists interrupt paragraphs.** A list can start directly after a paragraph line without an intervening blank line.
+- **Ordered list start numbers.** `5.` emits `<ol start="5">`, and `0.` emits `<ol start="0">`. Both `1.` and `1)` start ordered lists.
+- **Marker changes start a new list.** Switching between bullet and ordered markers (or distinct marker types) closes the current list and opens a new one.
+- **List-wide loose vs. tight mode.** If any two items in a list are separated by a blank line, the whole list is loose and every item wraps its blocks in `<p>`.
+- **Empty list items.** A line containing only `-`, `*`, `+`, or `1.` renders an empty `<li></li>` rather than turning the preceding line into a setext heading.
+- **Sibling items after nested lists.** A sibling item after a nested list and a blank line stays a sibling of the parent item.
 
 ### Headings
 
-**`#hashtag` is text.** An ATX heading needs a space after the `#` run.
+- **ATX headings require a space.** `#hashtag` remains plain text. ATX headings take one to six `#` characters (`####### text` is a paragraph) and may be indented by up to three spaces.
+- **Closing `#` runs.** A trailing `#` sequence preceded by a space (even when followed by trailing spaces, such as `# text # `) is stripped from the heading text.
+- **Setext headings.** Setext headings may span multiple paragraph lines above the `===` or `---` underline.
 
-**ATX headings may be indented up to three spaces.** Setext headings may span
-several lines.
+### Block Quotes and Raw HTML
 
-### Block quotes and HTML
+- **Blank lines split block quotes.** Block quotes separated by an unquoted blank line render as separate `<blockquote>` elements. A lone `>` line renders an empty block quote without lazily pulling the next unquoted line into it.
+- **HTML blocks end at a blank line.** Standard block-level HTML terminates at the next blank line, allowing Markdown blocks after the blank line to parse as Markdown. Inline angle-bracket expressions that are not valid HTML tags or CommonMark autolinks (for example C# generic signatures such as `<T>` or `<TKey, TValue>`) are escaped as text rather than emitted as broken raw tags.
 
-**Block quotes separated by a blank line are separate quotes.**
+### Code Blocks and Code Spans
 
-**An HTML block ends at the first blank line.** Markdown after the blank line is
-parsed as Markdown again.
-
-```markdown
-<div>
-first part
-
-second part
-</div>
-```
-
-```html
-<div>
-first part
-<p>second part</p>
-</div>
-```
-
-### Code
-
-**An unclosed fence runs to the end of the document.** A fence is closed only by a
-fence of its own character, so a `~~~` line inside a backtick fence is code.
-
-**Text after the language on a fence line is kept.** It appears in a `data-info`
-attribute of the code element, so tooling can read it.
+- **Fenced code blocks.** Fences can interrupt paragraphs directly without producing invalid `<p><pre>` nesting. An unclosed fence runs to the end of the document and can only be closed by a fence using the same character (`~` or `` ` ``) of at least the opening length. An empty fence renders `<pre><code></code></pre>`.
+- **Fence info metadata.** The first token after the opening fence sets `class="language-..."`. Any remaining text on the fence line is preserved in a `data-info` attribute on `<code>` for syntax highlighters and plugins:
 
 ````markdown
 ```js title="a.js" {1,3}
@@ -155,92 +63,28 @@ let a = 1;
 </code></pre>
 ```
 
-**Tabs inside fenced code are kept after the leading indentation.** Code is emitted
-as written. Leading tabs expand to spaces.
+- **Tabs in code.** Leading indentation tabs expand to spaces; tabs inside fenced code content after leading indentation are preserved verbatim. A trailing tab on a paragraph line is not treated as a hard line break.
+- **Exact backtick matching.** Code spans pair only backtick runs of equal length, including empty or whitespace-only spans. Unmatched backtick runs stay literal text.
 
-### Inline text
+### Inline Text, Emphasis, and Links
 
-**Every ASCII punctuation character can be backslash-escaped.** Python-Markdown
-escapes only a fixed set.
+- **ASCII punctuation escapes.** Every ASCII punctuation character can be escaped with a leading backslash (`\`).
+- **Plain `mailto:` autolinks.** Email autolinks (`<user@example.com>`) emit readable `mailto:` links without entity obfuscation.
+- **CommonMark emphasis rules with bounded depth.** Emphasis and strong spans follow CommonMark delimiter-run pairing rules, keeping word-internal underscores literal. To bound stack and CPU cost on pathological inputs, emphasis nests up to 32 spans deep; markers beyond 32 levels stay literal.
+- **Link nesting and destinations.** An inline link inside another inline link's label stays literal (`[a [l](m)](u)` links to `u` with text `a [l](m)`), while images, autolinks, and reference links inside link text resolve normally. Bare link destinations preserve attached quotes (`[a](http://example.com/"x")` keeps `"x"` in the URL rather than treating it as a title without whitespace).
+- **Reference link definitions.** Consecutive reference definitions resolve independently, malformed definitions such as `[broken]: <unclosed` stay literal paragraph text without swallowing following lines, and collapsed or full references inside another reference link's label resolve consistently.
 
-**Email autolinks are plain `mailto:` links.** The references obfuscate the address
-with character entities. The plain link is smaller and readable.
+## Optional Extensions Beyond Core Markdown
 
-**Emphasis pairs by the CommonMark delimiter-run rules.** The closing run pairs with
-the nearest opening run, runs of different lengths pair, and the multiple-of-three
-rule applies. Underscores inside a word never open or close emphasis. Where
-Zensical differs, CommonMark wins. For example, `**a*b**` renders as one strong span
-around `a*b`, where Zensical renders `*<em>a<em>b</em></em>`.
+Features from GitHub Flavored Markdown and MkDocs/PyMdown Extensions that go beyond core CommonMark blocks and inlines ship as opt-in plugins so builds pay only for the syntax they enable:
 
-**Emphasis nests at most 32 spans deep.** Markers beyond that stay literal. The cap
-bounds the cost and stack use of pathological input.
-
-### Links
-
-**An inline link inside link text is literal.** `[a [l](m)](u)` renders as a link to
-`u` whose text is `a [l](m)`. Zensical and MkDocs behave the same way. They still
-nest in the cases where they nest: autolinks, images and reference links inside
-link text, and links after another inline element or inside emphasis.
-
-## Reference behavior we do not copy
-
-Each of these is a defect or a side effect in Zensical, MkDocs or both. We render
-what the syntax means.
-
-### Headings
-
-- **`####### text`** (seven hashes) is a paragraph. Python-Markdown renders an `h6`
-  that starts with a stray `#`.
-- **`# text # `** (a closing `#` run followed by a space) drops the closing run.
-  Python-Markdown keeps it in the heading text.
-- **A lone `-` line after `- one`** is an empty list item. Python-Markdown reads it
-  as a setext underline that turns the previous line into an `h2`.
-
-### Lists and quotes
-
-- **A sibling item after a nested list** that follows a blank line stays a sibling of
-  the parent item. Python-Markdown attaches it to the nested list.
-- **A lone `>` line** is an empty block quote. Python-Markdown continues it lazily
-  onto the next line.
-
-### Code
-
-- **A fence directly after a paragraph line** ends the paragraph. Zensical nests the
-  `<pre>` inside the `<p>`, which is invalid HTML.
-- **An empty fence** renders an empty code element. Zensical adds a newline.
-- **Backtick runs of different lengths** do not pair. An unmatched run stays
-  literal. Zensical pairs them and drops characters.
-- **A lone backtick** with no closing run stays literal. Zensical wraps it in
-  `<code>`.
-- **Empty and whitespace-only code spans** pair only backtick runs of equal length.
-  The references pair a two-backtick run with a one-backtick run.
-- **A trailing tab** is not a hard break. Python-Markdown expands it into one.
-
-### Links and references
-
-- **`[a](http://example.com/"x")`** keeps the quoted string in the URL. Python-Markdown
-  reads a quoted string glued to a bare URL as a link title.
-- **Consecutive reference definitions** each resolve to their own target. The
-  references resolve `[e]` to the next definition's target and lose one.
-- **A malformed definition** such as `[also broken]: <unclosed` stays paragraph
-  text. Python-Markdown swallows it together with the following line.
-- **A collapsed or full reference inside a reference link's label**, as in
-  `[a [r][] b][s]` and `[a [l][r] b][s]`, resolves as an ordinary reference. The
-  references resolve only the shortcut form there, so `[r][]` leaves a stray `[]`
-  and `[l][r]` leaves `[l]` as text followed by a link on `r`. The same forms resolve
-  normally everywhere else, including inside an inline link's text.
-
-## Reference features outside basic Markdown
-
-Zensical enables extensions by default whose behavior belongs to a site build, not to
-Markdown syntax. They are intentionally not part of the core renderer.
-
-| Behavior | Zensical extension |
+| Feature | Package / Builder Extension |
 |---|---|
-| Bare URLs, `www` hosts and email addresses become links, including URLs inside malformed link syntax. | magiclink |
-| `\(` and `\)` keep their backslashes. | arithmatex |
-| A backslash followed by a space is an escaped space, for example in a link destination. | subscript and superscript |
-| Relative `.md` link targets are rewritten to directory URLs. | site link processing |
+| Pipe tables, admonitions (`!!!`), collapsible details (`???`), content tabs (`===`), task lists, footnotes, definition lists, attribute lists (`{#id .class}`), abbreviations, CriticMarkup, `md_in_html` | `NuStreamDocs.MarkdownExtensions` (`.UseCommonMarkdownExtensions()`) |
+| Bare URL and email autolinking | `NuStreamDocs.MagicLink` (`.UseMagicLink()`) |
+| TeX math (`$x$`, `$$x$$`) and MathJax runtime | `NuStreamDocs.Arithmatex` (`.UseArithmatex()`), `NuStreamDocs.Arithmatex.MathJax` (`.UseMathJax()`) |
+| `:shortcode:` emoji, `++ctrl+alt+del++` keyboard chords, smart typography | `NuStreamDocs.Emoji`, `NuStreamDocs.Keys`, `NuStreamDocs.SmartSymbols` |
+| Heading permalinks and per-page table of contents | `NuStreamDocs.Toc` (`.UseToc()`) |
+| Syntax highlighting, line numbers, diffs, callouts, custom fences | `NuStreamDocs.Highlight` (`.UseHighlight()`), `NuStreamDocs.SuperFences` (`.UseSuperFences()`) |
 
-The optional NuStreamDocs plugins cover several of these as separate features. See
-the [README](../README.md) for the plugin list.
+See the [README](../README.md) and [Documentation Hub](index.md) for the complete module list.

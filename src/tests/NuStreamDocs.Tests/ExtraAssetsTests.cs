@@ -5,6 +5,7 @@
 using System.Buffers;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text;
 using NuStreamDocs.Building;
 using NuStreamDocs.Common;
@@ -16,6 +17,12 @@ namespace NuStreamDocs.Tests;
 /// <summary>Behavior tests for <c>ExtraAssetsPlugin</c>.</summary>
 public class ExtraAssetsTests
 {
+    /// <summary>Hex character count in a <c>?v=</c> asset hash token.</summary>
+    private const int VersionHashHexLength = 8;
+
+    /// <summary>Sample CSS body used across file-based tests.</summary>
+    private const string RedBodyCss = "body { color: red; }";
+
     /// <summary>Repeated <c>AddExtraCss</c> calls fold onto a single plugin instance.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -80,7 +87,8 @@ public class ExtraAssetsTests
         plugin.WriteHeadExtra(sink);
         var head = Encoding.UTF8.GetString(sink.WrittenSpan);
 
-        await Assert.That(head).Contains("<link rel=\"stylesheet\" href=\"/assets/extra/a.css\">");
+        var cssHash = VersionHash("x"u8);
+        await Assert.That(head).Contains($"<link rel=\"stylesheet\" href=\"/assets/extra/a.css?v={cssHash}\">");
         await Assert.That(head).Contains("<script src=\"https://cdn.example/x.js\" defer></script>");
         var linkIndex = head.IndexOf("<link", StringComparison.Ordinal);
         var scriptIndex = head.IndexOf("<script", StringComparison.Ordinal);
@@ -101,9 +109,10 @@ public class ExtraAssetsTests
 
         ArrayBufferWriter<byte> sink = new();
         plugin.WriteHeadExtra(sink);
-        const string Expected = "<link rel=\"stylesheet\" href=\"https://cdn.example/theme.css?color=blue&amp;size=large\">"
-            + "<script src=\"/assets/extra/site&amp;amp;&quot;日本語&quot;.js\" type=\"module\"></script>";
-        await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).IsEqualTo(Expected);
+        var jsHash = VersionHash("export {};"u8);
+        var expected = "<link rel=\"stylesheet\" href=\"https://cdn.example/theme.css?color=blue&amp;size=large\">"
+            + $"<script src=\"/assets/extra/site&amp;amp;&quot;日本語&quot;.js?v={jsHash}\" type=\"module\"></script>";
+        await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).IsEqualTo(expected);
         await Assert.That(plugin.StaticAssets[0].Path.Value).IsEqualTo($"assets/extra/{OutputName}");
     }
 
@@ -158,7 +167,7 @@ public class ExtraAssetsTests
     {
         using var dir = TempDir.Create();
         var path = Path.Combine(dir.Root, "extra.css");
-        await File.WriteAllTextAsync(path, "body { color: red; }");
+        await File.WriteAllTextAsync(path, RedBodyCss);
 
         ExtraAssetsPlugin plugin = new();
         plugin.AddCss(ExtraAssetSource.File(path));
@@ -183,9 +192,45 @@ public class ExtraAssetsTests
         ArrayBufferWriter<byte> sink = new();
         plugin.WriteHeadExtra(sink);
         var head = Encoding.UTF8.GetString(sink.WrittenSpan);
-        await Assert.That(head).Contains("/assets/extra/inline.js");
+        var inlineHash = VersionHash("console.log('hi')"u8);
+        await Assert.That(head).Contains($"/assets/extra/inline.js?v={inlineHash}");
         await Assert.That(head).Contains("defer");
     }
+
+    /// <summary>Changing a local asset's content changes its <c>?v=</c> cache-busting query token.</summary>
+    /// <param name="cancellationToken">Cancellation for fixture I/O.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task ReconfigureUpdatesContentHashQueryWhenBytesChange(CancellationToken cancellationToken)
+    {
+        using var dir = TempDir.Create();
+        var path = Path.Combine(dir.Root, "extra.css");
+        await File.WriteAllTextAsync(path, RedBodyCss, cancellationToken);
+
+        ExtraAssetsPlugin plugin = new();
+        plugin.AddCss(ExtraAssetSource.File(path));
+        await plugin.ConfigureAsync(default, cancellationToken);
+        ArrayBufferWriter<byte> firstSink = new();
+        plugin.WriteHeadExtra(firstSink);
+        var firstHead = Encoding.UTF8.GetString(firstSink.WrittenSpan);
+
+        await File.WriteAllTextAsync(path, "body { color: blue; }", cancellationToken);
+        await plugin.ConfigureAsync(default, cancellationToken);
+        ArrayBufferWriter<byte> secondSink = new();
+        plugin.WriteHeadExtra(secondSink);
+        var secondHead = Encoding.UTF8.GetString(secondSink.WrittenSpan);
+
+        await Assert.That(firstHead).Contains($"?v={VersionHash("body { color: red; }"u8)}");
+        await Assert.That(secondHead).Contains($"?v={VersionHash("body { color: blue; }"u8)}");
+        await Assert.That(secondHead).IsNotEqualTo(firstHead);
+    }
+
+    /// <summary>Computes the expected 8-character lowercase SHA-256 prefix for <paramref name="bytes"/>.</summary>
+    /// <param name="bytes">Asset UTF-8 bytes.</param>
+    /// <returns>Eight lowercase hex characters.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static string VersionHash(ReadOnlySpan<byte> bytes) =>
+        Convert.ToHexStringLower(SHA256.HashData(bytes))[..VersionHashHexLength];
 
     /// <summary>Pulls the singleton <c>ExtraAssetsPlugin</c> back out of the builder via the public extension.</summary>
     /// <param name="builder">Builder.</param>

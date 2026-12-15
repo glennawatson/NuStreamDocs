@@ -18,11 +18,14 @@ public sealed class TabsPlugin : IPagePreRenderPlugin, IPagePostRenderPlugin, IS
     private static readonly byte[] CssBytes =
     [
         .. """
-           .tabbed-set{display:flex;flex-flow:row wrap;position:relative;margin:1em 0;border-radius:.2em}
+           .tabbed-set{display:flex;flex-flow:row wrap;position:relative;margin:1em 0;border-radius:var(--md-sys-shape-corner-md,.5rem)}
            .tabbed-set>input{position:absolute;opacity:0;pointer-events:none}
-           .tabbed-set>label{order:1;display:block;padding:.6em 1em;cursor:pointer;font-weight:700;border-bottom:2px solid transparent;color:rgba(0,0,0,.6)}
-           .tabbed-set>input:checked+label{border-bottom-color:#448aff;color:#448aff}
-           .tabbed-set>.tabbed-content{order:99;flex-basis:100%;display:none;padding:.6em 1em;border-top:1px solid rgba(0,0,0,.07)}
+           .tabbed-set>label{order:1;display:block;padding:.6em 1em;cursor:pointer;font-weight:700;
+           border-bottom:2px solid transparent;color:var(--md-sys-color-on-surface-variant,inherit);opacity:.85}
+           .tabbed-set>label:hover{color:var(--md-sys-color-on-surface,inherit);opacity:1}
+           .tabbed-set>input:checked+label{border-bottom-color:var(--md-sys-color-primary,#1a73e8);color:var(--md-sys-color-primary,#1a73e8);opacity:1}
+           .tabbed-set>.tabbed-content{order:99;flex-basis:100%;display:none;padding:.6em 1em;
+           border-top:1px solid var(--md-sys-color-outline-variant,rgba(128,128,128,.2))}
            .tabbed-set>input:checked+label+.tabbed-content{display:block}
            """u8
     ];

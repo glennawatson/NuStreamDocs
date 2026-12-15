@@ -268,15 +268,16 @@ internal static class SocialMetadataExtractor
             return;
         }
 
-        if (key.SequenceEqual("title"u8))
+        if (AsciiByteHelpers.EqualsIgnoreAsciiCase(key, "title"u8))
         {
             title = value.ToArray();
         }
-        else if (key.SequenceEqual("description"u8))
+        else if (AsciiByteHelpers.EqualsIgnoreAsciiCase(key, "description"u8))
         {
             description = value;
         }
-        else if (key.SequenceEqual("social_image"u8) || (key.SequenceEqual("image"u8) && image.Length == 0))
+        else if (AsciiByteHelpers.EqualsIgnoreAsciiCase(key, "social_image"u8)
+            || (AsciiByteHelpers.EqualsIgnoreAsciiCase(key, "image"u8) && image.Length == 0))
         {
             image = value.ToArray();
         }
@@ -331,25 +332,68 @@ internal static class SocialMetadataExtractor
     {
         var remaining = markdownBody;
         var inFence = false;
+        var inComponentOptions = false;
         while (!remaining.IsEmpty && (headingTitle.Length == 0 || summaryText.IsEmpty))
         {
-            var trimmed = ReadLine(ref remaining).Trim(" \t"u8);
-            if (trimmed.IsEmpty)
+            var rawLine = ReadLine(ref remaining);
+            var trimmed = rawLine.Trim(" \t"u8);
+            if (!ShouldConsumeBodyLine(rawLine, trimmed, ref inFence, ref inComponentOptions))
             {
                 continue;
             }
 
-            if (IsFenceDelimiter(trimmed))
-            {
-                inFence = !inFence;
-                continue;
-            }
-
-            if (!inFence)
-            {
-                ConsumeBodyLine(trimmed, ref headingTitle, ref summaryText);
-            }
+            ConsumeBodyLine(trimmed, ref headingTitle, ref summaryText);
         }
+    }
+
+    /// <summary>Updates code-fence and component-option state and returns true when <paramref name="trimmed"/> should be inspected for headings or prose.</summary>
+    /// <param name="rawLine">Untrimmed line bytes.</param>
+    /// <param name="trimmed">Whitespace-trimmed line bytes.</param>
+    /// <param name="inFence">Running code-fence flag.</param>
+    /// <param name="inComponentOptions">Running component-option block flag.</param>
+    /// <returns>True when the line is normal Markdown body content.</returns>
+    private static bool ShouldConsumeBodyLine(
+        ReadOnlySpan<byte> rawLine,
+        ReadOnlySpan<byte> trimmed,
+        ref bool inFence,
+        ref bool inComponentOptions)
+    {
+        if (trimmed.IsEmpty)
+        {
+            inComponentOptions = false;
+            return false;
+        }
+
+        if (IsFenceDelimiter(trimmed))
+        {
+            inFence = !inFence;
+            return false;
+        }
+
+        if (inFence)
+        {
+            return false;
+        }
+
+        if (IsComponentDelimiter(trimmed, out var opensComponent))
+        {
+            inComponentOptions = opensComponent;
+            return false;
+        }
+
+        if (IsAdmonitionOrDetailsOpener(trimmed))
+        {
+            inComponentOptions = true;
+            return false;
+        }
+
+        if (inComponentOptions && rawLine[0] is (byte)' ' or (byte)'\t')
+        {
+            return false;
+        }
+
+        inComponentOptions = false;
+        return true;
     }
 
     /// <summary>Records a non-fenced Markdown line as a heading or prose summary when still needed.</summary>
@@ -385,6 +429,31 @@ internal static class SocialMetadataExtractor
         trimmed.Length >= ThreeByteMarkerLength
         && (trimmed.StartsWith("```"u8) || trimmed.StartsWith("~~~"u8));
 
+    /// <summary>Checks whether <paramref name="trimmed"/> is a <c>///</c> component fence and whether it carries a component header.</summary>
+    /// <param name="trimmed">Trimmed line bytes.</param>
+    /// <param name="opensComponent">True when a component name follows the slash run.</param>
+    /// <returns><c>true</c> when <paramref name="trimmed"/> starts with at least three forward slashes.</returns>
+    private static bool IsComponentDelimiter(ReadOnlySpan<byte> trimmed, out bool opensComponent)
+    {
+        if (trimmed.Length < ThreeByteMarkerLength || !trimmed.StartsWith("///"u8))
+        {
+            opensComponent = false;
+            return false;
+        }
+
+        var afterSlashes = trimmed.TrimStart((byte)'/').Trim(" \t"u8);
+        opensComponent = !afterSlashes.IsEmpty;
+        return true;
+    }
+
+    /// <summary>Checks whether <paramref name="trimmed"/> opens an admonition (<c>!!!</c>) or collapsible details (<c>???</c>) block.</summary>
+    /// <param name="trimmed">Trimmed line bytes.</param>
+    /// <returns><c>true</c> when <paramref name="trimmed"/> starts an admonition or details container.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsAdmonitionOrDetailsOpener(ReadOnlySpan<byte> trimmed) =>
+        trimmed.Length >= ThreeByteMarkerLength
+        && (trimmed.StartsWith("!!!"u8) || trimmed.StartsWith("???"u8));
+
     /// <summary>Strips leading and trailing <c>#</c> markers from an ATX heading line.</summary>
     /// <param name="line">Heading line starting with <c>#</c>.</param>
     /// <returns>Trimmed heading text.</returns>
@@ -397,7 +466,9 @@ internal static class SocialMetadataExtractor
     /// <returns><c>true</c> when suitable as a summary sentence.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool IsProseLine(ReadOnlySpan<byte> trimmed) =>
-        !NonProseLeadBytes.Contains(trimmed[0]);
+        !NonProseLeadBytes.Contains(trimmed[0])
+        && !trimmed.StartsWith("[](){"u8)
+        && !trimmed.StartsWith("[<"u8);
 
     /// <summary>Computes a fallback title from <paramref name="relativePath"/> or <paramref name="siteName"/>.</summary>
     /// <param name="relativePath">Page relative path.</param>

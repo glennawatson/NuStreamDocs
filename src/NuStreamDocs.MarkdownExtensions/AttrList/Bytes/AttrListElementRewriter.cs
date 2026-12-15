@@ -58,9 +58,12 @@ internal static class AttrListElementRewriter
             return false;
         }
 
+        var omitEmptyHref = innerStart == closeStart
+            && nameLen is 1
+            && html[lt + 1] is (byte)'a' or (byte)'A';
         var writer = sink.GetWriter(html.Length);
         Utf8StringWriter.Write(writer, html[lastEmit..nameEnd], hasContinuation: true);
-        AttrListMarker.EmitMerged(html, nameEnd, openGt, contentStart, contentEnd, writer);
+        AttrListMarker.EmitMerged(html, nameEnd, openGt, contentStart, contentEnd, omitEmptyHref, writer);
         Utf8StringWriter.Write(writer, html[openGt..afterClose], hasContinuation: markerEnd < html.Length);
         lastEmit = markerEnd;
         advanceTo = markerEnd;

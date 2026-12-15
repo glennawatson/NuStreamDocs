@@ -25,12 +25,11 @@ ship; the file is meant to stay short.
   responsive-srcset emission is not yet wired. Statiq users expect
   this as a first-class step.
 
-## Internal polish (not feature parity)
+## Internal polish
 
 - **End-to-end Material golden-fixture test.** Plugin-level integration
-  tests are green; we don't yet have an HTML golden comparable to
-  `ZensicalRenderSmokeTests` on the parser side. Only existing snapshot
-  test is `HtmlSnapshotRewriterTests` in the Optimize project.
+  tests are green; only existing snapshot test is
+  `HtmlSnapshotRewriterTests` in the Optimize project.
 - **Public-API surface review for 1.0.** Audit pass needed before
   tagging — concrete-collection rules, params-array boundaries, plugin
   contract shape.

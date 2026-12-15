@@ -15,7 +15,7 @@ public sealed class TablesPlugin : IPagePreRenderPlugin
     public ReadOnlySpan<byte> Name => "tables"u8;
 
     /// <inheritdoc/>
-    public PluginPriority PreRenderPriority => PluginPriority.Normal;
+    public PluginPriority PreRenderPriority => new(PluginBand.Late);
 
     /// <inheritdoc/>
     public bool NeedsRewrite(ReadOnlySpan<byte> source) => source.IndexOf((byte)'|') >= 0;

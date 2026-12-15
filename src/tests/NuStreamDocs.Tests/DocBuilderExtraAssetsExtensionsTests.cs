@@ -3,6 +3,8 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text;
 using NuStreamDocs.Building;
 using NuStreamDocs.Common;
@@ -14,6 +16,12 @@ namespace NuStreamDocs.Tests;
 /// <summary>Tests for <c>DocBuilderExtraAssetsExtensions</c>.</summary>
 public class DocBuilderExtraAssetsExtensionsTests
 {
+    /// <summary>Hex character count in a <c>?v=</c> asset hash token.</summary>
+    private const int VersionHashHexLength = 8;
+
+    /// <summary>Gets a minimal valid ES module payload.</summary>
+    private static ReadOnlySpan<byte> EmptyModuleUtf8 => "export {};"u8;
+
     /// <summary>AddExtraCss(file) registers a single source.</summary>
     /// <returns>Async test.</returns>
     [Test]
@@ -121,7 +129,7 @@ public class DocBuilderExtraAssetsExtensionsTests
             .AddExtraJs((FilePath)script)
             .AddExtraJsModule((FilePath)moduleA)
             .AddExtraJsModule([moduleB])
-            .AddExtraJsModuleInline("inline.js", [.. "export {};"u8])
+            .AddExtraJsModuleInline("inline.js", [.. EmptyModuleUtf8])
             .AddExtraJsModuleEmbedded(typeof(DocBuilderExtraAssetsExtensionsTests).Assembly, "NuStreamDocs.Tests.sample.txt", "resource.js")
             .AddExtraJsModuleLink("https://example.test/remote.js");
         var plugin = builder.GetOrAddPlugin<ExtraAssetsPlugin>();
@@ -130,18 +138,19 @@ public class DocBuilderExtraAssetsExtensionsTests
 
         ArrayBufferWriter<byte> head = new();
         plugin.WriteHeadExtra(head);
+        var assets = plugin.StaticAssets;
         string[] expected =
         [
-            "<link rel=\"stylesheet\" href=\"/assets/extra/extra.css\">",
-            "<script src=\"/assets/extra/plain.js\" defer></script>",
-            "<script src=\"/assets/extra/first.js\" type=\"module\"></script>",
-            "<script src=\"/assets/extra/second.js\" type=\"module\"></script>",
-            "<script src=\"/assets/extra/inline.js\" type=\"module\"></script>",
-            "<script src=\"/assets/extra/resource.js\" type=\"module\"></script>",
+            $"<link rel=\"stylesheet\" href=\"/assets/extra/extra.css?v={VersionHash(assets[0].Bytes)}\">",
+            $"<script src=\"/assets/extra/plain.js?v={VersionHash(assets[1].Bytes)}\" defer></script>",
+            $"<script src=\"/assets/extra/first.js?v={VersionHash(assets[2].Bytes)}\" type=\"module\"></script>",
+            $"<script src=\"/assets/extra/second.js?v={VersionHash(assets[3].Bytes)}\" type=\"module\"></script>",
+            $"<script src=\"/assets/extra/inline.js?v={VersionHash(assets[4].Bytes)}\" type=\"module\"></script>",
+            $"<script src=\"/assets/extra/resource.js?v={VersionHash(assets[5].Bytes)}\" type=\"module\"></script>",
             "<script src=\"https://example.test/remote.js\" type=\"module\"></script>",
         ];
         await Assert.That(Encoding.UTF8.GetString(head.WrittenSpan)).IsEqualTo(string.Concat(expected));
-        await Assert.That(plugin.StaticAssets.Length).IsEqualTo(expected.Length - 1);
+        await Assert.That(assets.Length).IsEqualTo(expected.Length - 1);
     }
 
     /// <summary>Reconfiguring a reusable builder replaces the previous file bytes without adding duplicate paths.</summary>
@@ -175,7 +184,7 @@ public class DocBuilderExtraAssetsExtensionsTests
     public async Task FailedReconfigureDoesNotPublishPartialAssets(CancellationToken cancellationToken)
     {
         using var fixture = TempBuildFixture.Create();
-        var builder = new DocBuilder().AddExtraJsModuleInline("first.js", [.. "export {};"u8]);
+        var builder = new DocBuilder().AddExtraJsModuleInline("first.js", [.. EmptyModuleUtf8]);
         var plugin = builder.GetOrAddPlugin<ExtraAssetsPlugin>();
         var context = new BuildConfigureContext(fixture.Input, fixture.Output, [plugin], new());
         await plugin.ConfigureAsync(context, cancellationToken);
@@ -186,6 +195,14 @@ public class DocBuilderExtraAssetsExtensionsTests
         ArrayBufferWriter<byte> head = new();
         plugin.WriteHeadExtra(head);
         await Assert.That(plugin.StaticAssets.Length).IsEqualTo(1);
-        await Assert.That(Encoding.UTF8.GetString(head.WrittenSpan)).IsEqualTo("<script src=\"/assets/extra/first.js\" type=\"module\"></script>");
+        var firstHash = VersionHash(EmptyModuleUtf8);
+        await Assert.That(Encoding.UTF8.GetString(head.WrittenSpan)).IsEqualTo($"<script src=\"/assets/extra/first.js?v={firstHash}\" type=\"module\"></script>");
     }
+
+    /// <summary>Computes the expected 8-character lowercase SHA-256 prefix for <paramref name="bytes"/>.</summary>
+    /// <param name="bytes">Asset UTF-8 bytes.</param>
+    /// <returns>Eight lowercase hex characters.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static string VersionHash(ReadOnlySpan<byte> bytes) =>
+        Convert.ToHexStringLower(SHA256.HashData(bytes))[..VersionHashHexLength];
 }

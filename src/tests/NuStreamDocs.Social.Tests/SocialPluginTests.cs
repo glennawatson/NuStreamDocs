@@ -209,5 +209,23 @@ public sealed class SocialPluginTests
         var bufDupCanonical = new ArrayBufferWriter<byte>();
         SocialHeadWriter.WriteHeadTags(bufDupCanonical, existingCanonicalHead, fullPayload, SocialOptions.Default);
         await Assert.That(Encoding.UTF8.GetString(bufDupCanonical.WrittenSpan)).DoesNotContain("<link rel=\"canonical\"");
+
+        var existingOpenGraphHead =
+            "<head><meta property=\"og:title\" content=\"Existing\"><meta property=\"og:url\" content=\"https://docs.test/p/\"><meta property=\"og:site_name\" content=\"Docs\">"u8;
+        var dedupPayload = new SocialHeadPayload(
+            "Title"u8.ToArray(),
+            "Desc"u8.ToArray(),
+            "https://docs.test/p/"u8.ToArray(),
+            [],
+            false,
+            "Docs"u8.ToArray(),
+            []);
+        var bufDedup = new ArrayBufferWriter<byte>();
+        SocialHeadWriter.WriteHeadTags(bufDedup, existingOpenGraphHead, dedupPayload, SocialOptions.Default);
+        var dedupHtml = Encoding.UTF8.GetString(bufDedup.WrittenSpan);
+        await Assert.That(dedupHtml).DoesNotContain("property=\"og:title\"");
+        await Assert.That(dedupHtml).DoesNotContain("property=\"og:url\"");
+        await Assert.That(dedupHtml).DoesNotContain("property=\"og:site_name\"");
+        await Assert.That(dedupHtml).Contains("property=\"og:description\"");
     }
 }

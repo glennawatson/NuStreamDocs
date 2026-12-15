@@ -43,9 +43,23 @@ public class CodeAwareRewriterTests
         for (var i = 0; i <= byte.MaxValue; i++)
         {
             var value = (byte)i;
-            await Assert.That(codeOnly.Contains(value)).IsEqualTo("`~"u8.Contains(value));
+            await Assert.That(codeOnly.Contains(value)).IsEqualTo("`~<"u8.Contains(value));
             await Assert.That(allValues.Contains(value)).IsTrue();
         }
+    }
+
+    /// <summary>HTML comments pass through untouched in both scan-loop overloads.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task HtmlCommentPassesThroughVerbatim()
+    {
+        var input = "before <!-- [X] --> after [X]"u8;
+        ArrayBufferWriter<byte> unindexed = new();
+        ArrayBufferWriter<byte> indexed = new();
+        CodeAwareRewriter.Run(input, unindexed, AngleBracketX);
+        CodeAwareRewriter.Run(input, indexed, AngleBracketX, CodeAwareRewriter.CreateScanBytes("["u8));
+        await Assert.That(Encoding.UTF8.GetString(unindexed.WrittenSpan)).IsEqualTo("before <!-- [X] --> after <x/>");
+        await Assert.That(Encoding.UTF8.GetString(indexed.WrittenSpan)).IsEqualTo("before <!-- [X] --> after <x/>");
     }
 
     /// <summary>Bytes pass through verbatim when the probe never matches.</summary>

@@ -7,7 +7,7 @@ Welcome to the complete user and module documentation for **NuStreamDocs**.
 - [Getting Started](getting-started.md): Creating a project, `DocBuilder` configuration, `"..."u8` literals, and Native AOT publishing.
 - [Common Recipes](recipes.md): Ready-to-run `Program.cs` configurations for API docs, blogs, versioned docs, privacy-hardened sites, and live-reload servers.
 - [Performance Overview](performance.md): Byte-first UTF-8 architecture and benchmark methodology.
-- [Markdown Deviations](markdown-deviations.md): Exact CommonMark, MkDocs, and Zensical parity rules.
+- [Markdown Deviations](markdown-deviations.md): CommonMark, GitHub Flavored Markdown, and MkDocs support and documented deviations.
 - [Acknowledgements](acknowledgements.md): Upstream open-source credits and license notices.
 
 ## Module Reference Guides

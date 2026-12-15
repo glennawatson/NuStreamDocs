@@ -18,16 +18,19 @@ public sealed class AdmonitionPlugin : IPagePreRenderPlugin, IPagePostRenderPlug
     private static readonly byte[] CssBytes =
     [
         .. """
-           .admonition{border-left:4px solid #448aff;background:rgba(68,138,255,.1);padding:.6em 1em;margin:1em 0;border-radius:.2em}
+           .admonition{border-left:4px solid var(--md-sys-color-primary,#1a73e8);
+           background:var(--md-sys-color-surface-container,rgba(26,115,232,.1));
+           padding:.75em 1em;margin:1em 0;border-radius:var(--md-sys-shape-corner-md,.5rem)}
            .admonition .admonition-title{font-weight:700;margin:0 0 .4em}
-           .admonition.note{border-left-color:#448aff;background:rgba(68,138,255,.1)}
+           .admonition.note{border-left-color:var(--md-sys-color-primary,#1a73e8)}
            .admonition.tip,.admonition.hint{border-left-color:#00bfa5;background:rgba(0,191,165,.1)}
            .admonition.important{border-left-color:#7c4dff;background:rgba(124,77,255,.1)}
            .admonition.warning,.admonition.attention{border-left-color:#ff9100;background:rgba(255,145,0,.1)}
-           .admonition.danger,.admonition.caution,.admonition.error{border-left-color:#ff1744;background:rgba(255,23,68,.1)}
+           .admonition.danger,.admonition.caution,.admonition.error{border-left-color:var(--md-sys-color-error,#d93025);background:rgba(217,48,37,.1)}
            .admonition.info,.admonition.todo{border-left-color:#00b8d4;background:rgba(0,184,212,.1)}
            .admonition.success,.admonition.check{border-left-color:#00c853;background:rgba(0,200,83,.1)}
-           .admonition.quote,.admonition.cite{border-left-color:#9e9e9e;background:rgba(158,158,158,.1)}
+           .admonition.quote,.admonition.cite{border-left-color:var(--md-sys-color-outline,#9e9e9e);
+           background:var(--md-sys-color-surface-container-low,rgba(158,158,158,.1))}
            """u8
     ];
 

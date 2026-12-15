@@ -43,7 +43,7 @@ internal static class SocialHeadWriter
 
         if (options.EmitOpenGraph)
         {
-            WriteOpenGraphTags(output, payload);
+            WriteOpenGraphTags(output, existingHead, payload);
         }
 
         if (options.EmitTwitterCard)
@@ -57,30 +57,22 @@ internal static class SocialHeadWriter
         }
     }
 
-    /// <summary>Writes <c>og:*</c> meta tags.</summary>
+    /// <summary>Writes <c>og:*</c> meta tags that are not already declared in <paramref name="existingHead"/>.</summary>
     /// <param name="output">Destination sink.</param>
+    /// <param name="existingHead">Slice of HTML before <c>&lt;/head&gt;</c> used to avoid duplicate OpenGraph tags.</param>
     /// <param name="payload">Resolved per-page payload.</param>
-    private static void WriteOpenGraphTags(IBufferWriter<byte> output, in SocialHeadPayload payload)
+    private static void WriteOpenGraphTags(
+        IBufferWriter<byte> output,
+        ReadOnlySpan<byte> existingHead,
+        in SocialHeadPayload payload)
     {
-        WriteMetaTag(output, PropertyAttribute, "og:type"u8, "article"u8);
-        WriteMetaTag(output, PropertyAttribute, "og:title"u8, payload.Title);
+        WriteOpenGraphTagIfMissing(output, existingHead, "property=\"og:type\""u8, "og:type"u8, "article"u8);
+        WriteOpenGraphTagIfMissing(output, existingHead, "property=\"og:title\""u8, "og:title"u8, payload.Title);
+        WriteOpenGraphTagIfMissing(output, existingHead, "property=\"og:description\""u8, "og:description"u8, payload.Description);
+        WriteOpenGraphTagIfMissing(output, existingHead, "property=\"og:site_name\""u8, "og:site_name"u8, payload.SiteName);
+        WriteOpenGraphTagIfMissing(output, existingHead, "property=\"og:url\""u8, "og:url"u8, payload.CanonicalUrl);
 
-        if (!payload.Description.AsSpan().IsEmpty)
-        {
-            WriteMetaTag(output, PropertyAttribute, "og:description"u8, payload.Description);
-        }
-
-        if (!payload.SiteName.AsSpan().IsEmpty)
-        {
-            WriteMetaTag(output, PropertyAttribute, "og:site_name"u8, payload.SiteName);
-        }
-
-        if (!payload.CanonicalUrl.AsSpan().IsEmpty)
-        {
-            WriteMetaTag(output, PropertyAttribute, "og:url"u8, payload.CanonicalUrl);
-        }
-
-        if (payload.ImageUrl.AsSpan().IsEmpty)
+        if (payload.ImageUrl.AsSpan().IsEmpty || existingHead.IndexOf("property=\"og:image\""u8) >= 0)
         {
             return;
         }
@@ -94,6 +86,27 @@ internal static class SocialHeadWriter
         WriteMetaTag(output, PropertyAttribute, "og:image:type"u8, "image/svg+xml"u8);
         WriteMetaTag(output, PropertyAttribute, "og:image:width"u8, "1200"u8);
         WriteMetaTag(output, PropertyAttribute, "og:image:height"u8, "630"u8);
+    }
+
+    /// <summary>Writes an OpenGraph <c>&lt;meta&gt;</c> tag when <paramref name="content"/> is non-empty and <paramref name="probe"/> is absent from <paramref name="existingHead"/>.</summary>
+    /// <param name="output">Destination sink.</param>
+    /// <param name="existingHead">Existing <c>&lt;head&gt;</c> HTML slice.</param>
+    /// <param name="probe">Attribute probe searched in <paramref name="existingHead"/>.</param>
+    /// <param name="property">OpenGraph property identifier.</param>
+    /// <param name="content">Unescaped UTF-8 value.</param>
+    private static void WriteOpenGraphTagIfMissing(
+        IBufferWriter<byte> output,
+        ReadOnlySpan<byte> existingHead,
+        ReadOnlySpan<byte> probe,
+        ReadOnlySpan<byte> property,
+        ReadOnlySpan<byte> content)
+    {
+        if (content.IsEmpty || existingHead.IndexOf(probe) >= 0)
+        {
+            return;
+        }
+
+        WriteMetaTag(output, PropertyAttribute, property, content);
     }
 
     /// <summary>Writes <c>twitter:*</c> meta tags.</summary>

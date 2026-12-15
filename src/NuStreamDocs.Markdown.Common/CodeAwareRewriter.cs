@@ -19,7 +19,7 @@ public static class CodeAwareRewriter
     /// <returns>The marker bytes plus the inline-code and fence openers.</returns>
     public static SearchValues<byte> CreateScanBytes(ReadOnlySpan<byte> markerStarts)
     {
-        var codeMarkers = "`~"u8;
+        var codeMarkers = "`~<"u8;
         Span<byte> candidates = stackalloc byte[byte.MaxValue + 1];
         codeMarkers.CopyTo(candidates);
         var count = codeMarkers.Length;
@@ -47,19 +47,10 @@ public static class CodeAwareRewriter
         var i = 0;
         while (i < source.Length)
         {
-            if (MarkdownCodeScanner.AtLineStart(source, i)
-                && MarkdownCodeScanner.TryConsumeFence(source, i, out var fenceEnd))
+            if (TrySkipVerbatimRegion(source, i, out var skipEnd))
             {
-                writer.Write(source[i..fenceEnd]);
-                i = fenceEnd;
-                continue;
-            }
-
-            if (source[i] is (byte)'`')
-            {
-                var inlineEnd = MarkdownCodeScanner.ConsumeInlineCode(source, i);
-                writer.Write(source[i..inlineEnd]);
-                i = inlineEnd;
+                writer.Write(source[i..skipEnd]);
+                i = skipEnd;
                 continue;
             }
 
@@ -98,16 +89,9 @@ public static class CodeAwareRewriter
             }
 
             cursor += relative;
-            if (MarkdownCodeScanner.AtLineStart(source, cursor)
-                && MarkdownCodeScanner.TryConsumeFence(source, cursor, out var fenceEnd))
+            if (TrySkipVerbatimRegion(source, cursor, out var skipEnd))
             {
-                cursor = fenceEnd;
-                continue;
-            }
-
-            if (source[cursor] is (byte)'`')
-            {
-                cursor = MarkdownCodeScanner.ConsumeInlineCode(source, cursor);
+                cursor = skipEnd;
                 continue;
             }
 
@@ -131,5 +115,29 @@ public static class CodeAwareRewriter
         {
             Utf8StringWriter.Write(writer, source[pending..], hasContinuation: false);
         }
+    }
+
+    /// <summary>Attempts to advance past a fenced code block, inline code span, or closed HTML comment at <paramref name="offset"/>.</summary>
+    /// <param name="source">UTF-8 markdown bytes.</param>
+    /// <param name="offset">Candidate offset.</param>
+    /// <param name="end">Exclusive end of the verbatim region on match.</param>
+    /// <returns>True when <paramref name="offset"/> starts a verbatim region.</returns>
+    private static bool TrySkipVerbatimRegion(ReadOnlySpan<byte> source, int offset, out int end)
+    {
+        end = 0;
+        if (MarkdownCodeScanner.AtLineStart(source, offset)
+            && MarkdownCodeScanner.TryConsumeFence(source, offset, out end))
+        {
+            return true;
+        }
+
+        if (source[offset] is (byte)'`')
+        {
+            end = MarkdownCodeScanner.ConsumeInlineCode(source, offset);
+            return true;
+        }
+
+        return source[offset] is (byte)'<'
+            && MarkdownCodeScanner.TryConsumeHtmlComment(source, offset, out end);
     }
 }

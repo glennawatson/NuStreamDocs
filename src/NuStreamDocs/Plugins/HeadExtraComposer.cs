@@ -4,13 +4,15 @@
 
 using System.Buffers;
 using NuStreamDocs.Common;
+using NuStreamDocs.Plugins.ExtraAssets;
 
 namespace NuStreamDocs.Plugins;
 
 /// <summary>
 /// Walks a plugin list and concatenates every <see cref="IHeadExtraProvider"/>'s contribution into
 /// a single UTF-8 byte array. Duplicate <c>&lt;link rel="preconnect"&gt;</c> lines from
-/// independent providers are folded to a single emission.
+/// independent providers are folded to a single emission, and caller-registered extra assets emit
+/// last so custom stylesheets and scripts override built-in plugin defaults.
 /// </summary>
 public static class HeadExtraComposer
 {
@@ -26,9 +28,28 @@ public static class HeadExtraComposer
         ArrayBufferWriter<byte>? scratch = null;
         HashSet<byte[]>? seenPreconnects = null;
 
+        AppendProviders(plugins, emitExtraAssets: false, ref output, ref scratch, ref seenPreconnects);
+        AppendProviders(plugins, emitExtraAssets: true, ref output, ref scratch, ref seenPreconnects);
+
+        return output is null ? [] : [.. output.WrittenSpan];
+    }
+
+    /// <summary>Appends providers matching <paramref name="emitExtraAssets"/> into <paramref name="output"/>.</summary>
+    /// <param name="plugins">Registered plugins.</param>
+    /// <param name="emitExtraAssets">Whether to emit <see cref="ExtraAssetsPlugin"/> instances or non-extra-asset providers.</param>
+    /// <param name="output">Lazily-initialized destination writer.</param>
+    /// <param name="scratch">Lazily-initialized per-provider scratch buffer.</param>
+    /// <param name="seenPreconnects">Lazily-initialized set of preconnect-line byte arrays already emitted.</param>
+    private static void AppendProviders(
+        IPlugin[] plugins,
+        bool emitExtraAssets,
+        ref ArrayBufferWriter<byte>? output,
+        ref ArrayBufferWriter<byte>? scratch,
+        ref HashSet<byte[]>? seenPreconnects)
+    {
         for (var i = 0; i < plugins.Length; i++)
         {
-            if (plugins[i] is not IHeadExtraProvider provider)
+            if (plugins[i] is not IHeadExtraProvider provider || (provider is ExtraAssetsPlugin) != emitExtraAssets)
             {
                 continue;
             }
@@ -45,8 +66,6 @@ public static class HeadExtraComposer
             output ??= new();
             AppendDeduped(output, scratch.WrittenSpan, ref seenPreconnects);
         }
-
-        return output is null ? [] : [.. output.WrittenSpan];
     }
 
     /// <summary>Appends <paramref name="source"/> to <paramref name="output"/>, skipping preconnect lines already present in <paramref name="seenPreconnects"/>.</summary>

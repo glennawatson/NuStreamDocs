@@ -95,6 +95,18 @@ public class FrontmatterValueExtractorTests
         await Assert.That(Encoding.UTF8.GetString(sink.WrittenSpan)).IsEqualTo(" A B");
     }
 
+    /// <summary>Top-level key matching is ASCII case-insensitive for Wyam-style frontmatter.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task CaseInsensitiveScalarAndKeyMatching()
+    {
+        var source = "---\nTitle: ReactiveUI v7.4.0\nAuthor: Geoffrey Huntley\n---\nbody"u8.ToArray();
+        var title = Encoding.UTF8.GetString(FrontmatterValueExtractor.GetScalar(source, "title"u8));
+        var author = Encoding.UTF8.GetString(FrontmatterValueExtractor.GetScalar(source, "author"u8));
+        await Assert.That(title).IsEqualTo("ReactiveUI v7.4.0");
+        await Assert.That(author).IsEqualTo("Geoffrey Huntley");
+    }
+
     /// <summary>Drives the extractor and returns the captured UTF-8 bytes as a UTF-16 string.</summary>
     /// <param name="source">Markdown source text.</param>
     /// <param name="key">Frontmatter key.</param>

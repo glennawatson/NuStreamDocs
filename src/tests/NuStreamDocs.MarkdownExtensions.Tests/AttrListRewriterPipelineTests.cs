@@ -74,8 +74,12 @@ public class AttrListRewriterPipelineTests
     [Arguments("<p><a href=\"/get-started/\">Get started</a>{ .md-button .md-button--primary }</p>", "<p><a href=\"/get-started/\" class=\"md-button md-button--primary\">Get started</a></p>")]
     [Arguments("<p><svg viewBox=\"0 0 24 24\"></svg>{ .lg .middle }</p>", "<p><svg viewBox=\"0 0 24 24\" class=\"lg middle\"></svg></p>")]
     [Arguments("<pre><code>var x = { foo: 1 };</code></pre>", "<pre><code>var x = { foo: 1 };</code></pre>")]
-    [Arguments("<p><a href=\"\"></a>{#T:Foo.Bar}</p>", "<p><a href=\"\" id=\"T:Foo.Bar\"></a></p>")]
-    [Arguments("<p><a href=\"\"></a>{#M:Foo.Bar.Baz(Foo.IThing)}</p>", "<p><a href=\"\" id=\"M:Foo.Bar.Baz(Foo.IThing)\"></a></p>")]
+    [Arguments("<p><a href=\"\"></a>{#T:Foo.Bar}</p>", "<p><a id=\"T:Foo.Bar\"></a></p>")]
+    [Arguments("<p><a href=\"\"></a>{#M:Foo.Bar.Baz(Foo.IThing)}</p>", "<p><a id=\"M:Foo.Bar.Baz(Foo.IThing)\"></a></p>")]
+    [Arguments(
+        "<p><a href=\"\"></a>{#M:Foo.Bar.Baz(System.Collections.Generic.IEnumerable{System.String})}</p>",
+        "<p><a id=\"M:Foo.Bar.Baz(System.Collections.Generic.IEnumerable{System.String})\"></a></p>")]
+    [Arguments("<p><a href=\"\">text</a>{#x}</p>", "<p><a href=\"\" id=\"x\">text</a></p>")]
     [Arguments("<p><img src=\"x.png\" alt=\"x\">{ width=\"700\" }</p>", "<p><img src=\"x.png\" alt=\"x\" width=\"700\"></p>")]
     [Arguments("<p><img src=\"x.png\" alt=\"x\">{width=\"700\"}</p>", "<p><img src=\"x.png\" alt=\"x\" width=\"700\"></p>")]
     [Arguments("<p><img src=\"x.png\" alt=\"x\">{width=&quot;700&quot;}</p>", "<p><img src=\"x.png\" alt=\"x\" width=\"700\"></p>")]

@@ -50,6 +50,9 @@ internal static class RawHtml
     /// <summary>Offset of the closing <c>&gt;</c> from the cursor while scanning for the closing <c>--&gt;</c>.</summary>
     private const int CommentCloseGtOffset = 2;
 
+    /// <summary>Bytes in a self-closing tag suffix (<c>/&gt;</c>).</summary>
+    private const int SelfClosingSuffixLength = 2;
+
     /// <summary>Tries to match a raw-HTML construct starting at <paramref name="pos"/>.</summary>
     /// <param name="source">UTF-8 source.</param>
     /// <param name="pos">Cursor; advanced past the construct on success.</param>
@@ -100,39 +103,169 @@ internal static class RawHtml
     /// <returns>Exclusive end offset, or -1 when no tag is recognized.</returns>
     private static int FindOpenTagEnd(ReadOnlySpan<byte> source, int start)
     {
-        var p = start + 1;
-        if (!IsTagNameStart(source[p]))
+        var nameEnd = ReadTagNameEnd(source, start + 1);
+        return nameEnd < 0 ? -1 : ReadOpenTagTail(source, nameEnd);
+    }
+
+    /// <summary>Reads a tag name starting at <paramref name="offset"/>.</summary>
+    /// <param name="source">UTF-8 source.</param>
+    /// <param name="offset">First byte after <c>&lt;</c> or <c>&lt;/</c>.</param>
+    /// <returns>Offset past the tag name, or -1 when invalid.</returns>
+    private static int ReadTagNameEnd(ReadOnlySpan<byte> source, int offset)
+    {
+        if (offset >= source.Length || !IsTagNameStart(source[offset]))
         {
             return -1;
         }
 
-        p++;
+        var p = offset + 1;
         while (p < source.Length && IsTagNameByte(source[p]))
         {
             p++;
         }
 
-        // After the tag name we accept any non-newline content up to the closing '>'.
-        // CommonMark constrains attribute syntax tightly, but real-world inline HTML
-        // matches that grammar in practice; a permissive end-finder is safe because
-        // we still bail on newlines (which would mean the tag is malformed/multi-line).
+        return p;
+    }
+
+    /// <summary>Reads zero or more attributes followed by <c>&gt;</c> or <c>/&gt;</c>.</summary>
+    /// <param name="source">UTF-8 source.</param>
+    /// <param name="cursor">Offset immediately past the tag name.</param>
+    /// <returns>Exclusive end offset of the open tag, or -1 when invalid.</returns>
+    private static int ReadOpenTagTail(ReadOnlySpan<byte> source, int cursor)
+    {
+        var p = cursor;
         while (p < source.Length)
         {
-            switch (source[p])
+            var beforeSpaces = p;
+            p = AsciiByteHelpers.SkipHorizontalWhitespace(source, p);
+            if (TryMatchOpenTagTerminator(source, p, out var tagEnd))
             {
-                case Gt:
-                    return p + 1;
-                case (byte)'\n':
-                    return -1;
-                default:
-                    {
-                        p++;
-                        break;
-                    }
+                return tagEnd;
+            }
+
+            p = ReadOneAttribute(source, p, p > beforeSpaces);
+            if (p < 0)
+            {
+                return -1;
             }
         }
 
         return -1;
+    }
+
+    /// <summary>Checks whether <paramref name="offset"/> terminates an open tag with <c>&gt;</c> or <c>/&gt;</c>.</summary>
+    /// <param name="source">UTF-8 source.</param>
+    /// <param name="offset">Candidate terminator offset.</param>
+    /// <param name="tagEnd">Exclusive end offset on match; -1 when a leading slash is not followed by <c>&gt;</c>.</param>
+    /// <returns>True when <paramref name="offset"/> reaches end-of-tag or end-of-input.</returns>
+    private static bool TryMatchOpenTagTerminator(ReadOnlySpan<byte> source, int offset, out int tagEnd)
+    {
+        if (offset >= source.Length)
+        {
+            tagEnd = -1;
+            return true;
+        }
+
+        if (source[offset] == Gt)
+        {
+            tagEnd = offset + 1;
+            return true;
+        }
+
+        if (source[offset] == Slash)
+        {
+            tagEnd = offset + 1 < source.Length && source[offset + 1] == Gt
+                ? offset + SelfClosingSuffixLength
+                : -1;
+            return true;
+        }
+
+        tagEnd = 0;
+        return false;
+    }
+
+    /// <summary>Reads one HTML attribute starting at <paramref name="offset"/>.</summary>
+    /// <param name="source">UTF-8 source.</param>
+    /// <param name="offset">Start of the attribute name.</param>
+    /// <param name="precededBySpace">Whether horizontal whitespace separated this attribute from the prior token.</param>
+    /// <returns>Offset past the attribute, or -1 when invalid.</returns>
+    private static int ReadOneAttribute(ReadOnlySpan<byte> source, int offset, bool precededBySpace)
+    {
+        if (!precededBySpace || !IsAttributeNameStart(source[offset]))
+        {
+            return -1;
+        }
+
+        var p = offset + 1;
+        while (p < source.Length && IsAttributeNameByte(source[p]))
+        {
+            p++;
+        }
+
+        return ReadOptionalAttributeValue(source, p);
+    }
+
+    /// <summary>Reads an optional <c>= value</c> clause after an attribute name.</summary>
+    /// <param name="source">UTF-8 source.</param>
+    /// <param name="afterName">Cursor immediately past the attribute name.</param>
+    /// <returns>Updated cursor on success, or -1 when the value syntax is malformed.</returns>
+    private static int ReadOptionalAttributeValue(ReadOnlySpan<byte> source, int afterName)
+    {
+        var equalsIndex = AsciiByteHelpers.SkipHorizontalWhitespace(source, afterName);
+        if (equalsIndex >= source.Length || source[equalsIndex] is not (byte)'=')
+        {
+            return afterName;
+        }
+
+        var valueStart = AsciiByteHelpers.SkipHorizontalWhitespace(source, equalsIndex + 1);
+        if (valueStart >= source.Length)
+        {
+            return -1;
+        }
+
+        var delimiter = source[valueStart];
+        return delimiter is (byte)'"' or (byte)'\''
+            ? ReadQuotedAttributeValue(source, valueStart + 1, delimiter)
+            : ReadUnquotedAttributeValue(source, valueStart);
+    }
+
+    /// <summary>Reads a single-line quoted attribute value closed by <paramref name="quote"/>.</summary>
+    /// <param name="source">UTF-8 source.</param>
+    /// <param name="contentStart">Offset immediately after the opening quote.</param>
+    /// <param name="quote">Closing quote byte.</param>
+    /// <returns>Offset past the closing quote, or -1 when unclosed or multi-line.</returns>
+    private static int ReadQuotedAttributeValue(ReadOnlySpan<byte> source, int contentStart, byte quote)
+    {
+        for (var p = contentStart; p < source.Length; p++)
+        {
+            var current = source[p];
+            if (current is (byte)'\n' or (byte)'\r')
+            {
+                return -1;
+            }
+
+            if (current == quote)
+            {
+                return p + 1;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>Reads a non-empty unquoted attribute value starting at <paramref name="valueStart"/>.</summary>
+    /// <param name="source">UTF-8 source.</param>
+    /// <param name="valueStart">First value byte.</param>
+    /// <returns>Offset past the value, or -1 when empty.</returns>
+    private static int ReadUnquotedAttributeValue(ReadOnlySpan<byte> source, int valueStart)
+    {
+        var end = valueStart;
+        while (end < source.Length && IsUnquotedAttributeValueByte(source[end]))
+        {
+            end++;
+        }
+
+        return end > valueStart ? end : -1;
     }
 
     /// <summary>Locates the end of a close tag starting at <paramref name="start"/>.</summary>
@@ -202,4 +335,23 @@ internal static class RawHtml
         IsTagNameStart(b)
         || b is >= (byte)'0' and <= (byte)'9'
         || b == Hyphen;
+
+    /// <summary>True when <paramref name="b"/> may begin an HTML attribute name per CommonMark §6.6.</summary>
+    /// <param name="b">Candidate byte.</param>
+    /// <returns>True for ASCII letters, underscore, and colon.</returns>
+    private static bool IsAttributeNameStart(byte b) =>
+        IsTagNameStart(b) || b is (byte)'_' or (byte)':';
+
+    /// <summary>True when <paramref name="b"/> may continue an HTML attribute name per CommonMark §6.6.</summary>
+    /// <param name="b">Candidate byte.</param>
+    /// <returns>True for attribute-name continuation bytes.</returns>
+    private static bool IsAttributeNameByte(byte b) =>
+        IsAttributeNameStart(b)
+        || b is >= (byte)'0' and <= (byte)'9' or (byte)'.' or Hyphen;
+
+    /// <summary>True when <paramref name="b"/> is permitted in an unquoted HTML attribute value per CommonMark §6.6.</summary>
+    /// <param name="b">Candidate byte.</param>
+    /// <returns>True when allowed unquoted.</returns>
+    private static bool IsUnquotedAttributeValueByte(byte b) =>
+        b is not ((byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n' or (byte)'"' or (byte)'\'' or (byte)'=' or (byte)'<' or Gt or (byte)'`');
 }

@@ -2,7 +2,7 @@
     <Folder Name="/Solution Items/">
         <File Path="..\.editorconfig" />
         <File Path="..\.gitignore" />
-        <File Path="..\CLAUDE.md" />
+        <File Path="..\AGENTS.md" />
         <File Path="..\GitVersion.yml" />
         <File Path="..\README.md" />
         <File Path="Directory.Build.props" />
@@ -168,7 +168,6 @@
         <Project Path="tests/NuStreamDocs.Components.Tests/NuStreamDocs.Components.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Xrefs.Tests/NuStreamDocs.Xrefs.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.Export.Tests/NuStreamDocs.Export.Tests.csproj" />
-        <Project Path="tests/NuStreamDocs.ParityCheck.Tests/NuStreamDocs.ParityCheck.Tests.csproj" />
         <Project Path="tests/NuStreamDocs.TraceReports.Tests/NuStreamDocs.TraceReports.Tests.csproj" />
     </Folder>
     <Folder Name="/benchmarks/">

@@ -290,7 +290,7 @@ internal static class ImagesHtmlRewriter
     {
         if (!parsed.HasLoading)
         {
-            if (imageIndex < options.EagerFirstCount)
+            if (imageIndex < options.EagerFirstCount || parsed.HasHighFetchPriority)
             {
                 output.Write(" loading=\"eager\""u8);
             }
@@ -363,6 +363,13 @@ internal static class ImagesHtmlRewriter
         if (name.SequenceEqual("decoding"u8))
         {
             summary.HasDecoding = true;
+            return;
+        }
+
+        if (AsciiByteHelpers.EqualsIgnoreAsciiCase(name, "fetchpriority"u8)
+            && AsciiByteHelpers.EqualsIgnoreAsciiCase(value, "high"u8))
+        {
+            summary.HasHighFetchPriority = true;
         }
     }
 
@@ -479,5 +486,8 @@ internal static class ImagesHtmlRewriter
 
         /// <summary>Gets or sets whether <c>decoding</c> is present.</summary>
         public bool HasDecoding { get; set; }
+
+        /// <summary>Gets or sets whether <c>fetchpriority="high"</c> is present.</summary>
+        public bool HasHighFetchPriority { get; set; }
     }
 }
