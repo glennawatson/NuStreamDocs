@@ -109,15 +109,14 @@ public sealed class CSharpApiGeneratorPlugin : IBuildDiscoverPlugin, ISyntheticN
         var namespaces = _options.EmitIndexPage ? new ConcurrentBag<ApiIndexWriter.NamespaceLink>() : null;
         var sink = new CallbackPageSink((relativePath, bytes) =>
         {
-            var sanitizedBytes = ApiMarkdownLinkSanitizer.EscapeLinkLabelAngles(bytes);
             UrlPath emittedPath = relativePath.Replace('\\', '/');
             if (namespaces is not null)
             {
-                ApiIndexWriter.CollectNamespaceLinks(emittedPath, sanitizedBytes, namespaces);
+                ApiIndexWriter.CollectNamespaceLinks(emittedPath, bytes, namespaces);
             }
 
             var virtualPath = BuildVirtualPath(subdir, emittedPath);
-            _ = channel.Writer.TryWrite(new(virtualPath, sanitizedBytes));
+            _ = channel.Writer.TryWrite(new(virtualPath, bytes));
 
             // Path-only entry: the grafter derives section titles from directory names and page
             // titles from file stems — clean for the vast majority of API pages — so we don't

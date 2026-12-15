@@ -8,7 +8,9 @@ using NuStreamDocs.Common;
 namespace NuStreamDocs.Markdown;
 
 /// <summary>
-/// Raw-HTML pass-through for inline content per CommonMark §6.6. Recognizes open tags, close tags,
+/// Raw-HTML pass-through for inline content, following CommonMark §6.6 except that the tag name must be
+/// a known HTML, SVG or MathML element or a custom element (a name with a hyphen), so text such as <c>List&lt;T&gt;</c>
+/// stays text. Recognizes open tags, close tags,
 /// self-closing tags, and HTML comments and emits them verbatim. Processing instructions, CDATA,
 /// and declarations are not handled.
 /// </summary>
@@ -104,7 +106,7 @@ internal static class RawHtml
     private static int FindOpenTagEnd(ReadOnlySpan<byte> source, int start)
     {
         var nameEnd = ReadTagNameEnd(source, start + 1);
-        return nameEnd < 0 ? -1 : ReadOpenTagTail(source, nameEnd);
+        return nameEnd < 0 || !KnownHtmlElements.IsKnown(source[(start + 1)..nameEnd]) ? -1 : ReadOpenTagTail(source, nameEnd);
     }
 
     /// <summary>Reads a tag name starting at <paramref name="offset"/>.</summary>
@@ -280,10 +282,16 @@ internal static class RawHtml
             return -1;
         }
 
+        var nameStart = p;
         p++;
         while (p < source.Length && IsTagNameByte(source[p]))
         {
             p++;
+        }
+
+        if (!KnownHtmlElements.IsKnown(source[nameStart..p]))
+        {
+            return -1;
         }
 
         // Optional whitespace before '>'.

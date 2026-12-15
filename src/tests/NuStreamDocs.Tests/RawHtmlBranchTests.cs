@@ -89,6 +89,34 @@ public class RawHtmlBranchTests
         await Assert.That(RawHtml.FindEnd(source, prefix.Length)).IsEqualTo(isComplete ? source.Length : -1);
     }
 
+    /// <summary>Unknown element names such as C# generic parameters render as text, known and custom elements pass through.</summary>
+    /// <param name="tag">Candidate tag.</param>
+    /// <param name="isComplete">Whether it is recognized as raw HTML.</param>
+    /// <returns>Async test.</returns>
+    [Test]
+    [Arguments("<T>", false)]
+    [Arguments("<TKey>", false)]
+    [Arguments("</T>", false)]
+    [Arguments("<Foo>", false)]
+    [Arguments("<my-widget>", true)]
+    [Arguments("</my-widget>", true)]
+    [Arguments("<SPAN>", true)]
+    [Arguments("<svg>", true)]
+    [Arguments("<h6>", true)]
+    [Arguments("<averyveryverylongunknowntag>", false)]
+    public async Task OnlyKnownElementsAreRawHtml(string tag, bool isComplete)
+    {
+        var source = Encoding.UTF8.GetBytes(tag);
+        await Assert.That(RawHtml.FindEnd(source, 0)).IsEqualTo(isComplete ? source.Length : -1);
+    }
+
+    /// <summary>A generic type name in a link label renders as escaped text.</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task GenericTypeInLinkLabelRendersAsText() =>
+        await Assert.That(Render("[IEnumerable<T>](https://x.test/a)"))
+            .IsEqualTo("<a href=\"https://x.test/a\">IEnumerable&lt;T&gt;</a>");
+
     /// <summary>Helper that runs the inline renderer.</summary>
     /// <param name="input">Source.</param>
     /// <returns>Rendered HTML.</returns>

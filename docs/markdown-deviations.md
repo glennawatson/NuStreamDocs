@@ -45,7 +45,7 @@ When CommonMark/GFM and MkDocs (Python-Markdown) disagree, or when strict perfor
 ### Block Quotes and Raw HTML
 
 - **Blank lines split block quotes.** Block quotes separated by an unquoted blank line render as separate `<blockquote>` elements. A lone `>` line renders an empty block quote without lazily pulling the next unquoted line into it.
-- **HTML blocks end at a blank line.** Standard block-level HTML terminates at the next blank line, allowing Markdown blocks after the blank line to parse as Markdown. Inline angle-bracket expressions that are not valid HTML tags or CommonMark autolinks (for example C# generic signatures such as `<T>` or `<TKey, TValue>`) are escaped as text rather than emitted as broken raw tags.
+- **HTML blocks end at a blank line.** Standard block-level HTML terminates at the next blank line, allowing Markdown blocks after the blank line to parse as Markdown. Inline angle-bracket expressions are raw HTML only when the tag name is a known HTML, SVG or MathML element, or a custom element (a name containing a hyphen), and the tag is valid CommonMark §6.6 syntax. Everything else, such as C# generic signatures (`List<T>`, `<TKey, TValue>`, `<T?>`) or `<Foo>`, is escaped as text, including inside link labels and headings. This deviates from CommonMark, which treats any tag name as raw HTML, so generated and hand-written API text renders as written.
 
 ### Code Blocks and Code Spans
 
