@@ -3,10 +3,13 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text;
 using CsCheck;
 using NuStreamDocs.Building;
 using NuStreamDocs.Common;
+using NuStreamDocs.Plugins;
 using NuStreamDocs.Templating;
 
 namespace NuStreamDocs.Theme.Material.Tests;
@@ -26,6 +29,7 @@ public class MaterialThemeTests
     {
         const int Samples = 24;
         const int MaxLength = 16;
+        const int VersionHashHexLength = 8;
         const string AssetDirectory = "assets/extra";
         return Gen.Select(Gen.String[Gen.Char['a', 'z'], 1, MaxLength], Gen.Bool).SampleAsync(
             async (word, module) =>
@@ -45,8 +49,10 @@ public class MaterialThemeTests
                 }
 
                 _ = builder.AddExtraCss(file).AddExtraCssLink($"https://example.test/{word}.css?q=a&b=c");
+                var cssBytes = Encoding.UTF8.GetBytes(css);
                 var scriptBytes = Encoding.UTF8.GetBytes(script);
                 _ = module ? builder.AddExtraJsModuleInline(jsName, scriptBytes) : builder.AddExtraJsInline(jsName, scriptBytes);
+                _ = builder.UsePlugin(new PluginStylesheetProvider());
                 if (!themeFirst)
                 {
                     _ = builder.UseMaterialTheme();
@@ -58,11 +64,15 @@ public class MaterialThemeTests
                 var html = await File.ReadAllTextAsync(Path.Combine(fixture.Site, "index.html"), cancellationToken);
                 var publishedCss = await File.ReadAllTextAsync(Path.Combine(directory, cssName), cancellationToken);
                 var publishedScript = await File.ReadAllTextAsync(Path.Combine(directory, jsName), cancellationToken);
-                var localTag = $"<link rel=\"stylesheet\" href=\"{AssetDirectory}/{cssName}\">";
+                var cssHash = Convert.ToHexStringLower(SHA256.HashData(cssBytes))[..VersionHashHexLength];
+                var jsHash = Convert.ToHexStringLower(SHA256.HashData(scriptBytes))[..VersionHashHexLength];
+                const string PluginTag = "<link rel=\"stylesheet\" href=\"assets/extensions/plugin.css\">";
+                var localTag = $"<link rel=\"stylesheet\" href=\"{AssetDirectory}/{cssName}?v={cssHash}\">";
                 var remoteTag = $"<link rel=\"stylesheet\" href=\"https://example.test/{word}.css?q=a&amp;b=c\">";
-                var scriptTarget = $"src=\"{AssetDirectory}/{jsName}\" {(module ? "type=\"module\"" : "defer")}></script>";
+                var scriptTarget = $"src=\"{AssetDirectory}/{jsName}?v={jsHash}\" {(module ? "type=\"module\"" : "defer")}></script>";
+                var pluginAt = html.IndexOf(PluginTag, StringComparison.Ordinal);
                 var stylesheetAt = html.IndexOf(localTag + remoteTag, StringComparison.Ordinal);
-                return stylesheetAt >= 0 && html.IndexOf(scriptTarget, StringComparison.Ordinal) > stylesheetAt
+                return pluginAt >= 0 && stylesheetAt > pluginAt && html.IndexOf(scriptTarget, StringComparison.Ordinal) > stylesheetAt
                     && publishedCss == css && publishedScript == script && Directory.GetFiles(directory).Length == 2;
             },
             seed: "0000007mYRGG",
@@ -160,5 +170,17 @@ public class MaterialThemeTests
         var pagePath = Path.Combine(fixture.Site, "page.html");
         var html = await File.ReadAllTextAsync(pagePath);
         await Assert.That(html).Contains("https://example.test/material/stylesheets/material.min.css");
+    }
+
+    /// <summary>Test head provider simulating an extension stylesheet registered after caller extra assets.</summary>
+    private sealed class PluginStylesheetProvider : IPlugin, IHeadExtraProvider
+    {
+        /// <inheritdoc/>
+        public ReadOnlySpan<byte> Name => "plugin-stylesheet-test"u8;
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void WriteHeadExtra(IBufferWriter<byte> writer) =>
+            writer.Write("<link rel=\"stylesheet\" href=\"/assets/extensions/plugin.css\">"u8);
     }
 }

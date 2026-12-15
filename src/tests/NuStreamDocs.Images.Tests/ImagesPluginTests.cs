@@ -322,5 +322,16 @@ public sealed class ImagesPluginTests
         new ImagesPlugin(ImagesOptions.Default.WithoutLazyLoading().WithoutAsyncDecoding())
             .PostRender(new(IndexMarkdownName, default, "<img src=\"\" width title=>"u8, mutedBuf));
         await Assert.That(Encoding.UTF8.GetString(mutedBuf.WrittenSpan)).IsEqualTo("<img src=\"\" width title=>");
+
+        var highPriorityBuf = new ArrayBufferWriter<byte>();
+        new ImagesPlugin(ImagesOptions.Default.WithoutDimensions())
+            .PostRender(new(
+                IndexMarkdownName,
+                default,
+                "<img src=\"logo.svg\" alt=\"Logo\"><img src=\"hero.png\" alt=\"Hero\" fetchpriority=\"high\">"u8,
+                highPriorityBuf));
+        var highPriorityHtml = Encoding.UTF8.GetString(highPriorityBuf.WrittenSpan);
+        await Assert.That(highPriorityHtml).DoesNotContain("fetchpriority=\"high\" loading=\"lazy\"");
+        await Assert.That(highPriorityHtml).Contains("fetchpriority=\"high\" loading=\"eager\" decoding=\"async\">");
     }
 }

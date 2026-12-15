@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Text;
 using NuStreamDocs.Common;
 
 namespace NuStreamDocs.Yaml;
@@ -129,7 +130,7 @@ public static class FrontmatterValueExtractor
 
             if (indent == rootIndent
                 && trimmed.Length > keyBytes.Length
-                && trimmed.StartsWith(keyBytes)
+                && Ascii.EqualsIgnoreCase(trimmed[..keyBytes.Length], keyBytes)
                 && trimmed[keyBytes.Length] is (byte)':')
             {
                 lineEnd = thisLineEnd;

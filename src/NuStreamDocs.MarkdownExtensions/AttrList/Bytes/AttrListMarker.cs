@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text;
 using NuStreamDocs.Common;
 using NuStreamDocs.Html;
@@ -74,13 +75,12 @@ internal static class AttrListMarker
         }
 
         var inside = AsciiByteHelpers.SkipWhitespace(source, afterOpener);
-        var closeRel = source[inside..].IndexOf((byte)'}');
-        if (closeRel < 0)
+        var close = FindMatchingCloseBrace(source, inside);
+        if (close < 0)
         {
             return false;
         }
 
-        var close = inside + closeRel;
         contentStart = inside;
         contentEnd = TrimTrailingWhitespace(source, inside, close);
         markerEnd = close + 1;
@@ -94,12 +94,31 @@ internal static class AttrListMarker
     /// <param name="attrListStart">Offset of the inner attr-list text.</param>
     /// <param name="attrListEnd">Offset just past the inner attr-list text.</param>
     /// <param name="sink">UTF-8 sink.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void EmitMerged(
         ReadOnlySpan<byte> source,
         int existingAttrsStart,
         int existingAttrsEnd,
         int attrListStart,
         int attrListEnd,
+        IBufferWriter<byte> sink) =>
+        EmitMerged(source, existingAttrsStart, existingAttrsEnd, attrListStart, attrListEnd, false, sink);
+
+    /// <summary>Emits the merged attribute fragment into <paramref name="sink"/>, optionally dropping an empty <c>href=""</c> when turning an empty anchor into an <c>id</c> target.</summary>
+    /// <param name="source">UTF-8 source.</param>
+    /// <param name="existingAttrsStart">Offset of the existing attribute fragment.</param>
+    /// <param name="existingAttrsEnd">Offset just past the existing attribute fragment.</param>
+    /// <param name="attrListStart">Offset of the inner attr-list text.</param>
+    /// <param name="attrListEnd">Offset just past the inner attr-list text.</param>
+    /// <param name="omitEmptyHrefOnIdTarget">True when rewriting an empty <c>&lt;a&gt;&lt;/a&gt;</c> element so an empty <c>href=""</c> is omitted once an <c>id</c> target is attached.</param>
+    /// <param name="sink">UTF-8 sink.</param>
+    internal static void EmitMerged(
+        ReadOnlySpan<byte> source,
+        int existingAttrsStart,
+        int existingAttrsEnd,
+        int attrListStart,
+        int attrListEnd,
+        bool omitEmptyHrefOnIdTarget,
         IBufferWriter<byte> sink)
     {
         // Pre-grow the sink for the merged attribute output so the per-attribute writes
@@ -122,7 +141,7 @@ internal static class AttrListMarker
         var pos = existingAttrsStart;
         while (TryReadExistingAttribute(source, ref pos, existingAttrsEnd, out var nameRange, out var valueRange))
         {
-            EmitOneExistingAttr(source, nameRange, valueRange, ref buffers, sink);
+            EmitOneExistingAttr(source, nameRange, valueRange, omitEmptyHrefOnIdTarget, ref buffers, sink);
         }
 
         if (!buffers.IdRange.IsEmpty && !buffers.IdEmitted)
@@ -383,12 +402,14 @@ internal static class AttrListMarker
     /// <param name="source">UTF-8 source.</param>
     /// <param name="nameRange">Existing attribute name range.</param>
     /// <param name="valueRange">Existing attribute value range.</param>
+    /// <param name="omitEmptyHrefOnIdTarget">True when an empty <c>href=""</c> without an explicit override should be dropped in favor of the new <c>id</c>.</param>
     /// <param name="buffers">Mutable parse-state buffers; emitted-flags are flipped when an override fires.</param>
     /// <param name="sink">UTF-8 sink.</param>
     private static void EmitOneExistingAttr(
         ReadOnlySpan<byte> source,
         in ByteRange nameRange,
         in ByteRange valueRange,
+        bool omitEmptyHrefOnIdTarget,
         ref AttrListBuffers buffers,
         IBufferWriter<byte> sink)
     {
@@ -426,8 +447,29 @@ internal static class AttrListMarker
             return;
         }
 
+        if (ShouldOmitEmptyHref(omitEmptyHrefOnIdTarget, !buffers.IdRange.IsEmpty, valueRange, name))
+        {
+            return;
+        }
+
         EmitVerbatimAttr(source, nameRange, valueRange, sink);
     }
+
+    /// <summary>Returns true when an empty <c>href=""</c> should be dropped because an empty anchor is becoming a pure <c>id</c> target.</summary>
+    /// <param name="omitEmptyHrefOnIdTarget">True when the enclosing element is an empty <c>&lt;a&gt;&lt;/a&gt;</c>.</param>
+    /// <param name="hasNewId">True when the attr-list assigns an <c>id</c>.</param>
+    /// <param name="valueRange">Existing attribute value range.</param>
+    /// <param name="name">Existing attribute name bytes.</param>
+    /// <returns>True when the empty <c>href</c> attribute should be omitted.</returns>
+    private static bool ShouldOmitEmptyHref(
+        bool omitEmptyHrefOnIdTarget,
+        bool hasNewId,
+        in ByteRange valueRange,
+        ReadOnlySpan<byte> name) =>
+        omitEmptyHrefOnIdTarget
+        && hasNewId
+        && valueRange is { Start: not NoOffset, Length: 0 }
+        && Ascii.EqualsIgnoreCase(name, "href"u8);
 
     /// <summary>Emits an existing attribute without changing the spelling of its value.</summary>
     /// <param name="source">UTF-8 source.</param>
@@ -611,6 +653,62 @@ internal static class AttrListMarker
 
         var lead = source[afterInnerWs];
         return lead is (byte)'}' or (byte)'.' or (byte)'#' || IsAttrNameStart(lead);
+    }
+
+    /// <summary>Locates the closing <c>}</c> balancing the opener before <paramref name="offset"/> while skipping quoted values and nested brace pairs.</summary>
+    /// <param name="source">UTF-8 source.</param>
+    /// <param name="offset">First byte inside the marker.</param>
+    /// <returns>Offset of the matching closing <c>}</c>, or <see cref="NoOffset"/> when unclosed or interrupted by an HTML tag.</returns>
+    private static int FindMatchingCloseBrace(ReadOnlySpan<byte> source, int offset)
+    {
+        var depth = 1;
+        byte activeQuote = 0;
+        for (var i = offset; i < source.Length; i++)
+        {
+            var current = source[i];
+            if (activeQuote != 0)
+            {
+                if (current == activeQuote)
+                {
+                    activeQuote = 0;
+                }
+
+                continue;
+            }
+
+            switch (current)
+            {
+                case (byte)'"' or (byte)'\'':
+                    {
+                        activeQuote = current;
+                        continue;
+                    }
+
+                case (byte)'<':
+                    {
+                        return NoOffset;
+                    }
+
+                case (byte)'{':
+                    {
+                        depth++;
+                        continue;
+                    }
+
+                case (byte)'}':
+                    {
+                        depth--;
+                        if (depth is 0)
+                        {
+                            return i;
+                        }
+
+                        continue;
+                    }
+            }
+        }
+
+        return NoOffset;
     }
 
     /// <summary>Trims trailing whitespace bytes from a range.</summary>

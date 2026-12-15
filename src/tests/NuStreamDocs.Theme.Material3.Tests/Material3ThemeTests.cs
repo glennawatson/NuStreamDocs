@@ -2,7 +2,11 @@
 // Glenn Watson and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using NuStreamDocs.Building;
+using NuStreamDocs.Plugins;
 using NuStreamDocs.Search.Pagefind;
 
 namespace NuStreamDocs.Theme.Material3.Tests;
@@ -24,6 +28,12 @@ public class Material3ThemeTests
 
     /// <summary>Value for the page content.</summary>
     private const string PageMarkdown = "# Page";
+
+    /// <summary>Rendered directory-URL output file name.</summary>
+    private const string IndexHtmlFileName = "index.html";
+
+    /// <summary>Hex character count in a <c>?v=</c> asset hash token.</summary>
+    private const int VersionHashHexLength = 8;
 
     /// <summary>Loading the theme should compile every shipped template and asset.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
@@ -134,7 +144,7 @@ public class Material3ThemeTests
             LibraryName,
             SettingsTitle,
             "AkavacheBuilderAsyncExtensions",
-            "index.html");
+            IndexHtmlFileName);
         var html = await File.ReadAllTextAsync(pagePath);
 
         // Source path has 4 slashes; with directory URLs the served page sits at depth 5,
@@ -200,7 +210,7 @@ public class Material3ThemeTests
             .UseMaterial3Theme(static opts => opts.WithSiteName(SiteTitle))
             .BuildAsync();
 
-        var pagePath = Path.Combine(fixture.Site, "api", "index.html");
+        var pagePath = Path.Combine(fixture.Site, "api", IndexHtmlFileName);
         var html = await File.ReadAllTextAsync(pagePath);
 
         // Source path has 1 slash and is an index page → served at /api/ → depth 1.
@@ -231,5 +241,53 @@ public class Material3ThemeTests
         var pagePath = Path.Combine(fixture.Site, "page.html");
         var html = await File.ReadAllTextAsync(pagePath);
         await Assert.That(html).Contains("https://example.test/md3/stylesheets/material3.css");
+    }
+
+    /// <summary>Material 3 pages rewrite cache-busted extra assets relative to directory-URL depth and place them after plugin stylesheets.</summary>
+    /// <param name="cancellationToken">Cancels fixture I/O and build.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ExtraAssetsEmitAfterPluginStylesheetsWithContentHashAndRelativeDepth(CancellationToken cancellationToken)
+    {
+        using var fixture = TempBuildTree.Create();
+        var cssPath = Path.Combine(fixture.Root, "extra.css");
+        await File.WriteAllBytesAsync(cssPath, [.. ":root { --md-sys-color-primary: #1f6fb8; }"u8], cancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(fixture.Docs, "index.md"), "# Home", cancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(fixture.Docs, "Book.md"), "# Book", cancellationToken);
+
+        await new DocBuilder()
+            .WithInput(fixture.Docs)
+            .WithOutput(fixture.Site)
+            .UseDirectoryUrls()
+            .AddExtraCss(cssPath)
+            .UsePlugin(new PluginStylesheetProvider())
+            .UseMaterial3Theme(static opts => opts.WithSiteName(SiteTitle))
+            .BuildAsync(cancellationToken);
+
+        var expectedHash = Convert.ToHexStringLower(SHA256.HashData(":root { --md-sys-color-primary: #1f6fb8; }"u8))[..VersionHashHexLength];
+        var rootHtml = await File.ReadAllTextAsync(Path.Combine(fixture.Site, IndexHtmlFileName), cancellationToken);
+        var bookHtml = await File.ReadAllTextAsync(Path.Combine(fixture.Site, "Book", IndexHtmlFileName), cancellationToken);
+
+        var rootPluginAt = rootHtml.IndexOf("href=\"assets/extensions/plugin.css\"", StringComparison.Ordinal);
+        var rootExtraAt = rootHtml.IndexOf($"href=\"assets/extra/extra.css?v={expectedHash}\"", StringComparison.Ordinal);
+        await Assert.That(rootPluginAt).IsGreaterThanOrEqualTo(0);
+        await Assert.That(rootExtraAt).IsGreaterThan(rootPluginAt);
+
+        var bookPluginAt = bookHtml.IndexOf("href=\"../assets/extensions/plugin.css\"", StringComparison.Ordinal);
+        var bookExtraAt = bookHtml.IndexOf($"href=\"../assets/extra/extra.css?v={expectedHash}\"", StringComparison.Ordinal);
+        await Assert.That(bookPluginAt).IsGreaterThanOrEqualTo(0);
+        await Assert.That(bookExtraAt).IsGreaterThan(bookPluginAt);
+    }
+
+    /// <summary>Test head provider simulating an extension stylesheet registered after caller extra assets.</summary>
+    private sealed class PluginStylesheetProvider : IPlugin, IHeadExtraProvider
+    {
+        /// <inheritdoc/>
+        public ReadOnlySpan<byte> Name => "plugin-stylesheet-test"u8;
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void WriteHeadExtra(IBufferWriter<byte> writer) =>
+            writer.Write("<link rel=\"stylesheet\" href=\"/assets/extensions/plugin.css\">"u8);
     }
 }

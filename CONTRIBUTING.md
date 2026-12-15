@@ -2,9 +2,9 @@
 
 Thanks for your interest in contributing. This document is the
 human-readable digest of how we build the project: coding style,
-engineering rules, build/test commands. `CLAUDE.md` is the
+engineering rules, build/test commands. `AGENTS.md` is the
 companion machine-facing rule book — both must agree; if they
-diverge, `CLAUDE.md` wins for hot-path detail and this doc wins
+diverge, `AGENTS.md` wins for hot-path detail and this doc wins
 for narrative.
 
 ## Getting set up

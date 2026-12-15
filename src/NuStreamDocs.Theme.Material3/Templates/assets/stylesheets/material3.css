@@ -40,7 +40,8 @@
 
 /* ----- Light scheme: sys.color tokens ----- */
 :root,
-[data-md-color-scheme="default"] {
+[data-md-color-scheme="slate"] [data-md-color-scheme="default"] {
+    color-scheme: light;
     --md-sys-color-primary: #6750a4;
     --md-sys-color-on-primary: #ffffff;
     --md-sys-color-primary-container: #eaddff;
@@ -51,21 +52,30 @@
     --md-sys-color-on-secondary-container: #1d192b;
     --md-sys-color-tertiary: #7d5260;
     --md-sys-color-on-tertiary: #ffffff;
-    --md-sys-color-surface: #fffbfe;
+    --md-sys-color-tertiary-container: #ffd8e4;
+    --md-sys-color-on-tertiary-container: #31111d;
+    --md-sys-color-error: #b3261e;
+    --md-sys-color-on-error: #ffffff;
+    --md-sys-color-error-container: #f9dedc;
+    --md-sys-color-on-error-container: #410e0b;
+    --md-sys-color-surface: #fef7ff;
     --md-sys-color-surface-dim: #ded8e1;
-    --md-sys-color-surface-bright: #fffbfe;
+    --md-sys-color-surface-bright: #fef7ff;
     --md-sys-color-surface-container-lowest: #ffffff;
     --md-sys-color-surface-container-low: #f7f2fa;
     --md-sys-color-surface-container: #f3edf7;
     --md-sys-color-surface-container-high: #ece6f0;
     --md-sys-color-surface-container-highest: #e6e0e9;
-    --md-sys-color-on-surface: #1c1b1f;
+    --md-sys-color-surface-variant: #e7e0ec;
+    --md-sys-color-on-surface: #1d1b20;
     --md-sys-color-on-surface-variant: #49454f;
     --md-sys-color-outline: #79747e;
     --md-sys-color-outline-variant: #cac4d0;
-    --md-sys-color-error: #b3261e;
-    --md-sys-color-on-error: #ffffff;
-    --md-sys-color-error-container: #f9dedc;
+    --md-sys-color-inverse-surface: #322f35;
+    --md-sys-color-inverse-on-surface: #f5eff7;
+    --md-sys-color-inverse-primary: #d0bcff;
+    --md-sys-color-shadow: #000000;
+    --md-sys-color-scrim: #000000;
 }
 
 /* ----- Dark scheme: same roles, dark values. ----- */
@@ -81,21 +91,30 @@
     --md-sys-color-on-secondary-container: #e8def8;
     --md-sys-color-tertiary: #efb8c8;
     --md-sys-color-on-tertiary: #492532;
-    --md-sys-color-surface: #1c1b1f;
-    --md-sys-color-surface-dim: #1c1b1f;
-    --md-sys-color-surface-bright: #3b383e;
-    --md-sys-color-surface-container-lowest: #161518;
-    --md-sys-color-surface-container-low: #1d1b20;
-    --md-sys-color-surface-container: #211f24;
-    --md-sys-color-surface-container-high: #2b2930;
-    --md-sys-color-surface-container-highest: #36343b;
-    --md-sys-color-on-surface: #e6e1e5;
-    --md-sys-color-on-surface-variant: #cac4d0;
-    --md-sys-color-outline: #938f99;
-    --md-sys-color-outline-variant: #49454f;
+    --md-sys-color-tertiary-container: #633b48;
+    --md-sys-color-on-tertiary-container: #ffd8e4;
     --md-sys-color-error: #f2b8b5;
     --md-sys-color-on-error: #601410;
     --md-sys-color-error-container: #8c1d18;
+    --md-sys-color-on-error-container: #f9dedc;
+    --md-sys-color-surface: #141218;
+    --md-sys-color-surface-dim: #141218;
+    --md-sys-color-surface-bright: #3b383e;
+    --md-sys-color-surface-container-lowest: #0f0d13;
+    --md-sys-color-surface-container-low: #1d1b20;
+    --md-sys-color-surface-container: #211f26;
+    --md-sys-color-surface-container-high: #2b2930;
+    --md-sys-color-surface-container-highest: #36343b;
+    --md-sys-color-surface-variant: #49454f;
+    --md-sys-color-on-surface: #e6e0e9;
+    --md-sys-color-on-surface-variant: #cac4d0;
+    --md-sys-color-outline: #938f99;
+    --md-sys-color-outline-variant: #49454f;
+    --md-sys-color-inverse-surface: #e6e0e9;
+    --md-sys-color-inverse-on-surface: #322f35;
+    --md-sys-color-inverse-primary: #6750a4;
+    --md-sys-color-shadow: #000000;
+    --md-sys-color-scrim: #000000;
 }
 
 /* ----- Shape, typography, elevation tokens. ----- */
@@ -106,6 +125,7 @@
     --md-sys-shape-corner-md: 12px;
     --md-sys-shape-corner-lg: 16px;
     --md-sys-shape-corner-xl: 28px;
+    --md-sys-shape-corner-full: 9999px;
 
     --md-sys-typescale-display-large: 600 57px/64px var(--md-text-font, "Source Sans 3", system-ui, sans-serif);
     --md-sys-typescale-headline-medium: 600 28px/36px var(--md-text-font, "Source Sans 3", system-ui, sans-serif);
@@ -720,7 +740,7 @@ a:hover {
     border-bottom-right-radius: var(--md-sys-shape-corner-md);
 }
 
-/* ----- Admonitions (mkdocs-material parity). ----- */
+/* ----- Admonitions. ----- */
 .md-typeset .admonition {
     margin: 0 0 16px;
     padding: 12px 16px;
@@ -732,6 +752,7 @@ a:hover {
 .md-typeset .admonition.warning {
     border-left-color: var(--md-sys-color-error);
     background: var(--md-sys-color-error-container);
+    color: var(--md-sys-color-on-error-container);
 }
 
 .md-typeset .admonition-title {
@@ -740,31 +761,36 @@ a:hover {
 }
 
 /* ----- Buttons. ----- */
-.md-button {
+.md-button,
+.md-typeset a.md-button {
     display: inline-flex;
     align-items: center;
     gap: 0.5rem;
     padding: 0.7rem 1.1rem;
     border: 1px solid var(--md-sys-color-outline);
-    border-radius: 999px;
+    border-radius: var(--md-sys-shape-corner-full, 9999px);
     color: var(--md-sys-color-primary);
     background: transparent;
     font: var(--md-sys-typescale-label-large);
     text-decoration: none;
 }
 
-.md-button:hover {
+.md-button:hover,
+.md-typeset a.md-button:hover {
     text-decoration: none;
     background: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-primary);
 }
 
-.md-button--primary {
+.md-button--primary,
+.md-typeset a.md-button--primary {
     background: var(--md-sys-color-primary);
     border-color: var(--md-sys-color-primary);
     color: var(--md-sys-color-on-primary);
 }
 
-.md-button--primary:hover {
+.md-button--primary:hover,
+.md-typeset a.md-button--primary:hover {
     background: var(--md-sys-color-primary-container);
     border-color: var(--md-sys-color-primary-container);
     color: var(--md-sys-color-on-primary-container);
@@ -1000,11 +1026,10 @@ a:hover {
 }
 
 /* Repo badge — outlined card with the repo path on top and the stars/forks
-   counts on a tinted second row, mirroring zensical's "card with shoulder"
-   shape so the GitHub stats read as their own panel rather than a hover-only
-   pill. The card establishes its own colour scope (don't inherit the header
-   foreground — sites that paint the header dark would render the GitHub
-   icon white-on-white inside the light card surface). */
+   counts on a tinted second row so the GitHub stats read as their own panel
+   rather than a hover-only pill. The card establishes its own color scope
+   (don't inherit the header foreground — sites that paint the header dark
+   would render the GitHub icon white-on-white inside the light card surface). */
 .md-source {
     display: inline-flex;
     align-items: center;

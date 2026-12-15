@@ -28,7 +28,7 @@ Full guides and module references live in [`docs/`](docs/index.md):
 - **[Documentation Hub (`docs/index.md`)](docs/index.md)**: Complete directory of every guide and module.
 - **[Getting Started](docs/getting-started.md)**: Project setup, `DocBuilder` options, `"..."u8` configuration, custom plugins, and Native AOT publishing.
 - **[Common Recipes](docs/recipes.md)**: Copy-paste setups for C# API docs, blogs, multi-version sites, privacy/CSP hardening, and live-reload dev servers.
-- **[Performance Overview](docs/performance.md)** and **[Markdown Parity & Deviations](docs/markdown-deviations.md)**.
+- **[Performance Overview](docs/performance.md)** and **[Markdown Support & Deviations](docs/markdown-deviations.md)**.
 
 ## Quick Start
 
@@ -182,7 +182,7 @@ cd src
 dotnet test --solution NuStreamDocs.slnx
 ```
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CLAUDE.md](CLAUDE.md) before opening a pull request.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) before opening a pull request.
 
 ## License
 

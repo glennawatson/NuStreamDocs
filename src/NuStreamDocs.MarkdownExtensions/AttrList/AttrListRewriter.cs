@@ -111,7 +111,8 @@ internal static class AttrListRewriter
     /// <returns>True when the destination contains decoded HTML.</returns>
     private static bool TryDecodeQuoteEntitiesInBraces(ReadOnlySpan<byte> html, ref AttrListStageOutput output)
     {
-        var quote = FindQuoteEntity(html, 0, false, out var length);
+        var braceDepth = 0;
+        var quote = FindQuoteEntity(html, 0, ref braceDepth, out var length);
         if (quote < 0)
         {
             return false;
@@ -124,7 +125,7 @@ internal static class AttrListRewriter
             Utf8StringWriter.Write(writer, html[emitted..quote], hasContinuation: true);
             writer.Write("\""u8);
             emitted = quote + length;
-            quote = FindQuoteEntity(html, emitted, true, out length);
+            quote = FindQuoteEntity(html, emitted, ref braceDepth, out length);
         }
         while (quote >= 0);
 
@@ -132,17 +133,17 @@ internal static class AttrListRewriter
         return true;
     }
 
-    /// <summary>Finds a quote entity between an opening brace and the next closing brace.</summary>
+    /// <summary>Finds a quote entity inside a balanced brace region.</summary>
     /// <param name="html">Source HTML.</param>
     /// <param name="cursor">Offset to start searching at.</param>
-    /// <param name="insideBrace">Whether a brace region is already open at that offset.</param>
+    /// <param name="braceDepth">Current nesting depth of open braces at <paramref name="cursor"/>.</param>
     /// <param name="length">Entity length on success.</param>
     /// <returns>Offset of the next quote entity, or -1.</returns>
-    private static int FindQuoteEntity(ReadOnlySpan<byte> html, int cursor, bool insideBrace, out int length)
+    private static int FindQuoteEntity(ReadOnlySpan<byte> html, int cursor, ref int braceDepth, out int length)
     {
         while (cursor < html.Length)
         {
-            if (!insideBrace)
+            if (braceDepth is 0)
             {
                 var start = html[cursor..].IndexOf((byte)'{');
                 if (start < 0)
@@ -151,27 +152,40 @@ internal static class AttrListRewriter
                 }
 
                 cursor += start + 1;
-                insideBrace = true;
+                braceDepth = 1;
             }
 
-            var next = html[cursor..].IndexOfAny((byte)'}', (byte)'&');
+            var next = html[cursor..].IndexOfAny((byte)'{', (byte)'}', (byte)'&');
             if (next < 0)
             {
                 break;
             }
 
             cursor += next;
-            if (html[cursor] is (byte)'}')
+            switch (html[cursor])
             {
-                insideBrace = false;
-            }
-            else
-            {
-                length = MatchQuoteEntityLength(html[cursor..]);
-                if (length > 0)
-                {
-                    return cursor;
-                }
+                case (byte)'{':
+                    {
+                        braceDepth++;
+                        break;
+                    }
+
+                case (byte)'}':
+                    {
+                        braceDepth--;
+                        break;
+                    }
+
+                default:
+                    {
+                        length = MatchQuoteEntityLength(html[cursor..]);
+                        if (length > 0)
+                        {
+                            return cursor;
+                        }
+
+                        break;
+                    }
             }
 
             cursor++;

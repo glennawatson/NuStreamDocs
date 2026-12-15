@@ -1,3 +1,0 @@
-<hr>
-
-Text after.

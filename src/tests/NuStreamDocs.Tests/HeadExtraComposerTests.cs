@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using CsCheck;
 using NuStreamDocs.Plugins;
+using NuStreamDocs.Plugins.ExtraAssets;
 
 namespace NuStreamDocs.Tests;
 
@@ -64,6 +65,26 @@ public class HeadExtraComposerTests
                 await Assert.That(Encoding.UTF8.GetString(actual)).IsEqualTo(first + other + distinct + other);
             },
             iter: Samples);
+    }
+
+    /// <summary>Caller-registered extra assets always render after built-in plugin head contributions.</summary>
+    /// <param name="cancellationToken">Cancellation for asset configuration.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task ExtraAssetsPluginEmitsAfterOtherHeadProviders(CancellationToken cancellationToken)
+    {
+        ExtraAssetsPlugin extra = new();
+        extra.AddCss(ExtraAssetSource.Inline("override.css", [.. "body{}"u8]));
+        await extra.ConfigureAsync(default, cancellationToken);
+
+        var actual = Encoding.UTF8.GetString(
+            HeadExtraComposer.Compose(
+                [extra, new HeadFragment("<link rel=\"stylesheet\" href=\"/assets/extensions/components.css\">")]));
+
+        var componentsAt = actual.IndexOf("components.css", StringComparison.Ordinal);
+        var overrideAt = actual.IndexOf("override.css?v=", StringComparison.Ordinal);
+        await Assert.That(componentsAt).IsGreaterThanOrEqualTo(0);
+        await Assert.That(overrideAt).IsGreaterThan(componentsAt);
     }
 
     /// <summary>A provider contributing one prebuilt head fragment.</summary>

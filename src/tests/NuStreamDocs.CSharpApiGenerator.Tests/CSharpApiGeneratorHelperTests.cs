@@ -197,6 +197,33 @@ public class CSharpApiGeneratorHelperTests
         await Assert.That(() => AssemblySourceFactory.CreateOne(input, NullLogger.Instance)).Throws<ArgumentException>();
     }
 
+    /// <summary>Escapes raw generic angle brackets inside Markdown link labels while leaving inline code, HTML close tags, and fenced code untouched.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ApiMarkdownLinkSanitizer_EscapesGenericTypeLinkLabelsOnly()
+    {
+        var input = """
+            Returns [IEnumerable<string>](https://docs.test/ienumerable), [IViewFor<A>][T:ReactiveUI.IViewFor_1], and [IDictionary<string, byte[]>](https://docs.test/dict).
+            Preserves [`IObservable<T>`](https://docs.test/code) and [<code>Foo</code>](https://docs.test/html).
+
+            ```csharp
+            // [Untouched<A, B>](https://docs.test/fence)
+            ```
+            """u8.ToArray();
+
+        var sanitized = System.Text.Encoding.UTF8.GetString(ApiMarkdownLinkSanitizer.EscapeLinkLabelAngles(input));
+
+        await Assert.That(sanitized).Contains("[IEnumerable&lt;string&gt;](https://docs.test/ienumerable)");
+        await Assert.That(sanitized).Contains("[IViewFor&lt;A&gt;][T:ReactiveUI.IViewFor_1]");
+        await Assert.That(sanitized).Contains("[IDictionary&lt;string, byte[]&gt;](https://docs.test/dict)");
+        await Assert.That(sanitized).Contains("[`IObservable<T>`](https://docs.test/code)");
+        await Assert.That(sanitized).Contains("[<code>Foo</code>](https://docs.test/html)");
+        await Assert.That(sanitized).Contains("// [Untouched<A, B>](https://docs.test/fence)");
+
+        var plain = "Plain paragraph with [normal link](/docs) and no generic labels."u8.ToArray();
+        await Assert.That(ReferenceEquals(ApiMarkdownLinkSanitizer.EscapeLinkLabelAngles(plain), plain)).IsTrue();
+    }
+
     /// <summary>Stub IAssemblySource that yields no groups.</summary>
     private sealed class EmptySource : IAssemblySource
     {

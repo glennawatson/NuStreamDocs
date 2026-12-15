@@ -41,6 +41,11 @@ internal static class CaretTildeRewriter
     {
         consumed = 0;
         var marker = source[offset];
+        if (marker is not ((byte)'^' or (byte)'~'))
+        {
+            return false;
+        }
+
         var doubled = offset + 1 < source.Length && source[offset + 1] == marker;
         var width = doubled ? DoubleMarker : SingleMarker;
         if (!TryFindClose(source, marker, offset + width, width, out var contentEnd))

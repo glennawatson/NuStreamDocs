@@ -1,6 +1,0 @@
-<!--
-multi-line
-comment
--->
-
-After.

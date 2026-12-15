@@ -356,6 +356,26 @@ public class BuildPipelineTests
         await Assert.That(static () => BuildPipeline.RunAsync("/in", string.Empty, [])).Throws<ArgumentException>();
     }
 
+    /// <summary>Preserves registration order across more than sixteen equal-priority plugins (where <see cref="Array.Sort(Array)"/> switches to unstable quicksort).</summary>
+    /// <returns>Async test.</returns>
+    [Test]
+    public async Task PluginPhases_PreservesRegistrationOrderBeyondSixteenEqualPriorities()
+    {
+        const int PluginCount = 24;
+        var plugins = new IPlugin[PluginCount];
+        for (var i = 0; i < PluginCount; i++)
+        {
+            plugins[i] = new IndexedPreRenderPlugin(i);
+        }
+
+        var phases = PluginPhases.Partition(plugins);
+        await Assert.That(phases.PreRenders.Length).IsEqualTo(PluginCount);
+        for (var i = 0; i < PluginCount; i++)
+        {
+            await Assert.That(((IndexedPreRenderPlugin)phases.PreRenders[i]).Index).IsEqualTo(i);
+        }
+    }
+
     /// <summary>Marks pages written after the cross-page barrier.</summary>
     private sealed class AppendAfterResolve : IPagePostResolvePlugin
     {
@@ -415,6 +435,29 @@ public class BuildPipelineTests
             {
                 Messages.Add(formatter(state, exception));
             }
+        }
+    }
+
+    /// <summary>Test pre-render plugin carrying its registration index.</summary>
+    /// <param name="index">Registration index.</param>
+    private sealed class IndexedPreRenderPlugin(int index) : IPagePreRenderPlugin
+    {
+        /// <summary>Gets the registration index.</summary>
+        public int Index { get; } = index;
+
+        /// <inheritdoc/>
+        public ReadOnlySpan<byte> Name => "indexed"u8;
+
+        /// <inheritdoc/>
+        public PluginPriority PreRenderPriority => PluginPriority.Normal;
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool NeedsRewrite(ReadOnlySpan<byte> source) => false;
+
+        /// <inheritdoc/>
+        public void PreRender(in PagePreRenderContext context)
+        {
         }
     }
 

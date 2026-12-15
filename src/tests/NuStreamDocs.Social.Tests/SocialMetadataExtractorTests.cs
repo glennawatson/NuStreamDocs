@@ -149,4 +149,30 @@ public sealed class SocialMetadataExtractorTests
 
         await Assert.That(Encoding.UTF8.GetString(truncatedContinuations)).IsEqualTo("...");
     }
+
+    /// <summary>Verifies capitalized Wyam frontmatter keys and <c>///</c> component blocks do not leak fence lines into descriptions.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Extract_SkipsComponentFencesAndReadsCapitalizedFrontMatter()
+    {
+        var componentSource = """
+            /// hero | .rxui-hero
+                actions:
+                  - Get started | /docs/ | primary
+
+            # Real Hero Heading
+
+            Clean hero summary sentence.
+            ///
+            """u8;
+        var componentMeta = SocialMetadataExtractor.Extract("index.md", componentSource, "ReactiveUI"u8);
+        await Assert.That(Encoding.UTF8.GetString(componentMeta.Title)).IsEqualTo("Real Hero Heading");
+        await Assert.That(Encoding.UTF8.GetString(componentMeta.Description)).IsEqualTo("Clean hero summary sentence.");
+
+        var wyamSource = "---\nTitle: Capitalized Title\nDescription: Capitalized Summary\nImage: /cap.png\n---\nBody."u8;
+        var wyamMeta = SocialMetadataExtractor.Extract("post.md", wyamSource, default);
+        await Assert.That(Encoding.UTF8.GetString(wyamMeta.Title)).IsEqualTo("Capitalized Title");
+        await Assert.That(Encoding.UTF8.GetString(wyamMeta.Description)).IsEqualTo("Capitalized Summary");
+        await Assert.That(Encoding.UTF8.GetString(wyamMeta.ImageOverride)).IsEqualTo("/cap.png");
+    }
 }

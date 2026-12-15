@@ -87,7 +87,27 @@ internal sealed class PluginPhases
             position++;
         }
 
-        Array.Sort(matches, compare);
+        InsertionSort(matches, compare);
         return matches;
+    }
+
+    /// <summary>Sorts <paramref name="items"/> in place while preserving registration order for equal priorities.</summary>
+    /// <typeparam name="T">Phase-specific interface.</typeparam>
+    /// <param name="items">Items to sort.</param>
+    /// <param name="compare">Orders plugins by priority within this phase.</param>
+    private static void InsertionSort<T>(T[] items, Comparison<T> compare)
+    {
+        for (var i = 1; i < items.Length; i++)
+        {
+            var current = items[i];
+            var j = i - 1;
+            while (j >= 0 && compare(items[j], current) > 0)
+            {
+                items[j + 1] = items[j];
+                j--;
+            }
+
+            items[j + 1] = current;
+        }
     }
 }

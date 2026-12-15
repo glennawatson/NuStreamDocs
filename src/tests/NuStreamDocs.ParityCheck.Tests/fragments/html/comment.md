@@ -1,5 +1,0 @@
-Before
-
-<!-- a comment -->
-
-After

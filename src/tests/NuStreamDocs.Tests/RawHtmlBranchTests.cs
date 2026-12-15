@@ -76,6 +76,12 @@ public class RawHtmlBranchTests
     [Arguments("</a;>", false)]
     [Arguments("</a\t>", true)]
     [Arguments("</a9->", true)]
+    [Arguments("<A, B>", false)]
+    [Arguments("<TFrom, TTo>", false)]
+    [Arguments("<T?>", false)]
+    [Arguments("<a href=\"a, b\">", true)]
+    [Arguments("<br />", true)]
+    [Arguments("<input disabled>", true)]
     public async Task FindsOnlyCompleteTags(string tag, bool isComplete)
     {
         const string prefix = "begin ";

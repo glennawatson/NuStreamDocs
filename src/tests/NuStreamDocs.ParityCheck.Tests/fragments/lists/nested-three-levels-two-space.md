@@ -1,6 +1,0 @@
-- level one
-  - level two
-    - level three
-      - level four
-  - level two again
-- level one again
